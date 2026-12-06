@@ -1,4 +1,6 @@
-﻿import 'package:core_domain/core_domain.dart';
+﻿import 'dart:async';
+
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_ai/feature_ai.dart';
 import 'package:feature_bookshelf/feature_bookshelf.dart';
@@ -147,6 +149,33 @@ class _AdaptiveNavHost extends ConsumerWidget {
 class _BookshelfTab extends ConsumerWidget {
   const _BookshelfTab();
 
+  Future<void> _handleImport(BuildContext context, WidgetRef ref) async {
+    try {
+      final imported = await ref.read(localBookImporterProvider).pickAndImport();
+      if (imported == null || !context.mounted) {
+        return;
+      }
+      ref.read(booksProvider.notifier).addImportedBook(imported);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('已导入《${imported.title}》 (${imported.totalChapters} 章)'),
+        ),
+      );
+      unawaited(context.push('/reader/${imported.id}'));
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('导入失败: $error'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final books = ref.watch(booksProvider);
@@ -158,6 +187,16 @@ class _BookshelfTab extends ConsumerWidget {
       onToggleLayout: () =>
           ref.read(appSettingsProvider.notifier).toggleBookshelfLayout(),
       onOpenSearch: () => context.go('/discover'),
+      onImportLocalBook: () => unawaited(_handleImport(context, ref)),
+      onDeleteBook: (book) {
+        unawaited(ref.read(booksProvider.notifier).removeBook(book.id));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('已移除《${book.title}》'),
+          ),
+        );
+      },
       onOpenBook: (book) {
         switch (book.mediaType) {
           case BookMediaType.text:
@@ -212,21 +251,88 @@ class _SettingsTab extends ConsumerWidget {
   }
 }
 
-class _ReaderRoute extends ConsumerWidget {
+class _ReaderRoute extends ConsumerStatefulWidget {
   const _ReaderRoute({required this.bookId});
 
   final String bookId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ReaderRoute> createState() => _ReaderRouteState();
+}
+
+class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
+  List<BookChapter> _chapters = const <BookChapter>[];
+  bool _loadedChapters = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadMetadata());
+  }
+
+  Future<void> _loadMetadata() async {
+    final chapterRepo = ref.read(chapterRepositoryProvider);
+    final chapters = await chapterRepo.listChapters(widget.bookId);
+    await ref.read(bookmarksMapProvider.notifier).loadForBook(widget.bookId);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _chapters = chapters;
+      _loadedChapters = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final books = ref.watch(booksProvider);
-    final book = _findBook(books, bookId);
+    final book = _findBook(books, widget.bookId);
     final settings = ref.watch(appSettingsProvider);
+    final bookmarks =
+        ref.watch(bookmarksMapProvider)[book.id] ?? const <Bookmark>[];
+
+    if (!_loadedChapters) {
+      return Scaffold(
+        backgroundColor: context.tokens.canvasBg,
+        body: Center(
+          child: Text(
+            '正在打开《${book.title}》...',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+        ),
+      );
+    }
 
     return ReaderScreen(
       book: book,
+      chapters: _chapters,
+      loadChapterContent: (chapter) async {
+        final content = await ref
+            .read(chapterRepositoryProvider)
+            .getChapterContent(book.id, chapter.index);
+        return content ?? chapter.content ?? '本章暂无正文内容。';
+      },
       readerSettings: settings.reader,
       themePreset: settings.themePreset,
+      bookmarks: bookmarks,
+      onAddBookmark: (bm) =>
+          ref.read(bookmarksMapProvider.notifier).addBookmark(bm),
+      onRemoveBookmark: (id) =>
+          ref.read(bookmarksMapProvider.notifier).removeBookmark(book.id, id),
+      onProgressChanged: ({
+        required int chapterIndex,
+        required String chapterTitle,
+        required int pageIndex,
+        required double progress,
+      }) {
+        ref.read(booksProvider.notifier).updateReadingProgress(
+              bookId: book.id,
+              chapterIndex: chapterIndex,
+              chapterTitle: chapterTitle,
+              pageIndex: pageIndex,
+              progress: progress,
+            );
+      },
       onUpdateReaderSettings: (next) =>
           ref.read(appSettingsProvider.notifier).updateReaderSettings(next),
       onSelectThemePreset: (preset) =>

@@ -1,5 +1,5 @@
 name: core_storage
-description: Storage repository abstractions and M0 in-memory repositories.
+description: Storage repository abstractions, in-memory seeds, and SQLite persistence.
 version: 0.1.0
 publish_to: none
 resolution: workspace
@@ -9,6 +9,8 @@ environment:
 
 dependencies:
   core_domain: ^0.1.0
+  path: ^1.9.0
+  sqlite3: ^3.0.0
 
 dev_dependencies:
   test: any

@@ -11,6 +11,7 @@ class FloatingCard extends StatelessWidget {
     this.backgroundColor,
     this.borderColor,
     this.onTap,
+    this.onLongPress,
     this.elevated = true,
   });
 
@@ -21,6 +22,7 @@ class FloatingCard extends StatelessWidget {
   final Color? backgroundColor;
   final Color? borderColor;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final bool elevated;
 
   @override
@@ -34,9 +36,10 @@ class FloatingCard extends StatelessWidget {
       child: child,
     );
 
-    if (onTap != null) {
+    if (onTap != null || onLongPress != null) {
       content = InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: resolvedRadius,
         splashColor: tokens.accentSoft,
         highlightColor: tokens.accentSoft.withValues(alpha: 0.5),

@@ -5,6 +5,14 @@ abstract interface class BookRepository {
   Future<Book?> getBookById(String id);
   Future<void> upsertBook(Book book);
   Future<void> removeBook(String id);
+  Future<void> updateReadingPosition({
+    required String bookId,
+    required int chapterIndex,
+    required String chapterTitle,
+    required int pageIndex,
+    required double progress,
+    required int lastReadAtEpochMs,
+  });
 }
 
 class InMemoryBookRepository implements BookRepository {
@@ -22,12 +30,13 @@ class InMemoryBookRepository implements BookRepository {
       author: '刘慈欣',
       mediaType: BookMediaType.epub,
       originName: '本地 EPUB',
-      latestChapterTitle: '第 3 卷 死神永生 - 时间之外的往事',
-      currentChapterIndex: 18,
-      currentChapterTitle: '第 19 章 广播纪元',
-      totalChapters: 64,
-      progress: 0.34,
+      latestChapterTitle: '第 3 章 黑暗森林的注脚',
+      currentChapterIndex: 0,
+      currentChapterTitle: '第 1 章 科学边界',
+      totalChapters: 3,
+      progress: 0.0,
       lastReadAtEpochMs: 1765000000000,
+      wordCount: 3600,
       isLocal: true,
     ),
     Book(
@@ -38,11 +47,12 @@ class InMemoryBookRepository implements BookRepository {
       originUrl: 'https://source.demo/qidian-mirror',
       originName: '精选书源 A',
       latestChapterTitle: '第 1430 章 愚者',
-      currentChapterIndex: 512,
-      currentChapterTitle: '第 513 章 迷雾海',
-      totalChapters: 1430,
-      progress: 0.36,
+      currentChapterIndex: 0,
+      currentChapterTitle: '第 1 章 绯红',
+      totalChapters: 2,
+      progress: 0.0,
       lastReadAtEpochMs: 1764980000000,
+      wordCount: 2400,
     ),
     Book(
       id: 'book-changan',
@@ -51,11 +61,12 @@ class InMemoryBookRepository implements BookRepository {
       mediaType: BookMediaType.text,
       originName: '本地 TXT',
       latestChapterTitle: '尾声 归途',
-      currentChapterIndex: 8,
-      currentChapterTitle: '第 9 章 驿站转运',
-      totalChapters: 14,
-      progress: 0.62,
+      currentChapterIndex: 0,
+      currentChapterTitle: '第 1 章 荔枝使',
+      totalChapters: 2,
+      progress: 0.0,
       lastReadAtEpochMs: 1764960000000,
+      wordCount: 1800,
       isLocal: true,
     ),
     Book(
@@ -80,10 +91,10 @@ class InMemoryBookRepository implements BookRepository {
       originUrl: 'https://source.demo/audio-fm',
       originName: '听书源',
       latestChapterTitle: '第 7 部 帝国落日',
-      currentChapterIndex: 24,
-      currentChapterTitle: '第 25 集 土木堡之变',
-      totalChapters: 96,
-      progress: 0.25,
+      currentChapterIndex: 0,
+      currentChapterTitle: '第 1 集 童年',
+      totalChapters: 2,
+      progress: 0.0,
       lastReadAtEpochMs: 1764900000000,
     ),
     Book(
@@ -121,12 +132,34 @@ class InMemoryBookRepository implements BookRepository {
     if (index >= 0) {
       _books[index] = book;
     } else {
-      _books.add(book);
+      _books.insert(0, book);
     }
   }
 
   @override
   Future<void> removeBook(String id) async {
     _books.removeWhere((item) => item.id == id);
+  }
+
+  @override
+  Future<void> updateReadingPosition({
+    required String bookId,
+    required int chapterIndex,
+    required String chapterTitle,
+    required int pageIndex,
+    required double progress,
+    required int lastReadAtEpochMs,
+  }) async {
+    final index = _books.indexWhere((item) => item.id == bookId);
+    if (index < 0) {
+      return;
+    }
+    _books[index] = _books[index].copyWith(
+      currentChapterIndex: chapterIndex,
+      currentChapterTitle: chapterTitle,
+      currentPageIndex: pageIndex,
+      progress: progress,
+      lastReadAtEpochMs: lastReadAtEpochMs,
+    );
   }
 }

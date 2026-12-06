@@ -1,4 +1,6 @@
-﻿import 'package:core_domain/core_domain.dart';
+﻿import 'dart:async';
+
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +12,8 @@ class BookshelfScreen extends StatefulWidget {
     required this.onToggleLayout,
     required this.onOpenBook,
     required this.onOpenSearch,
+    this.onImportLocalBook,
+    this.onDeleteBook,
   });
 
   final List<Book> books;
@@ -17,6 +21,8 @@ class BookshelfScreen extends StatefulWidget {
   final VoidCallback onToggleLayout;
   final ValueChanged<Book> onOpenBook;
   final VoidCallback onOpenSearch;
+  final VoidCallback? onImportLocalBook;
+  final ValueChanged<Book>? onDeleteBook;
 
   @override
   State<BookshelfScreen> createState() => _BookshelfScreenState();
@@ -42,6 +48,89 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     return widget.books
         .where((book) => book.mediaType == filter)
         .toList(growable: false);
+  }
+
+  void _showBookActions(BuildContext context, Book book) {
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: book.title,
+        builder: (sheetContext) {
+          final tokens = sheetContext.tokens;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '${book.author} / ${book.originName}',
+                style: Theme.of(sheetContext).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 14),
+              FloatingCard(
+                elevated: false,
+                backgroundColor: tokens.accentSoft,
+                borderColor: tokens.accent,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  widget.onOpenBook(book);
+                },
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.menu_book_outlined,
+                      size: 18,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      '继续阅读',
+                      style: TextStyle(
+                        color: tokens.accent,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (widget.onDeleteBook != null) ...<Widget>[
+                const SizedBox(height: 10),
+                FloatingCard(
+                  elevated: false,
+                  backgroundColor: tokens.cardSurfaceSubtle,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    widget.onDeleteBook!(book);
+                  },
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.delete_outline_rounded,
+                        size: 18,
+                        color: Theme.of(sheetContext).colorScheme.error,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '从书架移除',
+                        style: TextStyle(
+                          color: Theme.of(sheetContext).colorScheme.error,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -76,6 +165,15 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         ],
                       ),
                     ),
+                    if (widget.onImportLocalBook != null) ...<Widget>[
+                      MinimalPill(
+                        label: '导入',
+                        icon: Icons.add_rounded,
+                        selected: true,
+                        onTap: widget.onImportLocalBook,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     MinimalPill(
                       label: '搜索',
                       icon: Icons.search_rounded,
@@ -179,10 +277,14 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                 childAspectRatio: 0.86,
               ),
               delegate: SliverChildBuilderDelegate(
-                (context, index) => _BookGridCard(
-                  book: visibleBooks[index],
-                  onTap: () => widget.onOpenBook(visibleBooks[index]),
-                ),
+                (context, index) {
+                  final book = visibleBooks[index];
+                  return _BookGridCard(
+                    book: book,
+                    onTap: () => widget.onOpenBook(book),
+                    onLongPress: () => _showBookActions(context, book),
+                  );
+                },
                 childCount: visibleBooks.length,
               ),
             ),
@@ -193,10 +295,14 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             sliver: SliverList.separated(
               itemCount: visibleBooks.length,
               separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) => _BookListCard(
-                book: visibleBooks[index],
-                onTap: () => widget.onOpenBook(visibleBooks[index]),
-              ),
+              itemBuilder: (context, index) {
+                final book = visibleBooks[index];
+                return _BookListCard(
+                  book: book,
+                  onTap: () => widget.onOpenBook(book),
+                  onLongPress: () => _showBookActions(context, book),
+                );
+              },
             ),
           ),
       ],
@@ -208,10 +314,12 @@ class _BookGridCard extends StatelessWidget {
   const _BookGridCard({
     required this.book,
     required this.onTap,
+    required this.onLongPress,
   });
 
   final Book book;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -219,6 +327,7 @@ class _BookGridCard extends StatelessWidget {
 
     return FloatingCard(
       onTap: onTap,
+      onLongPress: onLongPress,
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -285,10 +394,12 @@ class _BookListCard extends StatelessWidget {
   const _BookListCard({
     required this.book,
     required this.onTap,
+    required this.onLongPress,
   });
 
   final Book book;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -296,6 +407,7 @@ class _BookListCard extends StatelessWidget {
 
     return FloatingCard(
       onTap: onTap,
+      onLongPress: onLongPress,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Row(
         children: <Widget>[

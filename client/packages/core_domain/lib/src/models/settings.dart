@@ -24,6 +24,17 @@ enum PageTurnMode {
   none,
 }
 
+T _enumByName<T extends Enum>(List<T> values, Object? raw, T fallback) {
+  if (raw is String) {
+    for (final item in values) {
+      if (item.name == raw) {
+        return item;
+      }
+    }
+  }
+  return fallback;
+}
+
 class ReaderSettings {
   const ReaderSettings({
     this.fontSize = 18.0,
@@ -35,6 +46,24 @@ class ReaderSettings {
     this.twoColumnOnWideScreen = true,
   });
 
+  factory ReaderSettings.fromJson(Map<String, Object?> json) {
+    return ReaderSettings(
+      fontSize: (json['fontSize'] as num?)?.toDouble() ?? 18.0,
+      lineHeight: (json['lineHeight'] as num?)?.toDouble() ?? 1.65,
+      paragraphSpacing: (json['paragraphSpacing'] as num?)?.toDouble() ?? 12.0,
+      horizontalPadding:
+          (json['horizontalPadding'] as num?)?.toDouble() ?? 22.0,
+      pageTurnMode: _enumByName(
+        PageTurnMode.values,
+        json['pageTurnMode'],
+        PageTurnMode.cover,
+      ),
+      traditionalChinese: (json['traditionalChinese'] as bool?) ?? false,
+      twoColumnOnWideScreen:
+          (json['twoColumnOnWideScreen'] as bool?) ?? true,
+    );
+  }
+
   final double fontSize;
   final double lineHeight;
   final double paragraphSpacing;
@@ -42,6 +71,16 @@ class ReaderSettings {
   final PageTurnMode pageTurnMode;
   final bool traditionalChinese;
   final bool twoColumnOnWideScreen;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'fontSize': fontSize,
+        'lineHeight': lineHeight,
+        'paragraphSpacing': paragraphSpacing,
+        'horizontalPadding': horizontalPadding,
+        'pageTurnMode': pageTurnMode.name,
+        'traditionalChinese': traditionalChinese,
+        'twoColumnOnWideScreen': twoColumnOnWideScreen,
+      };
 
   ReaderSettings copyWith({
     double? fontSize,
@@ -103,6 +142,45 @@ class AppSettings {
     this.reader = const ReaderSettings(),
   });
 
+  factory AppSettings.fromJson(Map<String, Object?> json) {
+    final rawReader = json['reader'];
+    final readerMap = <String, Object?>{};
+    if (rawReader is Map) {
+      for (final entry in rawReader.entries) {
+        if (entry.key is String) {
+          readerMap[entry.key as String] = entry.value;
+        }
+      }
+    }
+    return AppSettings(
+      themePreset: _enumByName(
+        ThemePreset.values,
+        json['themePreset'],
+        ThemePreset.paperLight,
+      ),
+      accentPreset: _enumByName(
+        AccentPreset.values,
+        json['accentPreset'],
+        AccentPreset.slateTeal,
+      ),
+      bookshelfLayout: _enumByName(
+        BookshelfLayout.values,
+        json['bookshelfLayout'],
+        BookshelfLayout.grid,
+      ),
+      preloadChapterCount: (json['preloadChapterCount'] as num?)?.toInt() ?? 3,
+      enableReplaceRules: (json['enableReplaceRules'] as bool?) ?? true,
+      autoChangeSource: (json['autoChangeSource'] as bool?) ?? true,
+      remoteParserEndpoint:
+          (json['remoteParserEndpoint'] as String?) ?? '',
+      webDavUrl: (json['webDavUrl'] as String?) ?? '',
+      aiModel: (json['aiModel'] as String?) ?? 'gpt-4o-mini',
+      reader: readerMap.isEmpty
+          ? const ReaderSettings()
+          : ReaderSettings.fromJson(readerMap),
+    );
+  }
+
   final ThemePreset themePreset;
   final AccentPreset accentPreset;
   final BookshelfLayout bookshelfLayout;
@@ -113,6 +191,19 @@ class AppSettings {
   final String webDavUrl;
   final String aiModel;
   final ReaderSettings reader;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'themePreset': themePreset.name,
+        'accentPreset': accentPreset.name,
+        'bookshelfLayout': bookshelfLayout.name,
+        'preloadChapterCount': preloadChapterCount,
+        'enableReplaceRules': enableReplaceRules,
+        'autoChangeSource': autoChangeSource,
+        'remoteParserEndpoint': remoteParserEndpoint,
+        'webDavUrl': webDavUrl,
+        'aiModel': aiModel,
+        'reader': reader.toJson(),
+      };
 
   AppSettings copyWith({
     ThemePreset? themePreset,

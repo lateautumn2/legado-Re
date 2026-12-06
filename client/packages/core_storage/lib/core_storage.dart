@@ -1,4 +1,12 @@
 export 'src/repositories/book_repository.dart';
 export 'src/repositories/book_source_repository.dart';
+export 'src/repositories/bookmark_repository.dart';
+export 'src/repositories/chapter_repository.dart';
 export 'src/repositories/settings_repository.dart';
 export 'src/repositories/sync_repository.dart';
+export 'src/sqlite/legado_database.dart';
+export 'src/sqlite/sqlite_book_repository.dart';
+export 'src/sqlite/sqlite_book_source_repository.dart';
+export 'src/sqlite/sqlite_bookmark_repository.dart';
+export 'src/sqlite/sqlite_chapter_repository.dart';
+export 'src/sqlite/sqlite_settings_repository.dart';
