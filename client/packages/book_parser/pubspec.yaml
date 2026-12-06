@@ -1,0 +1,14 @@
+name: book_parser
+description: Local book parsing abstractions for TXT and EPUB formats (UMD excluded).
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  core_domain: ^0.1.0
+
+dev_dependencies:
+  test: any

@@ -1,0 +1,19 @@
+﻿name: feature_video
+description: Pure minimalist video player shell with zero danmaku logic or dependencies.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  core_domain: ^0.1.0
+  design_system: ^0.1.0
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

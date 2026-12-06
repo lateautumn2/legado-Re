@@ -1,0 +1,28 @@
+# Build and local tooling
+**/.dart_tool/
+**/.gradle/
+**/.kotlin/
+**/build/
+**/local.properties
+**/.idea/
+*.iml
+/.vscode/
+.DS_Store
+
+# Local configuration and signing secrets
+.env
+.env.*
+!.env.example
+**/key.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.mobileprovision
+**/*.pem
+**/*.key
+
+# Built packages and history archives
+*.apk
+*.aab
+*.ipa
+*.bundle

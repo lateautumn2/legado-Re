@@ -1,0 +1,24 @@
+name: legado_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+workspace:
+  - apps/reader_app
+  - packages/design_system
+  - packages/core_domain
+  - packages/core_storage
+  - packages/core_network
+  - packages/rule_engine
+  - packages/book_parser
+  - packages/reader_engine
+  - packages/feature_bookshelf
+  - packages/feature_reader
+  - packages/feature_discover
+  - packages/feature_source
+  - packages/feature_ai
+  - packages/feature_tts
+  - packages/feature_manga
+  - packages/feature_video
+  - packages/feature_settings

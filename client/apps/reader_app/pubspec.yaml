@@ -1,0 +1,40 @@
+﻿name: reader_app
+description: Legado Flutter multi-platform reading application shell.
+publish_to: none
+version: 0.1.0+1
+resolution: workspace
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  book_parser: ^0.1.0
+  core_domain: ^0.1.0
+  core_network: ^0.1.0
+  core_storage: ^0.1.0
+  cupertino_icons: ^1.0.8
+  design_system: ^0.1.0
+  feature_ai: ^0.1.0
+  feature_bookshelf: ^0.1.0
+  feature_discover: ^0.1.0
+  feature_manga: ^0.1.0
+  feature_reader: ^0.1.0
+  feature_settings: ^0.1.0
+  feature_source: ^0.1.0
+  feature_tts: ^0.1.0
+  feature_video: ^0.1.0
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  flutter_riverpod: ^3.0.0
+  go_router: ^17.0.0
+  reader_engine: ^0.1.0
+  rule_engine: ^0.1.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

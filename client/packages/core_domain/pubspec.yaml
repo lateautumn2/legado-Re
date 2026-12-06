@@ -1,0 +1,11 @@
+name: core_domain
+description: Streamlined domain models and configuration objects for Legado Flutter client.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.10.0
+
+dev_dependencies:
+  test: any

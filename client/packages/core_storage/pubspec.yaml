@@ -1,0 +1,14 @@
+name: core_storage
+description: Storage repository abstractions and M0 in-memory repositories.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  core_domain: ^0.1.0
+
+dev_dependencies:
+  test: any
