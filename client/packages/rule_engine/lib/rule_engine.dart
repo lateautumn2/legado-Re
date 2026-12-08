@@ -1,4 +1,9 @@
+export 'src/legado_js_runtime.dart';
 export 'src/local_rule_executor.dart';
+export 'src/qysg_executor_port.dart';
 export 'src/remote_proxy_executor.dart';
+export 'src/replace_rule_engine.dart';
+export 'src/rule_analyzer.dart';
+export 'src/source_debugger.dart';
 export 'src/source_executor.dart';
 export 'src/source_executor_router.dart';

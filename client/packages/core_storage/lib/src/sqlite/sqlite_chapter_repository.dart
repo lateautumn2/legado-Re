@@ -71,6 +71,41 @@ class SqliteChapterRepository implements ChapterRepository {
   }
 
   @override
+  Future<void> saveChapterContent(
+    String bookId,
+    int index,
+    String content,
+  ) async {
+    final stmt = _database.raw.prepare('''
+      UPDATE book_chapters
+      SET content = ?
+      WHERE book_id = ? AND chapter_index = ?;
+    ''');
+    try {
+      stmt.execute(<Object?>[content, bookId, index]);
+    } finally {
+      stmt.close();
+    }
+  }
+
+  @override
+  Future<void> clearChapterContent(String bookId, int index) async {
+    final stmt = _database.raw.prepare('''
+      UPDATE book_chapters
+      SET content = NULL
+      WHERE book_id = ?
+        AND chapter_index = ?
+        AND content IS NOT NULL
+        AND book_id IN (SELECT id FROM books WHERE is_local = 0);
+    ''');
+    try {
+      stmt.execute(<Object?>[bookId, index]);
+    } finally {
+      stmt.close();
+    }
+  }
+
+  @override
   Future<void> replaceChapters(String bookId, List<BookChapter> chapters) async {
     _database.runInTransaction(() {
       final deleteStmt = _database.raw.prepare(
@@ -109,5 +144,47 @@ class SqliteChapterRepository implements ChapterRepository {
         insertStmt.close();
       }
     });
+  }
+
+  @override
+  Future<int> countCachedOnlineChapters() async {
+    final rows = _database.raw.select('''
+      SELECT COUNT(*) AS cnt
+      FROM book_chapters
+      INNER JOIN books ON books.id = book_chapters.book_id
+      WHERE books.is_local = 0 AND book_chapters.content IS NOT NULL;
+    ''');
+    if (rows.isEmpty) {
+      return 0;
+    }
+    return (rows.first['cnt'] as int?) ?? 0;
+  }
+
+  @override
+  Future<int> clearCachedOnlineChapters() async {
+    _database.raw.execute('''
+      UPDATE book_chapters
+      SET content = NULL
+      WHERE content IS NOT NULL
+        AND book_id IN (SELECT id FROM books WHERE is_local = 0);
+    ''');
+    return _database.raw.updatedRows;
+  }
+
+  @override
+  Future<int> clearCachedChaptersForBook(String bookId) async {
+    final stmt = _database.raw.prepare('''
+      UPDATE book_chapters
+      SET content = NULL
+      WHERE book_id = ?
+        AND content IS NOT NULL
+        AND book_id IN (SELECT id FROM books WHERE is_local = 0);
+    ''');
+    try {
+      stmt.execute(<Object?>[bookId]);
+    } finally {
+      stmt.close();
+    }
+    return _database.raw.updatedRows;
   }
 }

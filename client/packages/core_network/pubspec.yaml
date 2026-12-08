@@ -1,11 +1,15 @@
 name: core_network
-description: Network client, cookie jar, and charset decoding port abstractions.
+description: Network client, Dio implementation, cookie jar, and charset decoding.
 version: 0.1.0
 publish_to: none
 resolution: workspace
 
 environment:
   sdk: ^3.10.0
+
+dependencies:
+  charset: ^2.0.1
+  dio: ^5.7.0
 
 dev_dependencies:
   test: any

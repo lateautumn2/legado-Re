@@ -2,6 +2,7 @@ import 'package:core_domain/core_domain.dart';
 
 abstract interface class BookmarkRepository {
   Future<List<Bookmark>> listBookmarks(String bookId);
+  Future<List<Bookmark>> listAllBookmarks();
   Future<void> addBookmark(Bookmark bookmark);
   Future<void> removeBookmark(String id);
 }
@@ -21,6 +22,15 @@ class InMemoryBookmarkRepository implements BookmarkRepository {
       (a, b) => b.createdAtEpochMs.compareTo(a.createdAtEpochMs),
     );
     return filtered;
+  }
+
+  @override
+  Future<List<Bookmark>> listAllBookmarks() async {
+    final sorted = List<Bookmark>.from(_bookmarks);
+    sorted.sort(
+      (a, b) => b.createdAtEpochMs.compareTo(a.createdAtEpochMs),
+    );
+    return List<Bookmark>.unmodifiable(sorted);
   }
 
   @override

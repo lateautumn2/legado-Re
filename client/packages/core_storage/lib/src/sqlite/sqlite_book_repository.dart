@@ -38,6 +38,12 @@ class SqliteBookRepository implements BookRepository {
       lastReadAtEpochMs: row['last_read_at'] as int,
       wordCount: row['word_count'] as int,
       isLocal: (row['is_local'] as int) == 1,
+      intro: (row['intro'] as String?) ?? '',
+      kind: (row['kind'] as String?) ?? '',
+      bookUrl: (row['book_url'] as String?) ?? '',
+      sourceUrl: (row['source_url'] as String?) ?? '',
+      tocUrl: (row['toc_url'] as String?) ?? '',
+      readTimeMs: (row['read_time_ms'] as int?) ?? 0,
     );
   }
 
@@ -68,8 +74,9 @@ class SqliteBookRepository implements BookRepository {
         id, title, author, media_type, cover_url, origin_url, origin_name,
         file_path, charset, group_id, latest_chapter_title,
         current_chapter_index, current_chapter_title, current_page_index,
-        total_chapters, progress, last_read_at, word_count, is_local
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        total_chapters, progress, last_read_at, word_count, is_local,
+        intro, kind, book_url, source_url, toc_url, read_time_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
         author = excluded.author,
@@ -88,7 +95,13 @@ class SqliteBookRepository implements BookRepository {
         progress = excluded.progress,
         last_read_at = excluded.last_read_at,
         word_count = excluded.word_count,
-        is_local = excluded.is_local;
+        is_local = excluded.is_local,
+        intro = excluded.intro,
+        kind = excluded.kind,
+        book_url = excluded.book_url,
+        source_url = excluded.source_url,
+        toc_url = excluded.toc_url,
+        read_time_ms = excluded.read_time_ms;
     ''');
     try {
       stmt.execute(<Object?>[
@@ -111,6 +124,12 @@ class SqliteBookRepository implements BookRepository {
         book.lastReadAtEpochMs,
         book.wordCount,
         book.isLocal ? 1 : 0,
+        book.intro,
+        book.kind,
+        book.bookUrl,
+        book.sourceUrl,
+        book.tocUrl,
+        book.readTimeMs,
       ]);
     } finally {
       stmt.close();

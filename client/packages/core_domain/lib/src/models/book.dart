@@ -27,6 +27,12 @@ class Book {
     this.lastReadAtEpochMs = 0,
     this.wordCount = 0,
     this.isLocal = false,
+    this.intro = '',
+    this.kind = '',
+    this.bookUrl = '',
+    this.sourceUrl = '',
+    this.tocUrl = '',
+    this.readTimeMs = 0,
   });
 
   final String id;
@@ -48,6 +54,12 @@ class Book {
   final int lastReadAtEpochMs;
   final int wordCount;
   final bool isLocal;
+  final String intro;
+  final String kind;
+  final String bookUrl;
+  final String sourceUrl;
+  final String tocUrl;
+  final int readTimeMs;
 
   Book copyWith({
     String? id,
@@ -69,6 +81,12 @@ class Book {
     int? lastReadAtEpochMs,
     int? wordCount,
     bool? isLocal,
+    String? intro,
+    String? kind,
+    String? bookUrl,
+    String? sourceUrl,
+    String? tocUrl,
+    int? readTimeMs,
   }) {
     return Book(
       id: id ?? this.id,
@@ -90,6 +108,12 @@ class Book {
       lastReadAtEpochMs: lastReadAtEpochMs ?? this.lastReadAtEpochMs,
       wordCount: wordCount ?? this.wordCount,
       isLocal: isLocal ?? this.isLocal,
+      intro: intro ?? this.intro,
+      kind: kind ?? this.kind,
+      bookUrl: bookUrl ?? this.bookUrl,
+      sourceUrl: sourceUrl ?? this.sourceUrl,
+      tocUrl: tocUrl ?? this.tocUrl,
+      readTimeMs: readTimeMs ?? this.readTimeMs,
     );
   }
 }
@@ -147,11 +171,107 @@ class BookGroup {
     required this.id,
     required this.name,
     this.order = 0,
+    this.show = true,
+    this.enableRefresh = true,
+    this.bookSort = -1,
   });
+
+  static const String primaryAll = 'primary_all';
+  static const String primaryNovel = 'primary_novel';
+  static const String primaryManga = 'primary_manga';
+  static const String primaryAudio = 'primary_audio';
+  static const String primaryVideo = 'primary_video';
+
+  static const String secondaryAll = 'all';
+  static const String secondaryLocal = 'local';
+  static const String secondaryUngrouped = 'ungrouped';
 
   final String id;
   final String name;
   final int order;
+  final bool show;
+  final bool enableRefresh;
+  final int bookSort;
+
+  BookGroup copyWith({
+    String? id,
+    String? name,
+    int? order,
+    bool? show,
+    bool? enableRefresh,
+    int? bookSort,
+  }) {
+    return BookGroup(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      order: order ?? this.order,
+      show: show ?? this.show,
+      enableRefresh: enableRefresh ?? this.enableRefresh,
+      bookSort: bookSort ?? this.bookSort,
+    );
+  }
+}
+
+class SearchKeyword {
+  const SearchKeyword({
+    required this.word,
+    this.usage = 1,
+    this.lastUseTime = 0,
+  });
+
+  final String word;
+  final int usage;
+  final int lastUseTime;
+}
+
+class ReadRecord {
+  const ReadRecord({
+    required this.bookId,
+    required this.bookTitle,
+    this.author = '',
+    this.coverUrl,
+    this.readTimeMs = 0,
+    this.lastReadAtEpochMs = 0,
+  });
+
+  final String bookId;
+  final String bookTitle;
+  final String author;
+  final String? coverUrl;
+  final int readTimeMs;
+  final int lastReadAtEpochMs;
+}
+
+class ReadRecordDaily {
+  const ReadRecordDaily({
+    required this.date,
+    this.readTimeMs = 0,
+    this.updatedAtEpochMs = 0,
+  });
+
+  final String date;
+  final int readTimeMs;
+  final int updatedAtEpochMs;
+}
+
+class ExploreKind {
+  const ExploreKind({
+    required this.title,
+    this.url,
+    this.js,
+    this.type = 0,
+    this.width = 0,
+  });
+
+  final String title;
+  final String? url;
+  final String? js;
+  final int type;
+  final int width;
+
+  bool get hasUrl => url != null && url!.trim().isNotEmpty;
+  bool get hasJs => js != null && js!.trim().isNotEmpty;
+  bool get isWebView => type == 1;
 }
 
 class Bookmark {

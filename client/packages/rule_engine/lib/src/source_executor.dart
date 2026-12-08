@@ -9,6 +9,8 @@ class SearchResultItem {
     this.coverUrl,
     this.latestChapter = '',
     this.intro = '',
+    this.kind = '',
+    this.wordCount = '',
   });
 
   final String title;
@@ -18,6 +20,8 @@ class SearchResultItem {
   final String? coverUrl;
   final String latestChapter;
   final String intro;
+  final String kind;
+  final String wordCount;
 }
 
 enum RuleExecutionOrigin {

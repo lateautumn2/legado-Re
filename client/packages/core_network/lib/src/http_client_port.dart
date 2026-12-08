@@ -6,6 +6,8 @@ class NetworkRequest {
     this.body,
     this.charset = 'utf-8',
     this.timeout = const Duration(seconds: 20),
+    this.followRedirects = true,
+    this.useWebView = false,
   });
 
   final String url;
@@ -14,6 +16,8 @@ class NetworkRequest {
   final Object? body;
   final String charset;
   final Duration timeout;
+  final bool followRedirects;
+  final bool useWebView;
 }
 
 class NetworkResponse {
@@ -22,12 +26,16 @@ class NetworkResponse {
     required this.body,
     this.headers = const <String, String>{},
     this.finalUrl = '',
+    this.rawBytes = const <int>[],
+    this.rawHeaders = const <String, List<String>>{},
   });
 
   final int statusCode;
   final String body;
   final Map<String, String> headers;
   final String finalUrl;
+  final List<int> rawBytes;
+  final Map<String, List<String>> rawHeaders;
 
   bool get isSuccessful => statusCode >= 200 && statusCode < 300;
 }
@@ -39,6 +47,7 @@ abstract interface class HttpClientPort {
 abstract interface class CookieStorePort {
   Future<Map<String, String>> loadCookies(Uri uri);
   Future<void> saveCookies(Uri uri, Map<String, String> cookies);
+  Future<void> removeCookies(Uri uri);
   Future<void> clear();
 }
 

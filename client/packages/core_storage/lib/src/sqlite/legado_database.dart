@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 class LegadoDatabase {
   LegadoDatabase._(this._db);
 
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 5;
 
   final Database _db;
 
@@ -37,6 +37,18 @@ class LegadoDatabase {
     try {
       if (currentVersion < 1) {
         _createV1Schema();
+      }
+      if (currentVersion < 2) {
+        _migrateToV2();
+      }
+      if (currentVersion < 3) {
+        _migrateToV3();
+      }
+      if (currentVersion < 4) {
+        _migrateToV4();
+      }
+      if (currentVersion < 5) {
+        _migrateToV5();
       }
       _db.execute('PRAGMA user_version = $schemaVersion;');
       _db.execute('COMMIT;');
@@ -136,6 +148,114 @@ class LegadoDatabase {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+    ''');
+  }
+
+  void _migrateToV2() {
+    final columns = _db.select('PRAGMA table_info(book_sources);');
+    final hasRawJson = columns.any((row) => row['name'] == 'raw_json');
+    if (!hasRawJson) {
+      _db.execute(
+        "ALTER TABLE book_sources ADD COLUMN raw_json TEXT NOT NULL DEFAULT '';",
+      );
+    }
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS cookies (
+        host TEXT PRIMARY KEY,
+        cookie TEXT NOT NULL
+      );
+    ''');
+  }
+
+  void _migrateToV3() {
+    final bookColumns = _db
+        .select('PRAGMA table_info(books);')
+        .map((row) => row['name'] as String)
+        .toSet();
+    const additions = <String, String>{
+      'intro': "TEXT NOT NULL DEFAULT ''",
+      'kind': "TEXT NOT NULL DEFAULT ''",
+      'book_url': "TEXT NOT NULL DEFAULT ''",
+      'source_url': "TEXT NOT NULL DEFAULT ''",
+      'toc_url': "TEXT NOT NULL DEFAULT ''",
+      'read_time_ms': 'INTEGER NOT NULL DEFAULT 0',
+    };
+    for (final entry in additions.entries) {
+      if (!bookColumns.contains(entry.key)) {
+        _db.execute(
+          'ALTER TABLE books ADD COLUMN ${entry.key} ${entry.value};',
+        );
+      }
+    }
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS book_groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        show_flag INTEGER NOT NULL DEFAULT 1,
+        enable_refresh INTEGER NOT NULL DEFAULT 1,
+        book_sort INTEGER NOT NULL DEFAULT -1
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS search_keywords (
+        word TEXT PRIMARY KEY,
+        usage INTEGER NOT NULL DEFAULT 1,
+        last_use_time INTEGER NOT NULL
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS read_records (
+        book_id TEXT PRIMARY KEY,
+        book_title TEXT NOT NULL,
+        author TEXT NOT NULL DEFAULT '',
+        cover_url TEXT,
+        read_time_ms INTEGER NOT NULL DEFAULT 0,
+        last_read_at INTEGER NOT NULL
+      );
+    ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS read_record_daily (
+        date TEXT PRIMARY KEY,
+        read_time_ms INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+    ''');
+  }
+
+  void _migrateToV4() {
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS source_variables (
+        source_url TEXT PRIMARY KEY,
+        value TEXT NOT NULL DEFAULT ''
+      );
+    ''');
+  }
+
+  void _migrateToV5() {
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS reading_highlights (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        chapter_index INTEGER NOT NULL,
+        chapter_title TEXT NOT NULL,
+        start_offset INTEGER NOT NULL,
+        end_offset INTEGER NOT NULL,
+        selected_text TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        color_index INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    ''');
+    _db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_highlights_book
+      ON reading_highlights(book_id, chapter_index, created_at DESC);
     ''');
   }
 

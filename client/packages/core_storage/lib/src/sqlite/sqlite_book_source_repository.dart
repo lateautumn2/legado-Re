@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:core_domain/core_domain.dart';
 import 'package:core_storage/src/repositories/book_source_repository.dart';
 import 'package:core_storage/src/sqlite/legado_database.dart';
@@ -27,34 +29,77 @@ class SqliteBookSourceRepository implements BookSourceRepository {
   }
 
   static BookSource _fromRow(Row row) {
+    final rawJson = (row['raw_json'] as String?) ?? '';
+    final url = row['url'] as String;
+    final name = row['name'] as String;
+    final group = row['group_name'] as String;
+    final type = _parseType(row['source_type'] as String?);
+    final enabled = (row['enabled'] as int) == 1;
+    final enabledExplore = (row['enabled_explore'] as int) == 1;
+    final executionPolicy = _parsePolicy(row['execution_policy'] as String?);
+    final weight = row['weight'] as int;
+    final comment = row['comment'] as String;
+    final variable = (row['var_value'] as String?) ?? '';
+
+    if (rawJson.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is Map) {
+          final typed = <String, Object?>{};
+          for (final entry in decoded.entries) {
+            if (entry.key is String) {
+              typed[entry.key as String] = entry.value;
+            }
+          }
+          return BookSource.fromLegadoJson(typed, rawJson: rawJson).copyWith(
+            url: url,
+            name: name,
+            group: group,
+            type: type,
+            enabled: enabled,
+            enabledExplore: enabledExplore,
+            executionPolicy: executionPolicy,
+            weight: weight,
+            comment: comment,
+            variable: variable,
+          );
+        }
+      } catch (_) {
+        // Fallback to column-only source below.
+      }
+    }
+
     return BookSource(
-      url: row['url'] as String,
-      name: row['name'] as String,
-      group: row['group_name'] as String,
-      type: _parseType(row['source_type'] as String?),
-      enabled: (row['enabled'] as int) == 1,
-      enabledExplore: (row['enabled_explore'] as int) == 1,
-      executionPolicy: _parsePolicy(row['execution_policy'] as String?),
-      weight: row['weight'] as int,
-      comment: row['comment'] as String,
+      url: url,
+      name: name,
+      group: group,
+      type: type,
+      enabled: enabled,
+      enabledExplore: enabledExplore,
+      executionPolicy: executionPolicy,
+      weight: weight,
+      comment: comment,
+      variable: variable,
+      rawJson: rawJson,
     );
   }
 
   @override
   Future<List<BookSource>> listSources() async {
-    final rows = _database.raw.select(
-      'SELECT * FROM book_sources ORDER BY weight DESC, name ASC;',
-    );
+    final rows = _database.raw.select('''
+      SELECT book_sources.*, COALESCE(source_variables.value, '') AS var_value
+      FROM book_sources
+      LEFT JOIN source_variables ON source_variables.source_url = book_sources.url
+      ORDER BY weight DESC, name ASC;
+    ''');
     return rows.map(_fromRow).toList(growable: false);
   }
 
-  @override
-  Future<void> upsertSource(BookSource source) async {
-    final stmt = _database.raw.prepare('''
+  static const String _upsertSql = '''
       INSERT INTO book_sources (
         url, name, group_name, source_type, enabled, enabled_explore,
-        execution_policy, weight, comment
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        execution_policy, weight, comment, raw_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(url) DO UPDATE SET
         name = excluded.name,
         group_name = excluded.group_name,
@@ -63,23 +108,40 @@ class SqliteBookSourceRepository implements BookSourceRepository {
         enabled_explore = excluded.enabled_explore,
         execution_policy = excluded.execution_policy,
         weight = excluded.weight,
-        comment = excluded.comment;
-    ''');
-    try {
-      stmt.execute(<Object?>[
-        source.url,
-        source.name,
-        source.group,
-        source.type.name,
-        source.enabled ? 1 : 0,
-        source.enabledExplore ? 1 : 0,
-        source.executionPolicy.name,
-        source.weight,
-        source.comment,
-      ]);
-    } finally {
-      stmt.close();
+        comment = excluded.comment,
+        raw_json = excluded.raw_json;
+    ''';
+
+  @override
+  Future<void> upsertSource(BookSource source) =>
+      upsertSources(<BookSource>[source]);
+
+  @override
+  Future<void> upsertSources(List<BookSource> sources) async {
+    if (sources.isEmpty) {
+      return;
     }
+    _database.runInTransaction(() {
+      final stmt = _database.raw.prepare(_upsertSql);
+      try {
+        for (final source in sources) {
+          stmt.execute(<Object?>[
+            source.url,
+            source.name,
+            source.group,
+            source.type.name,
+            source.enabled ? 1 : 0,
+            source.enabledExplore ? 1 : 0,
+            source.executionPolicy.name,
+            source.weight,
+            source.comment,
+            source.rawJson,
+          ]);
+        }
+      } finally {
+        stmt.close();
+      }
+    });
   }
 
   @override
@@ -89,6 +151,44 @@ class SqliteBookSourceRepository implements BookSourceRepository {
     );
     try {
       stmt.execute(<Object?>[enabled ? 1 : 0, url]);
+    } finally {
+      stmt.close();
+    }
+  }
+
+  @override
+  Future<void> removeSource(String url) async {
+    final stmt = _database.raw.prepare(
+      'DELETE FROM book_sources WHERE url = ?;',
+    );
+    try {
+      stmt.execute(<Object?>[url]);
+    } finally {
+      stmt.close();
+    }
+  }
+
+  @override
+  Future<String> getSourceVariable(String url) async {
+    final rows = _database.raw.select(
+      'SELECT value FROM source_variables WHERE source_url = ? LIMIT 1;',
+      <Object?>[url],
+    );
+    if (rows.isEmpty) {
+      return '';
+    }
+    return (rows.first['value'] as String?) ?? '';
+  }
+
+  @override
+  Future<void> setSourceVariable(String url, String value) async {
+    final stmt = _database.raw.prepare('''
+      INSERT INTO source_variables (source_url, value)
+      VALUES (?, ?)
+      ON CONFLICT(source_url) DO UPDATE SET value = excluded.value;
+    ''');
+    try {
+      stmt.execute(<Object?>[url, value]);
     } finally {
       stmt.close();
     }

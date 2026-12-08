@@ -49,6 +49,10 @@ class EpubBookParser implements BookParser {
     r'</(?:p|div|h[1-6]|li|blockquote|section|article|tr)>',
     caseSensitive: false,
   );
+  static final RegExp _imgTagRegex = RegExp(
+    r'<(?:img|image)\b[^>]*(?:src|xlink:href|href)\s*=\s*["\x27]([^"\x27]+)["\x27][^>]*/?>',
+    caseSensitive: false,
+  );
   static final RegExp _anyTagRegex = RegExp(r'<[^>]+>');
 
   @override
@@ -56,13 +60,14 @@ class EpubBookParser implements BookParser {
       filePath.toLowerCase().endsWith('.epub');
 
   @override
-  Future<ParsedBook> parse(String filePath) async {
+  Future<ParsedBook> parse(String filePath, {String? imageOutputDir}) async {
     final file = File(filePath);
     final bytes = await file.readAsBytes();
     return parseBytes(
       bytes,
       fileName: p.basename(filePath),
       filePath: filePath,
+      imageOutputDir: imageOutputDir,
     );
   }
 
@@ -71,6 +76,7 @@ class EpubBookParser implements BookParser {
     Uint8List bytes, {
     required String fileName,
     String? filePath,
+    String? imageOutputDir,
   }) async {
     final archive = ZipDecoder().decodeBytes(bytes);
     final entryMap = _indexArchive(archive);
@@ -113,7 +119,12 @@ class EpubBookParser implements BookParser {
       }
 
       final html = _decodeEntryText(entry);
-      final extracted = _extractReadableParagraphs(html);
+      final extracted = _extractReadableParagraphs(
+        html,
+        chapterHref: item.href,
+        entryMap: entryMap,
+        imageOutputDir: imageOutputDir,
+      );
       if (extracted.isEmpty) {
         continue;
       }
@@ -448,12 +459,48 @@ class EpubBookParser implements BookParser {
     return null;
   }
 
-  String _extractReadableParagraphs(String html) {
+  String _extractReadableParagraphs(
+    String html, {
+    required String chapterHref,
+    required Map<String, ArchiveFile> entryMap,
+    String? imageOutputDir,
+  }) {
+    final chapterDir = p.posix.dirname(chapterHref);
     var cleaned = html
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
         .replaceAll(_headTagRegex, '\n')
         .replaceAll(_scriptStyleRegex, '\n')
+        .replaceAllMapped(_imgTagRegex, (match) {
+          final rawSrc = (match.group(1) ?? '').trim();
+          if (rawSrc.isEmpty) {
+            return '';
+          }
+          if (rawSrc.startsWith('http://') || rawSrc.startsWith('https://')) {
+            return '\n\n[IMG:$rawSrc]\n\n';
+          }
+          final cleanSrc = rawSrc.split('#').first.split('?').first;
+          final resolvedZipPath = chapterDir == '.' || chapterDir.isEmpty
+              ? _normalizeZipPath(cleanSrc)
+              : _normalizeZipPath(p.posix.join(chapterDir, cleanSrc));
+          if (imageOutputDir != null && imageOutputDir.trim().isNotEmpty) {
+            final imgEntry = _lookupEntry(entryMap, resolvedZipPath);
+            if (imgEntry != null) {
+              try {
+                final outFile = File(
+                  p.joinAll(<String>[
+                    imageOutputDir,
+                    ...resolvedZipPath.split('/').where((s) => s.isNotEmpty),
+                  ]),
+                );
+                outFile.parent.createSync(recursive: true);
+                outFile.writeAsBytesSync(imgEntry.readBytes() ?? const <int>[]);
+                return '\n\n[IMG:${outFile.path}]\n\n';
+              } catch (_) {}
+            }
+          }
+          return '\n\n[IMG:epub://$resolvedZipPath]\n\n';
+        })
         .replaceAll(_brTagRegex, '\n')
         .replaceAll(_blockCloseRegex, '\n\n')
         .replaceAll(_anyTagRegex, '');

@@ -34,6 +34,15 @@ class SqliteBookmarkRepository implements BookmarkRepository {
   }
 
   @override
+  Future<List<Bookmark>> listAllBookmarks() async {
+    final rows = _database.raw.select('''
+      SELECT * FROM bookmarks
+      ORDER BY created_at DESC;
+    ''');
+    return rows.map(_fromRow).toList(growable: false);
+  }
+
+  @override
   Future<void> addBookmark(Bookmark bookmark) async {
     final stmt = _database.raw.prepare('''
       INSERT INTO bookmarks (

@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:book_parser/book_parser.dart';
 import 'package:charset/charset.dart';
 import 'package:core_domain/core_domain.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 Uint8List _buildSampleEpubBytes() {
@@ -37,6 +39,7 @@ Uint8List _buildSampleEpubBytes() {
     <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
     <item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
     <item id="c2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img1" href="Images/cover.png" media-type="image/png"/>
   </manifest>
   <spine toc="ncx">
     <itemref idref="c1"/>
@@ -66,9 +69,13 @@ Uint8List _buildSampleEpubBytes() {
 <head><title>Ch1</title><style>body { color: #000; }</style></head>
 <body>
   <p>第一段内容 &amp; 实体解析。</p>
+  <img src="../Images/cover.png" alt="插图"/>
   <p>第二段内容 &ldquo;引号&rdquo; 测试。</p>
 </body>
 </html>''',
+  );
+  archive.addFile(
+    ArchiveFile('OEBPS/Images/cover.png', 4, const <int>[137, 80, 78, 71]),
   );
   addString(
     'OEBPS/Text/ch2.xhtml',
@@ -172,10 +179,32 @@ void main() {
       expect(parsed.chapters, hasLength(2));
       expect(parsed.chapters[0].title, '第一章 云端起步');
       expect(parsed.chapters[0].content, contains('第一段内容 & 实体解析。'));
+      expect(parsed.chapters[0].content, contains('[IMG:epub://OEBPS/Images/cover.png]'));
       expect(parsed.chapters[0].content, contains('“引号” 测试。'));
       expect(parsed.chapters[0].content, isNot(contains('color: #000')));
       expect(parsed.chapters[1].title, '第二章 线条秩序');
       expect(parsed.chapters[1].content, contains('这里是第二章的真实正文。'));
+    });
+
+    test('extracts EPUB images to imageOutputDir when provided', () async {
+      final epubBytes = _buildSampleEpubBytes();
+      final tempDir = await Directory.systemTemp.createTemp('epub_img_test_');
+      try {
+        final parsed = await facade.parseBytes(
+          epubBytes,
+          fileName: 'sample.epub',
+          imageOutputDir: tempDir.path,
+        );
+        final expectedPath = p.join(tempDir.path, 'OEBPS', 'Images', 'cover.png');
+        expect(parsed.chapters[0].content, contains('[IMG:$expectedPath]'));
+        final imgFile = File(expectedPath);
+        expect(imgFile.existsSync(), isTrue);
+        expect(imgFile.readAsBytesSync(), const <int>[137, 80, 78, 71]);
+      } finally {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      }
     });
   });
 }

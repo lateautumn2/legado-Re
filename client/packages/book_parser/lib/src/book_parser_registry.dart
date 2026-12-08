@@ -16,9 +16,9 @@ class LocalBookParserFacade {
   bool isSupported(String filePath) =>
       txtParser.canParse(filePath) || epubParser.canParse(filePath);
 
-  Future<ParsedBook> parseFile(String filePath) {
+  Future<ParsedBook> parseFile(String filePath, {String? imageOutputDir}) {
     if (epubParser.canParse(filePath)) {
-      return epubParser.parse(filePath);
+      return epubParser.parse(filePath, imageOutputDir: imageOutputDir);
     }
     if (txtParser.canParse(filePath)) {
       return txtParser.parse(filePath);
@@ -30,12 +30,14 @@ class LocalBookParserFacade {
     Uint8List bytes, {
     required String fileName,
     String? filePath,
+    String? imageOutputDir,
   }) {
     if (epubParser.canParse(fileName)) {
       return epubParser.parseBytes(
         bytes,
         fileName: fileName,
         filePath: filePath,
+        imageOutputDir: imageOutputDir,
       );
     }
     if (txtParser.canParse(fileName)) {
