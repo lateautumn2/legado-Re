@@ -1,4 +1,6 @@
-﻿import 'package:core_domain/core_domain.dart';
+﻿import 'dart:async';
+
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -263,5 +265,128 @@ void main() {
     await tester.tap(find.text('选项二'));
     await tester.pumpAndSettle();
     expect(chosen, 'two');
+  });
+
+  testWidgets(
+      'showFloatingSheet supports optional title and custom contentPadding',
+      (tester) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    late BuildContext hostContext;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              hostContext = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+
+    unawaited(
+      showFloatingSheet<void>(
+        context: hostContext,
+        title: '测试弹窗',
+        builder: (_) => const Text('带标题内容'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('测试弹窗'), findsOneWidget);
+    expect(find.text('带标题内容'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byIcon(Icons.close_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(HairlineDivider),
+      ),
+      findsOneWidget,
+    );
+    final titledScroll = tester.widget<SingleChildScrollView>(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(SingleChildScrollView),
+      ),
+    );
+    expect(titledScroll.padding, const EdgeInsets.fromLTRB(20, 16, 20, 20));
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    unawaited(
+      showFloatingSheet<void>(
+        context: hostContext,
+        title: null,
+        contentPadding: const EdgeInsets.only(top: 2, bottom: 14),
+        builder: (_) => const Text('无标题贴边内容'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('无标题贴边内容'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(HairlineDivider),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byIcon(Icons.close_rounded),
+      ),
+      findsNothing,
+    );
+    final customScroll = tester.widget<SingleChildScrollView>(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(SingleChildScrollView),
+      ),
+    );
+    expect(customScroll.padding, const EdgeInsets.only(top: 2, bottom: 14));
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    unawaited(
+      showFloatingSheet<void>(
+        context: hostContext,
+        title: '   ',
+        contentPadding: EdgeInsets.zero,
+        builder: (_) => const Text('空白标题内容'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('空白标题内容'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(HairlineDivider),
+      ),
+      findsNothing,
+    );
+    final zeroScroll = tester.widget<SingleChildScrollView>(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(SingleChildScrollView),
+      ),
+    );
+    expect(zeroScroll.padding, EdgeInsets.zero);
   });
 }

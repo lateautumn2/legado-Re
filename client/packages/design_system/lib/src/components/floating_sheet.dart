@@ -6,7 +6,11 @@ Future<T?> showFloatingSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   String? title,
+  EdgeInsetsGeometry? contentPadding,
 }) {
+  final resolvedTitle = title?.trim();
+  final hasTitle = resolvedTitle != null && resolvedTitle.isNotEmpty;
+
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -50,14 +54,14 @@ Future<T?> showFloatingSheet<T>({
                         ),
                       ),
                     ),
-                    if (title != null) ...<Widget>[
+                    if (hasTitle) ...<Widget>[
                       Padding(
                         padding: const EdgeInsets.fromLTRB(20, 12, 14, 10),
                         child: Row(
                           children: <Widget>[
                             Expanded(
                               child: Text(
-                                title,
+                                resolvedTitle,
                                 style: TextStyle(
                                   color: tokens.inkPrimary,
                                   fontSize: 16,
@@ -78,11 +82,11 @@ Future<T?> showFloatingSheet<T>({
                         ),
                       ),
                       const HairlineDivider(),
-                    ] else
-                      const SizedBox(height: 8),
+                    ],
                     Flexible(
                       child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                        padding: contentPadding ??
+                            const EdgeInsets.fromLTRB(20, 16, 20, 20),
                         child: builder(sheetContext),
                       ),
                     ),

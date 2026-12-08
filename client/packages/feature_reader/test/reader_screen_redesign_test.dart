@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_reader/feature_reader.dart';
@@ -411,15 +413,79 @@ void main() {
       // Open R4 目录三 Tab
       await tester.tap(find.text('目录'));
       await tester.pumpAndSettle();
-      expect(find.text('目录 2'), findsOneWidget);
-      expect(find.text('书签 0'), findsOneWidget);
-      expect(find.text('笔记 1'), findsOneWidget);
+      final sheetScope = find.byType(BottomSheet);
+      final indicatorFinder = find.descendant(
+        of: sheetScope,
+        matching: find.byKey(const ValueKey<String>('toc-tab-indicator-align')),
+      );
+      expect(find.text('目录、书签与笔记'), findsNothing);
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('目录')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('书签')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('0')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('笔记')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('1')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('共 2 章 · 当前第 1 章')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('定位')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('正序')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.byType(FloatingCard)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: sheetScope,
+          matching: find.byKey(
+            const ValueKey<String>('toc-current-chapter-indicator'),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('当前')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<AnimatedAlign>(indicatorFinder).alignment,
+        Alignment.bottomLeft,
+      );
 
       // Toggle order to 倒序 in 目录
-      await tester.tap(find.text('正序'));
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('正序')),
+      );
       await tester.pumpAndSettle();
-      expect(find.text('倒序'), findsOneWidget);
-      final sheetScope = find.byType(BottomSheet);
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('倒序')),
+        findsOneWidget,
+      );
       final ch1Dy = tester
           .getTopLeft(
             find.descendant(of: sheetScope, matching: find.text('第二章 潮落')),
@@ -433,13 +499,41 @@ void main() {
       expect(ch1Dy, lessThan(ch0Dy));
 
       // Switch to 书签 empty state
-      await tester.tap(find.text('书签 0'));
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('书签')),
+      );
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedAlign>(indicatorFinder).alignment,
+        Alignment.bottomCenter,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('共 0 条书签')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('定位')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('倒序')),
+        findsOneWidget,
+      );
       expect(find.text('暂无书签，可在右上角「更多」中添加书签'), findsOneWidget);
 
       // Switch to 笔记 Tab -> tap note jumps to chapter 1
-      await tester.tap(find.text('笔记 1'));
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('笔记')),
+      );
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedAlign>(indicatorFinder).alignment,
+        Alignment.bottomRight,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('共 1 条划线与笔记')),
+        findsOneWidget,
+      );
       expect(find.text('跨章定位笔记'), findsOneWidget);
       await tester.tap(find.text('第二章关键划线'));
       await tester.pumpAndSettle();
@@ -624,6 +718,317 @@ void main() {
       await tester.pumpAndSettle();
       expect(highlights, hasLength(1));
       expect(highlights.single.note, '重点批注测试');
+    });
+
+    testWidgets(
+        'R4 v1.1 TOC sheet: 1361 chapters on 375px narrow screen, sliding indicator, locate in asc/desc, close & 3 empty states',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final manyChapters = List<BookChapter>.generate(
+        1361,
+        (i) => BookChapter(
+          id: 'ch-$i',
+          bookId: 'b1',
+          index: i,
+          title: '第 ${i + 1} 章 风起云涌',
+          url: 'https://book.example/ch/$i',
+        ),
+      );
+      const twoBookmarks = <Bookmark>[
+        Bookmark(
+          id: 'bm-1',
+          bookId: 'b1',
+          chapterIndex: 10,
+          chapterTitle: '第 11 章 山雨欲来',
+          excerpt: '山雨欲来风满楼。',
+          createdAtEpochMs: 1000,
+        ),
+        Bookmark(
+          id: 'bm-2',
+          bookId: 'b1',
+          chapterIndex: 37,
+          chapterTitle: '第 38 章 风起云涌',
+          excerpt: '风起云涌之际。',
+          createdAtEpochMs: 2000,
+        ),
+      ];
+      const oneHighlight = <ReadingHighlight>[
+        ReadingHighlight(
+          id: 'hl-1',
+          bookId: 'b1',
+          chapterIndex: 37,
+          chapterTitle: '第 38 章 风起云涌',
+          startOffset: 0,
+          endOffset: 6,
+          selectedText: '长风破浪会有时',
+          note: '重点批注',
+          colorIndex: 0,
+          createdAtEpochMs: 3000,
+          updatedAtEpochMs: 3000,
+        ),
+      ];
+
+      late BuildContext hostContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                hostContext = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      unawaited(
+        showReaderTocSheet(
+          context: hostContext,
+          chapters: manyChapters,
+          currentChapterIndex: 37,
+          bookmarks: twoBookmarks,
+          highlights: oneHighlight,
+          onSelectChapter: (_) {},
+          onSelectBookmark: (_) {},
+          onDeleteBookmark: (_) {},
+          onSelectHighlight: (_) {},
+          onEditHighlight: (_) async {},
+          onDeleteHighlight: (_) {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final sheetScope = find.byType(BottomSheet);
+      expect(sheetScope, findsOneWidget);
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('目录')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('1361')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('书签')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('笔记')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('1')),
+        findsOneWidget,
+      );
+
+      final tab0Rect = tester.getRect(
+        find
+            .ancestor(
+              of: find.descendant(of: sheetScope, matching: find.text('目录')),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      final tab1Rect = tester.getRect(
+        find
+            .ancestor(
+              of: find.descendant(of: sheetScope, matching: find.text('书签')),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      final tab2Rect = tester.getRect(
+        find
+            .ancestor(
+              of: find.descendant(of: sheetScope, matching: find.text('笔记')),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      expect(tab0Rect.top, tab1Rect.top);
+      expect(tab1Rect.top, tab2Rect.top);
+      expect((tab0Rect.width - tab1Rect.width).abs(), lessThan(1.0));
+      expect((tab1Rect.width - tab2Rect.width).abs(), lessThan(1.0));
+
+      expect(
+        find.descendant(of: sheetScope, matching: find.byType(FloatingCard)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: sheetScope,
+          matching: find.text('共 1361 章 · 当前第 38 章'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('第 38 章 风起云涌')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('当前')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: sheetScope,
+          matching: find.byKey(
+            const ValueKey<String>('toc-current-chapter-indicator'),
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      // Scroll away from chapter 38, then tap 定位 in ascending order
+      final listFinder = find.descendant(
+        of: sheetScope,
+        matching: find.byType(ListView),
+      );
+      await tester.drag(listFinder, const Offset(0, -1500));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('第 38 章 风起云涌')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('定位')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('第 38 章 风起云涌')),
+        findsOneWidget,
+      );
+
+      // Switch to 倒序, verify chapter 38 is offscreen, then tap 定位
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('正序')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('倒序')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('第 38 章 风起云涌')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('定位')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('第 38 章 风起云涌')),
+        findsOneWidget,
+      );
+
+      // Verify sliding indicator across all 3 tabs
+      final indicatorFinder = find.descendant(
+        of: sheetScope,
+        matching: find.byKey(const ValueKey<String>('toc-tab-indicator-align')),
+      );
+      expect(
+        tester.widget<AnimatedAlign>(indicatorFinder).alignment,
+        Alignment.bottomLeft,
+      );
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('书签')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedAlign>(indicatorFinder).alignment,
+        Alignment.bottomCenter,
+      );
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('笔记')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnimatedAlign>(indicatorFinder).alignment,
+        Alignment.bottomRight,
+      );
+
+      // Close sheet via close button
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.byTooltip('关闭')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+
+      // Re-open with all empty states
+      unawaited(
+        showReaderTocSheet(
+          context: hostContext,
+          chapters: const <BookChapter>[],
+          currentChapterIndex: 0,
+          bookmarks: const <Bookmark>[],
+          highlights: const <ReadingHighlight>[],
+          onSelectChapter: (_) {},
+          onSelectBookmark: (_) {},
+          onDeleteBookmark: (_) {},
+          onSelectHighlight: (_) {},
+          onEditHighlight: (_) async {},
+          onDeleteHighlight: (_) {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('共 0 章')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('定位')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('暂无章节目录')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('书签')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('共 0 条书签')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: sheetScope,
+          matching: find.text('暂无书签，可在右上角「更多」中添加书签'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(of: sheetScope, matching: find.text('笔记')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sheetScope, matching: find.text('共 0 条划线与笔记')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: sheetScope,
+          matching: find.text('暂无划线与笔记，长按正文选择文字即可添加'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     });
   });
 }
