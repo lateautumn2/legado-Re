@@ -1,0 +1,629 @@
+import 'package:core_domain/core_domain.dart';
+import 'package:design_system/design_system.dart';
+import 'package:feature_reader/feature_reader.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  const sampleChapters = <BookChapter>[
+    BookChapter(
+      id: 'c0',
+      bookId: 'b1',
+      index: 0,
+      title: '第一章 云起',
+      url: 'https://book.example/c0',
+    ),
+    BookChapter(
+      id: 'c1',
+      bookId: 'b1',
+      index: 1,
+      title: '第二章 潮落',
+      url: 'https://book.example/c1',
+    ),
+  ];
+
+  const onlineBook = Book(
+    id: 'b1',
+    title: '青崖问道录',
+    author: '墨客',
+    mediaType: BookMediaType.text,
+    originUrl: 'https://src.example',
+    originName: '测试站源',
+    sourceUrl: 'https://src.example',
+    tocUrl: 'https://book.example/toc',
+    totalChapters: 2,
+    isLocal: false,
+  );
+
+  const localBook = Book(
+    id: 'b-local',
+    title: '本地随笔',
+    author: '',
+    mediaType: BookMediaType.text,
+    originUrl: 'local',
+    originName: '本地导入',
+    totalChapters: 2,
+    isLocal: true,
+  );
+
+  group('ReaderScreen Redesign (R1-R7)', () {
+    testWidgets('R1 Head has strictly 3 icon-only buttons, refresh handles success & failure, local disables change-source',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var failNextRefresh = true;
+      var refreshCalls = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+          home: ReaderScreen(
+            book: onlineBook,
+            chapters: sampleChapters,
+            readerSettings: const ReaderSettings(),
+            themePreset: ThemePreset.paperLight,
+            accentPreset: AccentPreset.slateTeal,
+            onUpdateReaderSettings: (_) {},
+            onSelectThemePreset: (_) {},
+            loadChapterContent: (chapter, {forceRefresh = false}) async {
+              if (forceRefresh) {
+                refreshCalls++;
+                if (failNextRefresh) {
+                  throw StateError('network offline');
+                }
+                return '刷新后的全新正文内容。';
+              }
+              return '初始缓存章节正文内容。';
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('初始缓存章节正文内容'), findsOneWidget);
+
+      // Tap center to show overlay
+      await tester.tapAt(const Offset(195, 420));
+      await tester.pumpAndSettle();
+
+      // Strictly 3 icon buttons in Head right area, no text pills like '本地' or '换源' text
+      final head = find.byType(ReaderHeadOverlay);
+      expect(head, findsOneWidget);
+      expect(
+        find.descendant(of: head, matching: find.byTooltip('换源')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: head, matching: find.byTooltip('刷新')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: head, matching: find.byTooltip('更多')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: head, matching: find.text('换源')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: head, matching: find.byTooltip('全书搜索')),
+        findsNothing,
+      );
+
+      // Refresh failure preserves original content & shows failure snackbar
+      await tester.tap(find.descendant(of: head, matching: find.byTooltip('刷新')));
+      await tester.pumpAndSettle();
+      expect(refreshCalls, 1);
+      expect(find.text('刷新失败，请检查网络或书源'), findsOneWidget);
+      expect(find.textContaining('初始缓存章节正文内容'), findsOneWidget);
+
+      // Refresh success updates body & shows success toast
+      failNextRefresh = false;
+      await tester.tap(find.descendant(of: head, matching: find.byTooltip('刷新')));
+      await tester.pumpAndSettle();
+      expect(refreshCalls, 2);
+      expect(find.text('已刷新当前章节'), findsOneWidget);
+      expect(find.textContaining('刷新后的全新正文内容'), findsOneWidget);
+
+      // Local book change-source tap shows unsupported tip
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+          home: ReaderScreen(
+            key: const ValueKey<String>('local-reader'),
+            book: localBook,
+            chapters: sampleChapters,
+            readerSettings: const ReaderSettings(),
+            themePreset: ThemePreset.paperLight,
+            accentPreset: AccentPreset.slateTeal,
+            onUpdateReaderSettings: (_) {},
+            onSelectThemePreset: (_) {},
+            loadChapterContent: (chapter, {forceRefresh = false}) async => '本地内容',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(195, 420));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('换源'));
+      await tester.pumpAndSettle();
+      expect(find.text('本地书籍不支持换源'), findsOneWidget);
+    });
+
+    testWidgets('R2 More sheet renders book info card, 4x2 grid, bookmark toggle, address, loginUi, replace return reload & batch placeholder',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var replaceRuleApplied = false;
+      var infoOpened = false;
+      String? savedVarJson;
+      final bookmarks = <Bookmark>[];
+
+      const sourceWithLoginUi = BookSource(
+        url: 'https://src.example',
+        name: '测试站源',
+        loginUi: '[{"name":"账号","type":"text"},{"name":"密码","type":"password"}]',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+          home: StatefulBuilder(
+            builder: (context, setHostState) => ReaderScreen(
+              book: onlineBook,
+              chapters: sampleChapters,
+              matchedSource: sourceWithLoginUi,
+              bookmarks: List<Bookmark>.unmodifiable(bookmarks),
+              readerSettings: const ReaderSettings(),
+              themePreset: ThemePreset.paperLight,
+              accentPreset: AccentPreset.slateTeal,
+              onUpdateReaderSettings: (_) {},
+              onSelectThemePreset: (_) {},
+              onAddBookmark: (bm) => setHostState(() => bookmarks.add(bm)),
+              onRemoveBookmark: (id) => setHostState(
+                () => bookmarks.removeWhere((b) => b.id == id),
+              ),
+              onOpenBookInfo: () async => infoOpened = true,
+              onOpenReplaceRules: () async => replaceRuleApplied = true,
+              onSaveSourceVariable: (_, val) async => savedVarJson = val,
+              loadChapterContent: (chapter, {forceRefresh = false}) async =>
+                  replaceRuleApplied ? '净化后纯净正文。' : '含广告水印的正文。',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(const Offset(187, 400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('书籍与更多功能'), findsOneWidget);
+      expect(find.text('青崖问道录'), findsAtLeastNWidgets(1));
+      expect(find.text('墨客'), findsOneWidget);
+      expect(find.text('详情'), findsOneWidget);
+      for (final label in const <String>[
+        '书源登录',
+        '正文地址',
+        '添加书签',
+        '搜索正文',
+        '替换净化',
+        '换源',
+        '刷新',
+        '批量下载',
+        '敬请期待',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+
+      // Toggle bookmark inside More sheet -> turns to 已添书签
+      await tester.tap(find.text('添加书签'));
+      await tester.pumpAndSettle();
+      expect(find.text('已添书签'), findsOneWidget);
+      expect(bookmarks, hasLength(1));
+
+      // Tap 批量下载 placeholder
+      await tester.tap(find.text('批量下载'));
+      await tester.pumpAndSettle();
+      expect(find.text('批量下载功能将在后续版本上线'), findsOneWidget);
+
+      // Re-open More -> test 替换净化 returns and reloads chapter
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('替换净化'));
+      await tester.pumpAndSettle();
+      expect(replaceRuleApplied, isTrue);
+      expect(find.textContaining('净化后纯净正文'), findsOneWidget);
+
+      // Re-open More -> test 详情
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('详情'));
+      await tester.pumpAndSettle();
+      expect(infoOpened, isTrue);
+
+      // Re-open More -> test 书源登录 loginUi form
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('书源登录'));
+      await tester.pumpAndSettle();
+      expect(find.text('账号'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'alice');
+      await tester.tap(find.text('保存登录信息'));
+      await tester.pumpAndSettle();
+      expect(savedVarJson, contains('alice'));
+    });
+
+    testWidgets('R3 Bottom 4-item dock, slider modes, Right-edge 3-item dock, TTS spacing & live AI context',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var settings = const ReaderSettings(autoTurnSeconds: 3);
+      var themePreset = ThemePreset.warmPaper;
+      ReaderAiContext? capturedAiCtx;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(themePreset, AccentPreset.slateTeal),
+          home: StatefulBuilder(
+            builder: (context, setHostState) => ReaderScreen(
+              book: onlineBook,
+              chapters: sampleChapters,
+              readerSettings: settings,
+              themePreset: themePreset,
+              accentPreset: AccentPreset.slateTeal,
+              onUpdateReaderSettings: (next) =>
+                  setHostState(() => settings = next),
+              onSelectThemePreset: (next) =>
+                  setHostState(() => themePreset = next),
+              loadChapterContent: (chapter, {forceRefresh = false}) async =>
+                  chapter.index == 0 ? '第一章内容' : '第二章实时内容供AI解读',
+              aiSheetBuilder: (ctx, aiCtx) {
+                capturedAiCtx = aiCtx;
+                return Text('${aiCtx.chapterTitle}::${aiCtx.chapterContent}');
+              },
+              ttsOverlayBuilder: (ctx, onClose, chTitle, chText, onNext, startText,
+                      charOff, onPlaying) =>
+                  Container(
+                key: const Key('mock-tts-bar'),
+                height: 60,
+                color: Colors.teal,
+                child: Text('TTS:$chTitle'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(const Offset(195, 420));
+      await tester.pumpAndSettle();
+
+      // Strictly 4 items in BottomDock
+      final dock = find.byType(ReaderBottomDock);
+      expect(find.descendant(of: dock, matching: find.text('目录')), findsOneWidget);
+      expect(find.descendant(of: dock, matching: find.text('排版')), findsOneWidget);
+      expect(find.descendant(of: dock, matching: find.text('AI')), findsOneWidget);
+      expect(find.descendant(of: dock, matching: find.text('设置')), findsOneWidget);
+      expect(find.descendant(of: dock, matching: find.text('听书')), findsNothing);
+      expect(find.descendant(of: dock, matching: find.text('更多')), findsNothing);
+
+      // Right-edge dock has 听书 / 自动 / 夜间
+      final rightDock = find.byType(ReaderRightEdgeDock);
+      expect(find.descendant(of: rightDock, matching: find.text('听书')), findsOneWidget);
+      expect(find.descendant(of: rightDock, matching: find.text('自动')), findsOneWidget);
+      expect(find.descendant(of: rightDock, matching: find.text('夜间')), findsOneWidget);
+
+      final rightDockDyBeforeTts = tester.getTopLeft(rightDock).dy;
+
+      // Toggle TTS -> Right-edge dock shifts upward without overlap
+      await tester.tap(find.descendant(of: rightDock, matching: find.text('听书')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('mock-tts-bar')), findsOneWidget);
+      final rightDockBottomAfterTts = tester.getBottomLeft(rightDock).dy;
+      final ttsTop = tester.getTopLeft(find.byKey(const Key('mock-tts-bar'))).dy;
+      expect(tester.getTopLeft(rightDock).dy, lessThan(rightDockDyBeforeTts));
+      expect(ttsTop - rightDockBottomAfterTts, greaterThanOrEqualTo(14.0));
+
+      // Night/Day toggle restores warmPaper
+      await tester.tap(find.descendant(of: rightDock, matching: find.text('夜间')));
+      await tester.pumpAndSettle();
+      expect(themePreset, ThemePreset.inkDark);
+      await tester.tap(find.descendant(of: rightDock, matching: find.text('白天')));
+      await tester.pumpAndSettle();
+      expect(themePreset, ThemePreset.warmPaper);
+
+      // Jump to chapter 2 via next-chapter button, then open AI -> live chapter 2 context
+      await tester.tap(find.byTooltip('下一章'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: dock, matching: find.text('AI')));
+      await tester.pumpAndSettle();
+      expect(capturedAiCtx?.chapterTitle, '第二章 潮落');
+      expect(capturedAiCtx?.chapterContent, contains('第二章实时内容供AI解读'));
+    });
+
+    testWidgets('R4 Directory 3 tabs fit on 375px, toggle order, jump to note & R5 5 turn modes & R6 Lock screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var settings = const ReaderSettings();
+      var turnNextCalls = 0;
+
+      final highlights = <ReadingHighlight>[
+        const ReadingHighlight(
+          id: 'hl-jump',
+          bookId: 'b1',
+          chapterIndex: 1,
+          chapterTitle: '第二章 潮落',
+          startOffset: 2,
+          endOffset: 8,
+          selectedText: '第二章关键划线',
+          note: '跨章定位笔记',
+          colorIndex: 1,
+          createdAtEpochMs: 5000,
+          updatedAtEpochMs: 5000,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+          home: StatefulBuilder(
+            builder: (context, setHostState) => ReaderScreen(
+              book: onlineBook,
+              chapters: sampleChapters,
+              highlights: highlights,
+              readerSettings: settings,
+              themePreset: ThemePreset.paperLight,
+              accentPreset: AccentPreset.slateTeal,
+              onUpdateReaderSettings: (next) =>
+                  setHostState(() => settings = next),
+              onSelectThemePreset: (_) {},
+              loadChapterContent: (chapter, {forceRefresh = false}) async {
+                if (chapter.index == 1) {
+                  turnNextCalls++;
+                  return '第二章关键划线就在这里。';
+                }
+                return '第一章正文内容。';
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(const Offset(187, 400));
+      await tester.pumpAndSettle();
+
+      // Open R4 目录三 Tab
+      await tester.tap(find.text('目录'));
+      await tester.pumpAndSettle();
+      expect(find.text('目录 2'), findsOneWidget);
+      expect(find.text('书签 0'), findsOneWidget);
+      expect(find.text('笔记 1'), findsOneWidget);
+
+      // Toggle order to 倒序 in 目录
+      await tester.tap(find.text('正序'));
+      await tester.pumpAndSettle();
+      expect(find.text('倒序'), findsOneWidget);
+      final sheetScope = find.byType(BottomSheet);
+      final ch1Dy = tester
+          .getTopLeft(
+            find.descendant(of: sheetScope, matching: find.text('第二章 潮落')),
+          )
+          .dy;
+      final ch0Dy = tester
+          .getTopLeft(
+            find.descendant(of: sheetScope, matching: find.text('第一章 云起')),
+          )
+          .dy;
+      expect(ch1Dy, lessThan(ch0Dy));
+
+      // Switch to 书签 empty state
+      await tester.tap(find.text('书签 0'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂无书签，可在右上角「更多」中添加书签'), findsOneWidget);
+
+      // Switch to 笔记 Tab -> tap note jumps to chapter 1
+      await tester.tap(find.text('笔记 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('跨章定位笔记'), findsOneWidget);
+      await tester.tap(find.text('第二章关键划线'));
+      await tester.pumpAndSettle();
+      expect(turnNextCalls, 1);
+      expect(find.textContaining('第二章关键划线就在这里'), findsOneWidget);
+
+      // Open R5 排版 -> verify all 5 turn modes including 仿真
+      await tester.tapAt(const Offset(187, 400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('排版'));
+      await tester.pumpAndSettle();
+      for (final modeLabel in const <String>['仿真', '覆盖', '滑动', '滚动', '无动画']) {
+        expect(find.text(modeLabel), findsOneWidget);
+      }
+      await tester.tap(find.text('仿真'));
+      await tester.pumpAndSettle();
+      expect(settings.pageTurnMode, PageTurnMode.simulation);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      // Open R6 设置 -> verify 3 groups and test 锁定屏幕防误触
+      await tester.tap(find.text('设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('显示设置'), findsOneWidget);
+      expect(find.text('翻页设置'), findsOneWidget);
+      expect(find.text('菜单设置'), findsOneWidget);
+      await tester.tap(find.text('立即锁定'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ReaderLockOverlay), findsOneWidget);
+      expect(find.text('点击解锁'), findsOneWidget);
+
+      // Tap center while locked -> overlay must NOT open; hint shows
+      await tester.tapAt(const Offset(187, 400));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderHeadOverlay), findsNothing);
+      expect(find.text('屏幕已锁定，点击右下角按钮解锁'), findsOneWidget);
+
+      // Unlock -> restores normal reader interaction
+      await tester.tap(find.text('点击解锁'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderLockOverlay), findsNothing);
+      expect(find.text('屏幕已解锁'), findsOneWidget);
+    });
+
+    testWidgets('R7 Long-press selection opens 6-action bubble, supports copy, read aloud, dict, search, purify & highlight persistence',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      String? clipboardText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          clipboardText = args['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final rules = <ReplaceRule>[];
+      final highlights = <ReadingHighlight>[];
+      String? openedBrowserUrl;
+      String? ttsStartText;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+          home: StatefulBuilder(
+            builder: (context, setHostState) => ReaderScreen(
+              book: onlineBook,
+              chapters: sampleChapters,
+              highlights: List<ReadingHighlight>.unmodifiable(highlights),
+              readerSettings: const ReaderSettings(),
+              themePreset: ThemePreset.paperLight,
+              accentPreset: AccentPreset.slateTeal,
+              onUpdateReaderSettings: (_) {},
+              onSelectThemePreset: (_) {},
+              onAddReplaceRule: (rule) async => rules.add(rule),
+              onUpsertHighlight: (hl) async =>
+                  setHostState(() => highlights.add(hl)),
+              onOpenBrowserUrl: (url, {title = '', headers = const {}}) async {
+                openedBrowserUrl = url;
+              },
+              ttsOverlayBuilder: (ctx, onClose, chTitle, chText, onNext,
+                  startText, charOff, onPlaying) {
+                ttsStartText = startText;
+                return const SizedBox(key: Key('r7-tts'), height: 50);
+              },
+              loadChapterContent: (chapter, {forceRefresh = false}) async {
+                var body = '这是一个需要测试长按选词与划线笔记功能的完整段落文本。广告水印请删除。';
+                for (final r in rules) {
+                  body = body.replaceAll(r.pattern, r.replacement);
+                }
+                return body;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Long press on selectable body paragraph
+      final bodyTextFinder = find.textContaining('长按选词与划线笔记');
+      final center = tester.getCenter(bodyTextFinder);
+      await tester.longPressAt(center);
+      await tester.pumpAndSettle();
+
+      // 6 actions visible
+      expect(find.byType(ReaderSelectionActionBubble), findsOneWidget);
+      for (final action in const <String>[
+        '复制',
+        '朗读',
+        '字典',
+        '搜索',
+        '净化',
+        '笔记',
+      ]) {
+        expect(find.text(action), findsOneWidget);
+      }
+
+      // 1. Copy
+      await tester.tap(find.text('复制'));
+      await tester.pumpAndSettle();
+      expect(clipboardText, isNotNull);
+      expect(clipboardText, isNotEmpty);
+      expect(find.byType(ReaderSelectionActionBubble), findsNothing);
+
+      // 2. Long press again -> Dict
+      await tester.longPressAt(center);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('字典'));
+      await tester.pumpAndSettle();
+      expect(openedBrowserUrl, startsWith('https://www.zdic.net/hans/'));
+
+      // 3. Long press again -> Read Aloud
+      await tester.longPressAt(center);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('朗读'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('r7-tts')), findsOneWidget);
+      expect(ttsStartText, isNotEmpty);
+
+      // 4. Long press again -> Search
+      await tester.longPressAt(center);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('全书内容搜索'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      // 5. Long press again -> Purify
+      await tester.longPressAt(center);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('净化'));
+      await tester.pumpAndSettle();
+      expect(find.text('快速替换净化'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).at(1), '广告水印请删除。');
+      await tester.tap(find.text('保存并立即净化'));
+      await tester.pumpAndSettle();
+      expect(rules, hasLength(1));
+      expect(rules.single.isRegex, isFalse);
+      expect(find.textContaining('广告水印请删除'), findsNothing);
+
+      // 6. Long press again -> Note
+      await tester.longPressAt(center);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('笔记'));
+      await tester.pumpAndSettle();
+      expect(find.text('划线与笔记'), findsOneWidget);
+      expect(find.text('保存划线'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, '重点批注测试');
+      await tester.pump();
+      await tester.tap(find.text('保存笔记'));
+      await tester.pumpAndSettle();
+      expect(highlights, hasLength(1));
+      expect(highlights.single.note, '重点批注测试');
+    });
+  });
+}

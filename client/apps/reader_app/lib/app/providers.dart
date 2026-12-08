@@ -4,9 +4,20 @@ import 'dart:io';
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:core_storage/core_storage.dart';
+import 'package:feature_ai/feature_ai.dart';
+import 'package:feature_tts/feature_tts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/local_book_importer.dart';
+import 'package:reader_app/app/online_book_service.dart';
+import 'package:reader_app/app/webview/flutter_inappwebview_bridge.dart';
+import 'package:reader_app/app/webview/qysg_webview_executor.dart';
 import 'package:rule_engine/rule_engine.dart';
+
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+
+final Provider<LegadoDatabase?> databaseProvider =
+    Provider<LegadoDatabase?>((ref) => null);
 
 final Provider<BookRepository> bookRepositoryProvider =
     Provider<BookRepository>((ref) => InMemoryBookRepository());
@@ -23,16 +34,96 @@ final Provider<BookSourceRepository> bookSourceRepositoryProvider =
 final Provider<SettingsRepository> settingsRepositoryProvider =
     Provider<SettingsRepository>((ref) => InMemorySettingsRepository());
 
+final Provider<CookieStorePort> cookieStoreProvider =
+    Provider<CookieStorePort>((ref) => InMemoryCookieStore());
+
+final Provider<HostUserAgentStore> hostUserAgentStoreProvider =
+    Provider<HostUserAgentStore>((ref) => HostUserAgentStore());
+
+final Provider<WebViewBridgePort> webViewBridgeProvider =
+    Provider<WebViewBridgePort>((ref) {
+  return FlutterInAppWebViewBridge(
+    navigatorKey: rootNavigatorKey,
+    cookieStore: ref.watch(cookieStoreProvider),
+    userAgentStore: ref.watch(hostUserAgentStoreProvider),
+  );
+});
+
+final Provider<BookGroupRepository> bookGroupRepositoryProvider =
+    Provider<BookGroupRepository>((ref) => InMemoryBookGroupRepository());
+
+final Provider<SearchKeywordRepository> searchKeywordRepositoryProvider =
+    Provider<SearchKeywordRepository>(
+  (ref) => InMemorySearchKeywordRepository(),
+);
+
+final Provider<ReadRecordRepository> readRecordRepositoryProvider =
+    Provider<ReadRecordRepository>((ref) => InMemoryReadRecordRepository());
+
+final Provider<ReplaceRuleRepository> replaceRuleRepositoryProvider =
+    Provider<ReplaceRuleRepository>((ref) => InMemoryReplaceRuleRepository());
+
+final Provider<ReadingHighlightRepository> readingHighlightRepositoryProvider =
+    Provider<ReadingHighlightRepository>(
+  (ref) => InMemoryReadingHighlightRepository(),
+);
+
+final Provider<HttpClientPort> httpClientProvider = Provider<HttpClientPort>(
+  (ref) => DioHttpClient(
+    cookieStore: ref.watch(cookieStoreProvider),
+    userAgentStore: ref.watch(hostUserAgentStoreProvider),
+  ),
+);
+
+final Provider<QysgSourceExecutorPort> qysgExecutorProvider =
+    Provider<QysgSourceExecutorPort>((ref) {
+  final executor = QysgWebViewExecutor(
+    httpClient: ref.watch(httpClientProvider),
+    cookieStore: ref.watch(cookieStoreProvider),
+    webViewBridge: ref.watch(webViewBridgeProvider),
+    navigatorKey: rootNavigatorKey,
+    onAddBookUrl: (bookUrl) async {
+      final added = await ref.read(onlineBookServiceProvider).addBookByUrl(
+            bookUrl,
+          );
+      ref.read(booksProvider.notifier).addImportedBook(added);
+    },
+    onSaveSourceVariable: (sourceUrl, variable) async {
+      final repo = ref.read(bookSourceRepositoryProvider);
+      await repo.setSourceVariable(sourceUrl, variable);
+      await ref.read(sourcesProvider.notifier).refresh();
+    },
+  );
+  ref.onDispose(() => unawaited(executor.dispose()));
+  return executor;
+});
+
 final Provider<AppSettings> initialSettingsProvider =
     Provider<AppSettings>((ref) => const AppSettings());
 
 final Provider<List<Book>> initialBooksProvider =
-    Provider<List<Book>>((ref) => InMemoryBookRepository.defaultSeedBooks);
+    Provider<List<Book>>((ref) => const <Book>[]);
 
 final Provider<List<BookSource>> initialSourcesProvider =
-    Provider<List<BookSource>>(
-  (ref) => InMemoryBookSourceRepository.defaultSeedSources,
-);
+    Provider<List<BookSource>>((ref) => const <BookSource>[]);
+
+final Provider<List<BookGroup>> initialBookGroupsProvider =
+    Provider<List<BookGroup>>((ref) => const <BookGroup>[]);
+
+final Provider<List<SearchKeyword>> initialSearchKeywordsProvider =
+    Provider<List<SearchKeyword>>((ref) => const <SearchKeyword>[]);
+
+final Provider<List<ReadRecord>> initialReadBookRecordsProvider =
+    Provider<List<ReadRecord>>((ref) => const <ReadRecord>[]);
+
+final Provider<List<ReadRecordDaily>> initialReadDailyRecordsProvider =
+    Provider<List<ReadRecordDaily>>((ref) => const <ReadRecordDaily>[]);
+
+final Provider<List<ReplaceRule>> initialReplaceRulesProvider =
+    Provider<List<ReplaceRule>>((ref) => const <ReplaceRule>[]);
+
+final Provider<List<Bookmark>> initialAllBookmarksProvider =
+    Provider<List<Bookmark>>((ref) => const <Bookmark>[]);
 
 final Provider<LocalBookImporter> localBookImporterProvider =
     Provider<LocalBookImporter>((ref) {
@@ -42,27 +133,84 @@ final Provider<LocalBookImporter> localBookImporterProvider =
   );
 });
 
-class _UnimplementedHttpClientPort implements HttpClientPort {
-  const _UnimplementedHttpClientPort();
-
-  @override
-  Future<NetworkResponse> send(NetworkRequest request) {
-    throw UnimplementedError('Dio adapter will be connected in M3');
-  }
-}
-
 final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
     Provider<SourceExecutorRouter>((ref) {
   final settings = ref.watch(appSettingsProvider);
   final endpoint = settings.remoteParserEndpoint.trim();
-  const httpClient = _UnimplementedHttpClientPort();
+  final httpClient = ref.watch(httpClientProvider);
+  final cookieStore = ref.watch(cookieStoreProvider);
+  final webViewBridge = ref.watch(webViewBridgeProvider);
+  final qysgExecutor = ref.watch(qysgExecutorProvider);
 
   return SourceExecutorRouter(
-    localExecutor: const LocalRuleExecutor(httpClient: httpClient),
+    localExecutor: LocalRuleExecutor(
+      httpClient: httpClient,
+      cookieStore: cookieStore,
+      webViewBridge: webViewBridge,
+      qysgExecutor: qysgExecutor,
+    ),
     remoteExecutor: endpoint.isEmpty
         ? null
         : RemoteProxyExecutor(endpoint: endpoint, httpClient: httpClient),
     isRemoteAvailable: endpoint.isNotEmpty,
+  );
+});
+
+final Provider<OnlineBookService> onlineBookServiceProvider =
+    Provider<OnlineBookService>((ref) {
+  return OnlineBookService(
+    bookRepo: ref.watch(bookRepositoryProvider),
+    chapterRepo: ref.watch(chapterRepositoryProvider),
+    sourceRepo: ref.watch(bookSourceRepositoryProvider),
+    replaceRuleRepo: ref.watch(replaceRuleRepositoryProvider),
+    router: ref.watch(sourceExecutorRouterProvider),
+    httpClient: ref.watch(httpClientProvider),
+    cookieStore: ref.watch(cookieStoreProvider),
+    webViewBridge: ref.watch(webViewBridgeProvider),
+    qysgExecutor: ref.watch(qysgExecutorProvider),
+  );
+});
+
+final Provider<AiChatService> aiChatServiceProvider = Provider<AiChatService>(
+  (ref) {
+    final client = ref.watch(httpClientProvider);
+    if (client is DioHttpClient) {
+      return AiChatService.streaming(httpClient: client);
+    }
+    return AiChatService(httpClient: client);
+  },
+);
+
+final Provider<AiMcpClient> aiMcpClientProvider = Provider<AiMcpClient>(
+  (ref) => AiMcpClient(httpClient: ref.watch(httpClientProvider)),
+);
+
+final Provider<TtsEnginePort> ttsEngineProvider = Provider<TtsEnginePort>((ref) {
+  final engine = SystemTtsEngine();
+  ref.onDispose(() => unawaited(engine.dispose()));
+  return engine;
+});
+
+final Provider<WebDavSyncRepository> webDavSyncRepositoryProvider =
+    Provider<WebDavSyncRepository>((ref) {
+  final persistentDb = ref.watch(databaseProvider);
+  final db = persistentDb ?? LegadoDatabase.openInMemory();
+  if (persistentDb == null) {
+    ref.onDispose(db.dispose);
+  }
+  return WebDavSyncRepository(
+    database: db,
+    httpClient: ref.watch(httpClientProvider),
+    readSettings: () => ref.read(appSettingsProvider),
+    onSettingsRestored: (restored) async {
+      ref.read(appSettingsProvider.notifier).applyRestoredSettings(restored);
+      await ref.read(booksProvider.notifier).refresh();
+      await ref.read(sourcesProvider.notifier).refresh();
+      await ref.read(bookGroupsProvider.notifier).refresh();
+      await ref.read(replaceRulesProvider.notifier).refresh();
+      await ref.read(readRecordsProvider.notifier).refresh();
+      await ref.read(allBookmarksProvider.notifier).refresh();
+    },
   );
 });
 
@@ -73,6 +221,10 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   void updateSettings(AppSettings next) {
     state = next;
     unawaited(ref.read(settingsRepositoryProvider).save(next));
+  }
+
+  void applyRestoredSettings(AppSettings restored) {
+    state = restored;
   }
 
   void updateReaderSettings(ReaderSettings next) {
@@ -108,7 +260,7 @@ class BooksNotifier extends Notifier<List<Book>> {
   List<Book> build() {
     final initial = ref.watch(initialBooksProvider);
     final repo = ref.watch(bookRepositoryProvider);
-    if (repo is InMemoryBookRepository) {
+    if (repo is InMemoryBookRepository && initial.isEmpty) {
       return repo.snapshot;
     }
     return initial;
@@ -116,6 +268,9 @@ class BooksNotifier extends Notifier<List<Book>> {
 
   Future<void> refresh() async {
     final books = await ref.read(bookRepositoryProvider).listBooks();
+    if (!ref.mounted) {
+      return;
+    }
     state = books;
   }
 
@@ -123,6 +278,27 @@ class BooksNotifier extends Notifier<List<Book>> {
     final withoutOld =
         state.where((item) => item.id != book.id).toList(growable: false);
     state = <Book>[book, ...withoutOld];
+  }
+
+  Future<void> updateBookGroup(String bookId, String groupId) async {
+    Book? target;
+    state = state.map((book) {
+      if (book.id == bookId) {
+        target = book.copyWith(groupId: groupId);
+        return target!;
+      }
+      return book;
+    }).toList(growable: false);
+    if (target != null) {
+      await ref.read(bookRepositoryProvider).upsertBook(target!);
+    }
+  }
+
+  Future<void> updateBook(Book updated) async {
+    state = state
+        .map((book) => book.id == updated.id ? updated : book)
+        .toList(growable: false);
+    await ref.read(bookRepositoryProvider).upsertBook(updated);
   }
 
   Future<void> removeBook(String bookId) async {
@@ -196,6 +372,27 @@ class BooksNotifier extends Notifier<List<Book>> {
 final NotifierProvider<BooksNotifier, List<Book>> booksProvider =
     NotifierProvider<BooksNotifier, List<Book>>(BooksNotifier.new);
 
+class AllBookmarksNotifier extends Notifier<List<Bookmark>> {
+  @override
+  List<Bookmark> build() => ref.watch(initialAllBookmarksProvider);
+
+  Future<void> refresh() async {
+    state = await ref.read(bookmarkRepositoryProvider).listAllBookmarks();
+  }
+
+  Future<void> removeBookmark(Bookmark bm) async {
+    state = state.where((b) => b.id != bm.id).toList(growable: false);
+    await ref.read(bookmarkRepositoryProvider).removeBookmark(bm.id);
+    await ref.read(bookmarksMapProvider.notifier).loadForBook(bm.bookId);
+  }
+}
+
+final NotifierProvider<AllBookmarksNotifier, List<Bookmark>>
+    allBookmarksProvider =
+    NotifierProvider<AllBookmarksNotifier, List<Bookmark>>(
+  AllBookmarksNotifier.new,
+);
+
 class BookmarksMapNotifier extends Notifier<Map<String, List<Bookmark>>> {
   @override
   Map<String, List<Bookmark>> build() => const <String, List<Bookmark>>{};
@@ -218,7 +415,10 @@ class BookmarksMapNotifier extends Notifier<Map<String, List<Bookmark>>> {
       ...state,
       bookmark.bookId: next,
     };
-    unawaited(ref.read(bookmarkRepositoryProvider).addBookmark(bookmark));
+    unawaited(() async {
+      await ref.read(bookmarkRepositoryProvider).addBookmark(bookmark);
+      await ref.read(allBookmarksProvider.notifier).refresh();
+    }());
   }
 
   void removeBookmark(String bookId, String bookmarkId) {
@@ -229,7 +429,10 @@ class BookmarksMapNotifier extends Notifier<Map<String, List<Bookmark>>> {
       ...state,
       bookId: next,
     };
-    unawaited(ref.read(bookmarkRepositoryProvider).removeBookmark(bookmarkId));
+    unawaited(() async {
+      await ref.read(bookmarkRepositoryProvider).removeBookmark(bookmarkId);
+      await ref.read(allBookmarksProvider.notifier).refresh();
+    }());
   }
 }
 
@@ -239,12 +442,223 @@ final NotifierProvider<BookmarksMapNotifier, Map<String, List<Bookmark>>>
   BookmarksMapNotifier.new,
 );
 
+class HighlightsMapNotifier
+    extends Notifier<Map<String, List<ReadingHighlight>>> {
+  @override
+  Map<String, List<ReadingHighlight>> build() =>
+      const <String, List<ReadingHighlight>>{};
+
+  Future<void> loadForBook(String bookId) async {
+    final items =
+        await ref.read(readingHighlightRepositoryProvider).listHighlights(bookId);
+    if (!ref.mounted) {
+      return;
+    }
+    state = <String, List<ReadingHighlight>>{
+      ...state,
+      bookId: items,
+    };
+  }
+
+  Future<void> upsertHighlight(ReadingHighlight highlight) async {
+    final existing = state[highlight.bookId] ?? const <ReadingHighlight>[];
+    final next = <ReadingHighlight>[
+      highlight,
+      ...existing.where((item) => item.id != highlight.id),
+    ];
+    state = <String, List<ReadingHighlight>>{
+      ...state,
+      highlight.bookId: next,
+    };
+    await ref.read(readingHighlightRepositoryProvider).upsertHighlight(highlight);
+  }
+
+  Future<void> removeHighlight(String bookId, String highlightId) async {
+    final existing = state[bookId] ?? const <ReadingHighlight>[];
+    final next = existing
+        .where((item) => item.id != highlightId)
+        .toList(growable: false);
+    state = <String, List<ReadingHighlight>>{
+      ...state,
+      bookId: next,
+    };
+    await ref
+        .read(readingHighlightRepositoryProvider)
+        .removeHighlight(highlightId);
+  }
+}
+
+final NotifierProvider<HighlightsMapNotifier,
+        Map<String, List<ReadingHighlight>>> highlightsMapProvider =
+    NotifierProvider<HighlightsMapNotifier, Map<String, List<ReadingHighlight>>>(
+  HighlightsMapNotifier.new,
+);
+
+class BookGroupsNotifier extends Notifier<List<BookGroup>> {
+  @override
+  List<BookGroup> build() => ref.watch(initialBookGroupsProvider);
+
+  Future<void> createGroup(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    final group = BookGroup(
+      id: 'grp-${DateTime.now().microsecondsSinceEpoch}',
+      name: trimmed,
+      order: state.length,
+    );
+    await ref.read(bookGroupRepositoryProvider).upsertGroup(group);
+    state = await ref.read(bookGroupRepositoryProvider).listGroups();
+  }
+
+  Future<void> refresh() async {
+    state = await ref.read(bookGroupRepositoryProvider).listGroups();
+  }
+
+  Future<void> removeGroup(String id) async {
+    await ref.read(bookGroupRepositoryProvider).removeGroup(id);
+    state = await ref.read(bookGroupRepositoryProvider).listGroups();
+  }
+}
+
+final NotifierProvider<BookGroupsNotifier, List<BookGroup>> bookGroupsProvider =
+    NotifierProvider<BookGroupsNotifier, List<BookGroup>>(
+  BookGroupsNotifier.new,
+);
+
+class SearchKeywordsNotifier extends Notifier<List<SearchKeyword>> {
+  @override
+  List<SearchKeyword> build() => ref.watch(initialSearchKeywordsProvider);
+
+  Future<void> recordKeyword(String word) async {
+    await ref.read(searchKeywordRepositoryProvider).recordKeyword(word);
+    state = await ref.read(searchKeywordRepositoryProvider).listKeywords();
+  }
+
+  Future<void> removeKeyword(String word) async {
+    await ref.read(searchKeywordRepositoryProvider).removeKeyword(word);
+    state = await ref.read(searchKeywordRepositoryProvider).listKeywords();
+  }
+
+  Future<void> clearAll() async {
+    await ref.read(searchKeywordRepositoryProvider).clearAll();
+    state = const <SearchKeyword>[];
+  }
+}
+
+final NotifierProvider<SearchKeywordsNotifier, List<SearchKeyword>>
+    searchKeywordsProvider =
+    NotifierProvider<SearchKeywordsNotifier, List<SearchKeyword>>(
+  SearchKeywordsNotifier.new,
+);
+
+class ReadRecordsState {
+  const ReadRecordsState({
+    this.bookRecords = const <ReadRecord>[],
+    this.dailyRecords = const <ReadRecordDaily>[],
+  });
+
+  final List<ReadRecord> bookRecords;
+  final List<ReadRecordDaily> dailyRecords;
+}
+
+class ReadRecordsNotifier extends Notifier<ReadRecordsState> {
+  @override
+  ReadRecordsState build() => ReadRecordsState(
+        bookRecords: ref.watch(initialReadBookRecordsProvider),
+        dailyRecords: ref.watch(initialReadDailyRecordsProvider),
+      );
+
+  Future<void> recordDuration({
+    required Book book,
+    required int deltaMs,
+  }) async {
+    if (deltaMs <= 0) {
+      return;
+    }
+    final repo = ref.read(readRecordRepositoryProvider);
+    await repo.addReadDuration(
+      bookId: book.id,
+      bookTitle: book.title,
+      author: book.author,
+      coverUrl: book.coverUrl,
+      deltaMs: deltaMs,
+    );
+    if (!ref.mounted) {
+      return;
+    }
+    final books = await repo.listBookRecords();
+    final daily = await repo.listDailyRecords();
+    if (!ref.mounted) {
+      return;
+    }
+    state = ReadRecordsState(bookRecords: books, dailyRecords: daily);
+    await ref.read(booksProvider.notifier).refresh();
+  }
+
+  Future<void> refresh() async {
+    final repo = ref.read(readRecordRepositoryProvider);
+    final books = await repo.listBookRecords();
+    final daily = await repo.listDailyRecords();
+    if (!ref.mounted) {
+      return;
+    }
+    state = ReadRecordsState(bookRecords: books, dailyRecords: daily);
+  }
+
+  Future<void> clearAll() async {
+    await ref.read(readRecordRepositoryProvider).clearAll();
+    state = const ReadRecordsState();
+  }
+}
+
+final NotifierProvider<ReadRecordsNotifier, ReadRecordsState>
+    readRecordsProvider =
+    NotifierProvider<ReadRecordsNotifier, ReadRecordsState>(
+  ReadRecordsNotifier.new,
+);
+
+class ReplaceRulesNotifier extends Notifier<List<ReplaceRule>> {
+  @override
+  List<ReplaceRule> build() => ref.watch(initialReplaceRulesProvider);
+
+  Future<void> upsertRule(ReplaceRule rule) async {
+    await ref.read(replaceRuleRepositoryProvider).upsertRule(rule);
+    state = await ref.read(replaceRuleRepositoryProvider).listRules();
+  }
+
+  Future<void> toggleEnabled(String id, bool enabled) async {
+    await ref
+        .read(replaceRuleRepositoryProvider)
+        .setEnabled(id, enabled: enabled);
+    state = state
+        .map((r) => r.id == id ? r.copyWith(enabled: enabled) : r)
+        .toList(growable: false);
+  }
+
+  Future<void> refresh() async {
+    state = await ref.read(replaceRuleRepositoryProvider).listRules();
+  }
+
+  Future<void> removeRule(String id) async {
+    await ref.read(replaceRuleRepositoryProvider).removeRule(id);
+    state = await ref.read(replaceRuleRepositoryProvider).listRules();
+  }
+}
+
+final NotifierProvider<ReplaceRulesNotifier, List<ReplaceRule>>
+    replaceRulesProvider =
+    NotifierProvider<ReplaceRulesNotifier, List<ReplaceRule>>(
+  ReplaceRulesNotifier.new,
+);
+
 class SourcesNotifier extends Notifier<List<BookSource>> {
   @override
   List<BookSource> build() {
     final initial = ref.watch(initialSourcesProvider);
     final repo = ref.watch(bookSourceRepositoryProvider);
-    if (repo is InMemoryBookSourceRepository) {
+    if (repo is InMemoryBookSourceRepository && initial.isEmpty) {
       return repo.snapshot;
     }
     return initial;
@@ -260,6 +674,113 @@ class SourcesNotifier extends Notifier<List<BookSource>> {
               source.url == url ? source.copyWith(enabled: enabled) : source,
         )
         .toList(growable: false);
+  }
+
+  Future<int> importFromJson(
+    String rawInput, {
+    String? sourceUrlHint,
+  }) async {
+    final cleaned = rawInput.replaceFirst(RegExp(r'^\uFEFF+'), '').trim();
+    if (cleaned.isEmpty) {
+      return 0;
+    }
+
+    final List<BookSource> parsed;
+    final urls = _extractImportUrls(cleaned);
+    if (urls != null) {
+      final httpClient = ref.read(httpClientProvider);
+      final collected = <BookSource>[];
+      for (final url in urls) {
+        final response = await httpClient.send(
+          NetworkRequest(
+            url: url,
+            timeout: const Duration(seconds: 25),
+          ),
+        );
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw StateError(
+            '网络请求失败 (HTTP ${response.statusCode}): $url',
+          );
+        }
+        try {
+          collected.addAll(
+            BookSource.parseSources(response.body, sourceUrlHint: url),
+          );
+        } on FormatException {
+          throw StateError('链接返回的不是有效 Legado JSON 或轻悦时光 HTML: $url');
+        }
+      }
+      parsed = collected;
+    } else {
+      parsed = BookSource.parseSources(cleaned, sourceUrlHint: sourceUrlHint);
+    }
+
+    if (parsed.isEmpty) {
+      return 0;
+    }
+    final repo = ref.read(bookSourceRepositoryProvider);
+    await repo.upsertSources(parsed);
+    state = await repo.listSources();
+    return parsed.length;
+  }
+
+  static List<String>? _extractImportUrls(String input) {
+    if (input.startsWith('{') || input.startsWith('[')) {
+      return null;
+    }
+    final lines = input
+        .split(RegExp(r'[\r\n]+'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList(growable: false);
+    if (lines.isEmpty) {
+      return null;
+    }
+
+    final urls = <String>[];
+    for (final line in lines) {
+      if (line.startsWith('legado://')) {
+        final parsedUri = Uri.tryParse(line);
+        final src = parsedUri?.queryParameters['src']?.trim();
+        if (src == null ||
+            (!src.startsWith('http://') && !src.startsWith('https://'))) {
+          throw StateError('legado:// 链接缺少有效的 src 参数');
+        }
+        urls.add(src);
+      } else if (line.startsWith('http://') || line.startsWith('https://')) {
+        urls.add(line);
+      } else {
+        return null;
+      }
+    }
+    return urls.isEmpty ? null : urls;
+  }
+
+  Future<void> refresh() async {
+    state = await ref.read(bookSourceRepositoryProvider).listSources();
+  }
+
+  Future<void> saveSource(BookSource source) async {
+    final repo = ref.read(bookSourceRepositoryProvider);
+    await repo.upsertSource(source);
+    state = await repo.listSources();
+  }
+
+  Future<void> saveSourceVariable(BookSource source, String newVariable) async {
+    final repo = ref.read(bookSourceRepositoryProvider);
+    await repo.setSourceVariable(source.url, newVariable);
+    state = state
+        .map(
+          (item) => item.url == source.url
+              ? item.copyWith(variable: newVariable)
+              : item,
+        )
+        .toList(growable: false);
+  }
+
+  void removeSource(String url) {
+    state = state.where((s) => s.url != url).toList(growable: false);
+    unawaited(ref.read(bookSourceRepositoryProvider).removeSource(url));
   }
 }
 

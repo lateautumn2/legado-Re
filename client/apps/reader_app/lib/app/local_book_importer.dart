@@ -46,13 +46,29 @@ class LocalBookImporter {
       throw StateError('无法读取所选文件内容 ($fileName)');
     }
 
+    Directory? docsDir;
+    String? imageOutputDir;
+    try {
+      docsDir = await getApplicationDocumentsDirectory();
+      if (ext == '.epub') {
+        imageOutputDir = p.join(
+          docsDir.path,
+          'epub_images',
+          '${DateTime.now().millisecondsSinceEpoch}',
+        );
+      }
+    } catch (_) {
+      docsDir = null;
+    }
+
     final parsed = await _parserFacade.parseBytes(
       bytes,
       fileName: fileName,
+      imageOutputDir: imageOutputDir,
     );
 
-    final docsDir = await getApplicationDocumentsDirectory();
-    final booksDir = Directory(p.join(docsDir.path, 'books'));
+    final targetRoot = docsDir ?? Directory.systemTemp;
+    final booksDir = Directory(p.join(targetRoot.path, 'books'));
     if (!booksDir.existsSync()) {
       await booksDir.create(recursive: true);
     }

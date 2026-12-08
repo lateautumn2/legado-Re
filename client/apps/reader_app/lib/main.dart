@@ -18,39 +18,46 @@ Future<void> main() async {
   final bookmarkRepo = SqliteBookmarkRepository(database);
   final sourceRepo = SqliteBookSourceRepository(database);
   final settingsRepo = SqliteSettingsRepository(database);
+  final cookieStore = SqliteCookieStore(database);
+  final groupRepo = SqliteBookGroupRepository(database);
+  final keywordRepo = SqliteSearchKeywordRepository(database);
+  final readRecordRepo = SqliteReadRecordRepository(database);
+  final replaceRuleRepo = SqliteReplaceRuleRepository(database);
+  final highlightRepo = SqliteReadingHighlightRepository(database);
 
-  var books = await bookRepo.listBooks();
-  if (books.isEmpty) {
-    for (final book in InMemoryBookRepository.defaultSeedBooks) {
-      await bookRepo.upsertBook(book);
-      final chapters = InMemoryChapterRepository.defaultSeedChapters[book.id];
-      if (chapters != null && chapters.isNotEmpty) {
-        await chapterRepo.replaceChapters(book.id, chapters);
-      }
-    }
-    books = await bookRepo.listBooks();
-  }
-
-  var sources = await sourceRepo.listSources();
-  if (sources.isEmpty) {
-    for (final source in InMemoryBookSourceRepository.defaultSeedSources) {
-      await sourceRepo.upsertSource(source);
-    }
-    sources = await sourceRepo.listSources();
-  }
-
+  final books = await bookRepo.listBooks();
+  final sources = await sourceRepo.listSources();
+  final groups = await groupRepo.listGroups();
+  final keywords = await keywordRepo.listKeywords();
+  final bookRecords = await readRecordRepo.listBookRecords();
+  final dailyRecords = await readRecordRepo.listDailyRecords();
+  final replaceRules = await replaceRuleRepo.listRules();
+  final allBookmarks = await bookmarkRepo.listAllBookmarks();
   final settings = await settingsRepo.load();
 
   runApp(
     ProviderScope(
       overrides: [
+        databaseProvider.overrideWithValue(database),
         bookRepositoryProvider.overrideWithValue(bookRepo),
         chapterRepositoryProvider.overrideWithValue(chapterRepo),
         bookmarkRepositoryProvider.overrideWithValue(bookmarkRepo),
         bookSourceRepositoryProvider.overrideWithValue(sourceRepo),
         settingsRepositoryProvider.overrideWithValue(settingsRepo),
+        cookieStoreProvider.overrideWithValue(cookieStore),
+        bookGroupRepositoryProvider.overrideWithValue(groupRepo),
+        searchKeywordRepositoryProvider.overrideWithValue(keywordRepo),
+        readRecordRepositoryProvider.overrideWithValue(readRecordRepo),
+        replaceRuleRepositoryProvider.overrideWithValue(replaceRuleRepo),
+        readingHighlightRepositoryProvider.overrideWithValue(highlightRepo),
         initialBooksProvider.overrideWithValue(books),
         initialSourcesProvider.overrideWithValue(sources),
+        initialBookGroupsProvider.overrideWithValue(groups),
+        initialSearchKeywordsProvider.overrideWithValue(keywords),
+        initialReadBookRecordsProvider.overrideWithValue(bookRecords),
+        initialReadDailyRecordsProvider.overrideWithValue(dailyRecords),
+        initialReplaceRulesProvider.overrideWithValue(replaceRules),
+        initialAllBookmarksProvider.overrideWithValue(allBookmarks),
         initialSettingsProvider.overrideWithValue(settings),
       ],
       child: const LegadoApp(),
