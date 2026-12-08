@@ -1,0 +1,266 @@
+/**
+ * legado-RC 阅读页改版 Design Tokens
+ * 延续现有 AppTokens (Floating Card + Minimalist Lines) 视觉体系
+ * 支持三套纸感主题：paperLight（纸感浅色） / warmPaper（护眼暖纸） / inkDark（暗夜深色）
+ * 关联文档：docs/prd/2026-12-08-reader-page-redesign.md
+ */
+
+:root,
+[data-theme="paperLight"] {
+  /* === 1. 基础表面与墨色（对齐 AppTokens.paperLight） === */
+  --bg-canvas: #F5F4F0;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #F9F8F5;
+  --bg-scrim: rgba(17, 17, 20, 0.28);
+  --bg-tooltip: #1F2024;
+  --text-on-tooltip: #F6F7F9;
+
+  --border-hairline: #E6E4DD;
+  --border-strong: #D4D1C7;
+  --hairline-width: 0.75px;
+
+  --ink-primary: #17171A;
+  --ink-secondary: #54545C;
+  --ink-muted: #8E8E98;
+  --ink-disabled: rgba(142, 142, 152, 0.40);
+
+  /* 默认强调色：slateTeal（青黛灰绿），可由用户 AccentPreset 覆盖 */
+  --accent: #2B6B65;
+  --accent-hover: #235954;
+  --accent-soft: rgba(43, 107, 101, 0.10);
+  --accent-border: rgba(43, 107, 101, 0.35);
+
+  /* 语义状态色 */
+  --status-success: #2F7D5B;
+  --status-success-bg: rgba(47, 125, 91, 0.10);
+  --status-warning: #B5751C;
+  --status-warning-bg: rgba(181, 117, 28, 0.12);
+  --status-danger: #B8473E;
+  --status-danger-bg: rgba(184, 71, 62, 0.10);
+
+  /* === 2. 阴影与浮层层次 === */
+  --shadow-color: rgba(23, 23, 26, 0.047);
+  --shadow-card: 0 10px 24px -4px rgba(23, 23, 26, 0.06), 0 1.5px 4px rgba(23, 23, 26, 0.04);
+  --shadow-dock: 0 12px 28px -6px rgba(23, 23, 26, 0.09), 0 2px 6px rgba(23, 23, 26, 0.05);
+  --shadow-bubble: 0 12px 28px -4px rgba(23, 23, 26, 0.14), 0 2px 8px rgba(23, 23, 26, 0.06);
+
+  /* === 3. 划线高亮四色板（WCAG AA >= 10:1 文本可读性） === */
+  --hl-0-fill: rgba(217, 165, 56, 0.24);
+  --hl-0-line: #C68A1E;
+  --hl-0-swatch: #D9A538;
+
+  --hl-1-fill: rgba(63, 143, 125, 0.20);
+  --hl-1-line: #2F7D6D;
+  --hl-1-swatch: #3F8F7D;
+
+  --hl-2-fill: rgba(196, 102, 77, 0.20);
+  --hl-2-line: #B8563B;
+  --hl-2-swatch: #C4664D;
+
+  --hl-3-fill: rgba(98, 114, 184, 0.20);
+  --hl-3-line: #4E5FA8;
+  --hl-3-swatch: #6272B8;
+
+  --selection-active-fill: rgba(43, 107, 101, 0.22);
+  --selection-handle: #2B6B65;
+
+  /* === 4. 仿真翻页纸张质感（严禁透明叠影，页背必须 100% 不透明） === */
+  --curl-page-bg: #F5F4F0;
+  --curl-back-base: #ECEAE3;
+  --curl-back-fold: #DFDDD4;
+  --curl-crease-highlight: rgba(255, 255, 255, 0.72);
+  --curl-shadow-cast: rgba(23, 23, 26, 0.20);
+  --curl-shadow-inner: rgba(23, 23, 26, 0.08);
+
+  /* === 5. 锁屏浮标与贴边快捷条 === */
+  --edge-dock-bg: rgba(255, 255, 255, 0.94);
+  --lock-badge-bg: rgba(255, 255, 255, 0.78);
+  --lock-badge-border: rgba(23, 23, 26, 0.12);
+
+  /* === 6. 字体与排印比例尺 === */
+  --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --font-reading: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-base: 14px;
+  --text-md: 15.5px;
+  --text-lg: 17px;
+  --text-heading: 21px;
+
+  /* === 7. 4/8pt 间距与圆角 === */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-pill: 12px;
+  --radius-head: 16px;
+  --radius-card: 18px;
+  --radius-sheet: 22px;
+  --radius-dock: 26px;
+  --radius-full: 999px;
+
+  /* === 8. 动效时长与缓动曲线 === */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-micro: 140ms;
+  --dur-overlay: 220ms;
+  --dur-sheet: 260ms;
+  --dur-page-slide: 240ms;
+  --dur-page-curl: 310ms;
+  --dur-highlight-flash: 600ms;
+
+  /* === 9. 安全层级（Z-Index） === */
+  --z-canvas: 10;
+  --z-selection: 20;
+  --z-tts-bar: 30;
+  --z-overlay: 40;
+  --z-edge-dock: 45;
+  --z-lock-layer: 60;
+  --z-sheet: 70;
+  --z-toast: 90;
+}
+
+[data-theme="warmPaper"] {
+  --bg-canvas: #EFE8DC;
+  --bg-surface: #FAF6EE;
+  --bg-surface-subtle: #F4EDE0;
+  --bg-scrim: rgba(36, 30, 23, 0.30);
+  --bg-tooltip: #2B231A;
+  --text-on-tooltip: #FAF6EE;
+
+  --border-hairline: #DFD5C3;
+  --border-strong: #CBBFA9;
+
+  --ink-primary: #241E17;
+  --ink-secondary: #5D5245;
+  --ink-muted: #8F8271;
+  --ink-disabled: rgba(143, 130, 113, 0.40);
+
+  --accent: #2B6B65;
+  --accent-hover: #215752;
+  --accent-soft: rgba(43, 107, 101, 0.11);
+  --accent-border: rgba(43, 107, 101, 0.36);
+
+  --status-success: #2F7856;
+  --status-success-bg: rgba(47, 120, 86, 0.11);
+  --status-warning: #AD6D17;
+  --status-warning-bg: rgba(173, 109, 23, 0.13);
+  --status-danger: #B0443B;
+  --status-danger-bg: rgba(176, 68, 59, 0.11);
+
+  --shadow-color: rgba(36, 30, 23, 0.058);
+  --shadow-card: 0 10px 24px -4px rgba(36, 30, 23, 0.08), 0 1.5px 4px rgba(36, 30, 23, 0.05);
+  --shadow-dock: 0 12px 28px -6px rgba(36, 30, 23, 0.11), 0 2px 6px rgba(36, 30, 23, 0.06);
+  --shadow-bubble: 0 12px 28px -4px rgba(36, 30, 23, 0.17), 0 2px 8px rgba(36, 30, 23, 0.08);
+
+  --hl-0-fill: rgba(209, 152, 42, 0.24);
+  --hl-0-line: #B87D18;
+  --hl-0-swatch: #D1982A;
+
+  --hl-1-fill: rgba(55, 134, 115, 0.20);
+  --hl-1-line: #2C7463;
+  --hl-1-swatch: #378673;
+
+  --hl-2-fill: rgba(190, 94, 68, 0.21);
+  --hl-2-line: #AD4F35;
+  --hl-2-swatch: #BE5E44;
+
+  --hl-3-fill: rgba(91, 106, 174, 0.20);
+  --hl-3-line: #48589E;
+  --hl-3-swatch: #5B6AAE;
+
+  --selection-active-fill: rgba(43, 107, 101, 0.22);
+  --selection-handle: #2B6B65;
+
+  --curl-page-bg: #EFE8DC;
+  --curl-back-base: #E5DBC9;
+  --curl-back-fold: #D6C9B3;
+  --curl-crease-highlight: rgba(255, 250, 240, 0.65);
+  --curl-shadow-cast: rgba(36, 30, 23, 0.24);
+  --curl-shadow-inner: rgba(36, 30, 23, 0.10);
+
+  --edge-dock-bg: rgba(250, 246, 238, 0.94);
+  --lock-badge-bg: rgba(250, 246, 238, 0.80);
+  --lock-badge-border: rgba(36, 30, 23, 0.14);
+}
+
+[data-theme="inkDark"] {
+  --bg-canvas: #0B0C0F;
+  --bg-surface: #15171C;
+  --bg-surface-subtle: #1B1E25;
+  --bg-scrim: rgba(0, 0, 0, 0.54);
+  --bg-tooltip: #232732;
+  --text-on-tooltip: #EEF0F4;
+
+  --border-hairline: #262A34;
+  --border-strong: #343A47;
+
+  --ink-primary: #EEF0F4;
+  --ink-secondary: #A2A8B5;
+  --ink-muted: #6A7282;
+  --ink-disabled: rgba(106, 114, 130, 0.42);
+
+  --accent: #5FA8A0;
+  --accent-hover: #73BCB4;
+  --accent-soft: rgba(95, 168, 160, 0.16);
+  --accent-border: rgba(95, 168, 160, 0.42);
+
+  --status-success: #62B58F;
+  --status-success-bg: rgba(98, 181, 143, 0.16);
+  --status-warning: #E0AE46;
+  --status-warning-bg: rgba(224, 174, 70, 0.16);
+  --status-danger: #E07268;
+  --status-danger-bg: rgba(224, 114, 104, 0.16);
+
+  --shadow-color: rgba(0, 0, 0, 0.30);
+  --shadow-card: 0 12px 28px -4px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-dock: 0 14px 32px -6px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.36);
+  --shadow-bubble: 0 14px 32px -4px rgba(0, 0, 0, 0.62), 0 2px 10px rgba(0, 0, 0, 0.42);
+
+  --hl-0-fill: rgba(229, 180, 78, 0.22);
+  --hl-0-line: #E0AE46;
+  --hl-0-swatch: #E5B44E;
+
+  --hl-1-fill: rgba(95, 168, 160, 0.22);
+  --hl-1-line: #65B4AA;
+  --hl-1-swatch: #5FA8A0;
+
+  --hl-2-fill: rgba(217, 138, 108, 0.23);
+  --hl-2-line: #D98A6C;
+  --hl-2-swatch: #D98A6C;
+
+  --hl-3-fill: rgba(131, 150, 224, 0.24);
+  --hl-3-line: #879AE2;
+  --hl-3-swatch: #8396E0;
+
+  --selection-active-fill: rgba(95, 168, 160, 0.28);
+  --selection-handle: #5FA8A0;
+
+  --curl-page-bg: #0B0C0F;
+  --curl-back-base: #15171D;
+  --curl-back-fold: #1E222B;
+  --curl-crease-highlight: rgba(238, 240, 244, 0.14);
+  --curl-shadow-cast: rgba(0, 0, 0, 0.62);
+  --curl-shadow-inner: rgba(0, 0, 0, 0.36);
+
+  --edge-dock-bg: rgba(21, 23, 28, 0.94);
+  --lock-badge-bg: rgba(21, 23, 28, 0.80);
+  --lock-badge-border: rgba(238, 240, 244, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-micro: 0ms;
+    --dur-overlay: 0ms;
+    --dur-sheet: 0ms;
+    --dur-page-slide: 0ms;
+    --dur-page-curl: 0ms;
+    --dur-highlight-flash: 0ms;
+  }
+}

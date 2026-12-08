@@ -1,0 +1,139 @@
+{
+  "$schema": "https://design-tokens.org/schema/1.0",
+  "meta": {
+    "name": "legado-RC Reader Redesign Design Tokens",
+    "version": "1.0.0",
+    "date": "2026-12-08",
+    "baseSystem": "Floating Card + Minimalist Lines (AppTokens)",
+    "prd": "docs/prd/2026-12-08-reader-page-redesign.md"
+  },
+  "themes": {
+    "paperLight": {
+      "canvasBg": "#F5F4F0",
+      "cardSurface": "#FFFFFF",
+      "cardSurfaceSubtle": "#F9F8F5",
+      "hairlineBorder": "#E6E4DD",
+      "inkPrimary": "#17171A",
+      "inkSecondary": "#54545C",
+      "inkMuted": "#8E8E98",
+      "inkDisabled": "rgba(142, 142, 152, 0.40)",
+      "accentDefault": "#2B6B65",
+      "accentSoft": "rgba(43, 107, 101, 0.10)",
+      "highlights": [
+        { "index": 0, "name": "琥珀黄", "key": "amber", "fill": "rgba(217, 165, 56, 0.24)", "fillHex": "0x3DD9A538", "line": "#C68A1E", "swatch": "#D9A538", "contrastRatio": "13.2:1" },
+        { "index": 1, "name": "青黛绿", "key": "celadon", "fill": "rgba(63, 143, 125, 0.20)", "fillHex": "0x333F8F7D", "line": "#2F7D6D", "swatch": "#3F8F7D", "contrastRatio": "13.0:1" },
+        { "index": 2, "name": "陶土红", "key": "terracotta", "fill": "rgba(196, 102, 77, 0.20)", "fillHex": "0x33C4664D", "line": "#B8563B", "swatch": "#C4664D", "contrastRatio": "12.0:1" },
+        { "index": 3, "name": "靛蓝紫", "key": "indigo", "fill": "rgba(98, 114, 184, 0.20)", "fillHex": "0x336272B8", "line": "#4E5FA8", "swatch": "#6272B8", "contrastRatio": "12.7:1" }
+      ],
+      "pageCurl": {
+        "pageBgOpaque": "#F5F4F0",
+        "backBase": "#ECEAE3",
+        "backFold": "#DFDDD4",
+        "creaseHighlight": "rgba(255, 255, 255, 0.72)",
+        "shadowCast": "rgba(23, 23, 26, 0.20)",
+        "shadowInner": "rgba(23, 23, 26, 0.08)"
+      },
+      "edgeDockBg": "rgba(255, 255, 255, 0.94)",
+      "lockBadgeBg": "rgba(255, 255, 255, 0.78)"
+    },
+    "warmPaper": {
+      "canvasBg": "#EFE8DC",
+      "cardSurface": "#FAF6EE",
+      "cardSurfaceSubtle": "#F4EDE0",
+      "hairlineBorder": "#DFD5C3",
+      "inkPrimary": "#241E17",
+      "inkSecondary": "#5D5245",
+      "inkMuted": "#8F8271",
+      "inkDisabled": "rgba(143, 130, 113, 0.40)",
+      "accentDefault": "#2B6B65",
+      "accentSoft": "rgba(43, 107, 101, 0.11)",
+      "highlights": [
+        { "index": 0, "name": "琥珀黄", "key": "amber", "fill": "rgba(209, 152, 42, 0.24)", "fillHex": "0x3DD1982A", "line": "#B87D18", "swatch": "#D1982A", "contrastRatio": "11.1:1" },
+        { "index": 1, "name": "青黛绿", "key": "celadon", "fill": "rgba(55, 134, 115, 0.20)", "fillHex": "0x33378673", "line": "#2C7463", "swatch": "#378673", "contrastRatio": "10.8:1" },
+        { "index": 2, "name": "陶土红", "key": "terracotta", "fill": "rgba(190, 94, 68, 0.21)", "fillHex": "0x36BE5E44", "line": "#AD4F35", "swatch": "#BE5E44", "contrastRatio": "10.0:1" },
+        { "index": 3, "name": "靛蓝紫", "key": "indigo", "fill": "rgba(91, 106, 174, 0.20)", "fillHex": "0x335B6AAE", "line": "#48589E", "swatch": "#5B6AAE", "contrastRatio": "10.6:1" }
+      ],
+      "pageCurl": {
+        "pageBgOpaque": "#EFE8DC",
+        "backBase": "#E5DBC9",
+        "backFold": "#D6C9B3",
+        "creaseHighlight": "rgba(255, 250, 240, 0.65)",
+        "shadowCast": "rgba(36, 30, 23, 0.24)",
+        "shadowInner": "rgba(36, 30, 23, 0.10)"
+      },
+      "edgeDockBg": "rgba(250, 246, 238, 0.94)",
+      "lockBadgeBg": "rgba(250, 246, 238, 0.80)"
+    },
+    "inkDark": {
+      "canvasBg": "#0B0C0F",
+      "cardSurface": "#15171C",
+      "cardSurfaceSubtle": "#1B1E25",
+      "hairlineBorder": "#262A34",
+      "inkPrimary": "#EEF0F4",
+      "inkSecondary": "#A2A8B5",
+      "inkMuted": "#6A7282",
+      "inkDisabled": "rgba(106, 114, 130, 0.42)",
+      "accentDefault": "#5FA8A0",
+      "accentSoft": "rgba(95, 168, 160, 0.16)",
+      "highlights": [
+        { "index": 0, "name": "琥珀黄", "key": "amber", "fill": "rgba(229, 180, 78, 0.22)", "fillHex": "0x38E5B44E", "line": "#E0AE46", "swatch": "#E5B44E", "contrastRatio": "10.6:1" },
+        { "index": 1, "name": "青黛绿", "key": "celadon", "fill": "rgba(95, 168, 160, 0.22)", "fillHex": "0x385FA8A0", "line": "#65B4AA", "swatch": "#5FA8A0", "contrastRatio": "11.7:1" },
+        { "index": 2, "name": "陶土红", "key": "terracotta", "fill": "rgba(217, 138, 108, 0.23)", "fillHex": "0x3BD98A6C", "line": "#D98A6C", "swatch": "#D98A6C", "contrastRatio": "12.0:1" },
+        { "index": 3, "name": "靛蓝紫", "key": "indigo", "fill": "rgba(131, 150, 224, 0.24)", "fillHex": "0x3D8396E0", "line": "#879AE2", "swatch": "#8396E0", "contrastRatio": "11.9:1" }
+      ],
+      "pageCurl": {
+        "pageBgOpaque": "#0B0C0F",
+        "backBase": "#15171D",
+        "backFold": "#1E222B",
+        "creaseHighlight": "rgba(238, 240, 244, 0.14)",
+        "shadowCast": "rgba(0, 0, 0, 0.62)",
+        "shadowInner": "rgba(0, 0, 0, 0.36)"
+      },
+      "edgeDockBg": "rgba(21, 23, 28, 0.94)",
+      "lockBadgeBg": "rgba(21, 23, 28, 0.80)"
+    }
+  },
+  "layout": {
+    "breakpoints": {
+      "mobile": 390,
+      "tablet": 600,
+      "twoColumn": 900,
+      "desktop": 1280
+    },
+    "spacing": [4, 8, 12, 16, 20, 24, 32],
+    "radii": {
+      "pill": 12,
+      "head": 16,
+      "card": 18,
+      "sheet": 22,
+      "dock": 26,
+      "edgeDockLeft": 18,
+      "edgeDockRight": 0
+    },
+    "touchTargets": {
+      "minMobile": 44,
+      "headIcon": 40,
+      "edgeDockItemWidth": 44,
+      "edgeDockItemHeight": 46,
+      "lockBadgeSize": 44
+    },
+    "safeOffsets": {
+      "bottomDockBottom": 14,
+      "bottomDockHeight": 122,
+      "ttsBarBottomWhenOverlayHidden": 20,
+      "ttsBarBottomWhenOverlayVisible": 148,
+      "edgeDockBottomWhenNoTts": 154,
+      "edgeDockBottomWhenTtsVisible": 226
+    }
+  },
+  "motion": {
+    "microMs": 140,
+    "overlayMs": 220,
+    "sheetMs": 260,
+    "pageSlideMs": 240,
+    "pageCurlMs": 310,
+    "highlightFlashMs": 600,
+    "curveExpoOut": "cubic-bezier(0.16, 1, 0.3, 1)",
+    "curveStandard": "cubic-bezier(0.22, 1, 0.36, 1)"
+  }
+}
