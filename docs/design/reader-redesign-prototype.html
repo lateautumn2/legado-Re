@@ -1507,81 +1507,198 @@
     }
 
     /* ============================================================
-       R4: TOC 3-Tab Sheet (目录 / 书签 / 笔记 + 正/倒序)
+       R4: TOC 3-Tab Sheet (v1.1 Full-Width 3-Tab Underline Bar, No Cards)
     ============================================================ */
-    .toc-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
+    .floating-sheet.toc-mode .sheet-header {
+      display: none;
     }
 
-    .toc-tabs {
+    .floating-sheet.toc-mode .sheet-body {
+      padding: 6px 0 14px;
+      gap: 0;
+    }
+
+    .toc-tabbar-wrap {
+      position: relative;
       display: flex;
       align-items: center;
+      padding: 0 10px 0 14px;
+      border-bottom: 0.75px solid var(--border-hairline);
+      flex-shrink: 0;
+    }
+
+    .toc-tabbar {
+      position: relative;
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      height: 44px;
+    }
+
+    .toc-tab-item {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       gap: 4px;
-      flex-wrap: nowrap;
-      min-width: 0;
-    }
-
-    .toc-tab-pill {
-      padding: 5px 8px;
-      border-radius: 10px;
-      font-size: 11.5px;
+      font-size: 14px;
       font-weight: 500;
-      border: 0.75px solid var(--border-hairline);
-      background: var(--bg-surface);
-      color: var(--ink-secondary);
-      white-space: nowrap;
-      transition: all 140ms ease;
+      color: var(--ink-muted);
+      transition: color 160ms ease;
+      position: relative;
+      padding-bottom: 2px;
     }
 
-    .toc-tab-pill.accent {
-      background: var(--accent-soft);
-      border-color: var(--accent);
-      color: var(--accent);
+    .toc-tab-item:hover {
+      color: var(--ink-secondary);
+    }
+
+    .toc-tab-item.active {
+      color: var(--ink-primary);
       font-weight: 600;
     }
 
-    .toc-tools {
+    .toc-tab-count {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      opacity: 0.8;
+    }
+
+    .toc-tab-item.active .toc-tab-count {
+      color: var(--accent);
+      opacity: 1;
+      font-weight: 600;
+    }
+
+    .toc-tab-indicator {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 33.3333%;
+      height: 2.5px;
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+      transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .toc-tab-indicator::after {
+      content: "";
+      width: 26px;
+      height: 2.5px;
+      border-radius: 99px;
+      background: var(--accent);
+    }
+
+    .toc-close-inline {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+      margin-left: 4px;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .toc-close-inline:hover {
+      background: var(--bg-surface-subtle);
+      color: var(--ink-primary);
+    }
+
+    .toc-subbar {
       display: flex;
       align-items: center;
-      gap: 3px;
-      flex-shrink: 0;
+      justify-content: space-between;
+      padding: 8px 18px;
+      background: var(--bg-surface-subtle);
+      border-bottom: 0.75px solid var(--border-hairline);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+
+    .toc-subbar-tools {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .toc-text-action {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      padding: 3px 6px;
+      border-radius: 7px;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .toc-text-action:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .toc-subbar-sep {
+      width: 0.75px;
+      height: 12px;
+      background: var(--border-hairline);
     }
 
     .toc-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      max-height: 360px;
+      max-height: 372px;
       overflow-y: auto;
       scrollbar-width: thin;
       scrollbar-color: var(--border-strong) transparent;
     }
 
+    .toc-list.padded-list {
+      padding: 12px 16px;
+      gap: 10px;
+    }
+
     .toc-row {
-      padding: 11px 13px;
-      border-radius: 12px;
-      background: var(--bg-surface-subtle);
-      border: 0.75px solid var(--border-hairline);
+      padding: 13px 18px;
+      background: transparent;
+      border-bottom: 0.75px solid var(--border-hairline);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
       text-align: left;
-      transition: border-color 140ms ease;
+      position: relative;
+      transition: background 140ms ease;
     }
 
-    .toc-row:hover { border-color: var(--border-strong); }
+    .toc-row:last-child {
+      border-bottom: none;
+    }
+
+    .toc-row:hover {
+      background: var(--bg-surface-subtle);
+    }
 
     .toc-row.current {
       background: var(--accent-soft);
-      border-color: var(--accent);
+    }
+
+    .toc-row.current::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 10px;
+      bottom: 10px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--accent);
     }
 
     .toc-row-title {
-      font-size: 13px;
+      font-size: 13.5px;
       color: var(--ink-primary);
       white-space: nowrap;
       overflow: hidden;
@@ -1594,7 +1711,7 @@
     }
 
     .toc-current-tag {
-      font-size: 10.5px;
+      font-size: 11px;
       font-weight: 600;
       color: var(--accent);
       flex-shrink: 0;
@@ -2315,18 +2432,18 @@
         ]
       },
       toc: {
-        title: 'R4 · 目录三 Tab 与正倒序',
-        tag: '三栏同步',
+        title: 'R4 · 目录三 Tab 扁平切换（v1.1）',
+        tag: '去卡片化',
         items: [
-          '顶部 3 个胶囊 Tab 实时显示条数：目录 / 书签 / 笔记；右侧配置「定位当前章」与「正序/倒序」切换按钮。',
-          '目录默认正序，当前章采用 accentSoft 底色 + accent 描边 + 「当前」角标；书签与笔记默认倒序（最新在前）。',
-          '笔记卡片左侧 3.5px 颜色竖条与正文 4 色划线严格一致，支持空态优雅降级。'
+          '顶部升级为整行 3 等分无卡片 Tab 栏（目录 / 书签 / 笔记），取消胶囊边框与冗余标题行，以 26×2.5px 强调色底部短横条丝滑指示选中态。',
+          '次级工具条（高 36px，无边框按钮）承载左侧数量摘要与右侧「定位当前 / 正序倒序」，不与 Tab 抢占空间，1361+ 超大章数也从容居中。',
+          '目录项同步去卡片化为通栏细线行（左 3px 强调色条标注当前章），书签与笔记卡片保留色条与层次留白。'
         ],
         kv: [
-          ['Tab 默认排序', '目录正序 / 书签&笔记倒序'],
-          ['笔记色条宽度', '3.5px 圆头竖条'],
-          ['摘录截断', '最多 2 行 + ellipsis'],
-          ['列表高度', '360px 内部滚动']
+          ['Tab 栏结构', '3 等分无框 + 底部 2.5px 滑块'],
+          ['Tab 栏高度', '44px (每栏约 108px 宽)'],
+          ['次级工具条', '36px 纯文本图标（无卡片框）'],
+          ['目录列表行', '46px 通栏细线行 + 左 3px 标']
         ]
       },
       typography: {
@@ -2587,6 +2704,7 @@
     function renderSheet(type) {
       const titleEl = $('sheetTitle');
       const bodyEl = $('sheetBody');
+      $('floatingSheet').classList.toggle('toc-mode', type === 'toc');
 
       if (type === 'more') {
         titleEl.textContent = '书籍与更多功能';
@@ -2636,10 +2754,15 @@
         titleEl.textContent = '目录 · 书签 · 笔记';
         const bmCount = state.emptyMode ? 0 : BOOKMARKS.length;
         const noteCount = state.emptyMode ? 0 : NOTES.length;
-        const chCount = state.emptyMode ? 0 : 128;
+        const chCount = state.emptyMode ? 0 : 1361;
         const isRev = state.tocTab === 'toc' ? state.tocReversed : (state.tocTab === 'bookmark' ? state.bmReversed : state.noteReversed);
+        const tabIdx = state.tocTab === 'toc' ? 0 : (state.tocTab === 'bookmark' ? 1 : 2);
+        const summaryText = state.tocTab === 'toc'
+          ? (state.emptyMode ? '共 0 章' : `共 ${chCount} 章 · 当前第 38 章`)
+          : (state.tocTab === 'bookmark' ? `共 ${bmCount} 条书签` : `共 ${noteCount} 条划线与笔记`);
 
         let listHtml = '';
+        let listClass = 'toc-list';
         if (state.tocTab === 'toc') {
           if (state.emptyMode) {
             listHtml = `<div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6h16M4 12h16M4 18h10"/></svg><div>暂无章节目录</div></div>`;
@@ -2653,6 +2776,7 @@
             `).join('');
           }
         } else if (state.tocTab === 'bookmark') {
+          listClass = 'toc-list padded-list';
           if (state.emptyMode) {
             listHtml = `<div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg><div>暂无书签，可在右上角「更多」中添加书签</div></div>`;
           } else {
@@ -2668,6 +2792,7 @@
             `).join('');
           }
         } else {
+          listClass = 'toc-list padded-list';
           if (state.emptyMode) {
             listHtml = `<div class="empty-state"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg><div>暂无划线与笔记，长按正文选择文字即可添加</div></div>`;
           } else {
@@ -2692,21 +2817,38 @@
         }
 
         bodyEl.innerHTML = `
-          <div class="toc-toolbar">
-            <div class="toc-tabs tabular">
-              <button class="toc-tab-pill ${state.tocTab === 'toc' ? 'accent' : ''}" onclick="state.tocTab='toc';renderSheet('toc')">目录 ${chCount}</button>
-              <button class="toc-tab-pill ${state.tocTab === 'bookmark' ? 'accent' : ''}" onclick="state.tocTab='bookmark';renderSheet('toc')">书签 ${bmCount}</button>
-              <button class="toc-tab-pill ${state.tocTab === 'note' ? 'accent' : ''}" onclick="state.tocTab='note';renderSheet('toc')">笔记 ${noteCount}</button>
+          <div class="toc-tabbar-wrap">
+            <div class="toc-tabbar tabular" role="tablist">
+              <button class="toc-tab-item ${state.tocTab === 'toc' ? 'active' : ''}" id="tabBtnToc" role="tab" onclick="state.tocTab='toc';renderSheet('toc')">
+                <span>目录</span><span class="toc-tab-count">${chCount}</span>
+              </button>
+              <button class="toc-tab-item ${state.tocTab === 'bookmark' ? 'active' : ''}" id="tabBtnBm" role="tab" onclick="state.tocTab='bookmark';renderSheet('toc')">
+                <span>书签</span><span class="toc-tab-count">${bmCount}</span>
+              </button>
+              <button class="toc-tab-item ${state.tocTab === 'note' ? 'active' : ''}" id="tabBtnNote" role="tab" onclick="state.tocTab='note';renderSheet('toc')">
+                <span>笔记</span><span class="toc-tab-count">${noteCount}</span>
+              </button>
+              <div class="toc-tab-indicator" style="transform:translateX(${tabIdx * 100}%)"></div>
             </div>
-            <div class="toc-tools">
-              ${state.tocTab === 'toc' ? `<button class="icon-btn" style="width:28px;height:28px" title="定位当前章" onclick="showToast('已定位至当前章节')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>` : ''}
-              <button class="toc-tab-pill" style="display:inline-flex;align-items:center;gap:3px" onclick="toggleTocOrder()">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg>
-                ${isRev ? '倒序' : '正序'}
+            <button class="toc-close-inline" aria-label="关闭" onclick="closeSheet()">✕</button>
+          </div>
+          <div class="toc-subbar tabular">
+            <span>${summaryText}</span>
+            <div class="toc-subbar-tools">
+              ${state.tocTab === 'toc' ? `
+                <button class="toc-text-action" onclick="showToast('已定位至当前章节')">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                  <span>定位</span>
+                </button>
+                <span class="toc-subbar-sep"></span>
+              ` : ''}
+              <button class="toc-text-action" onclick="toggleTocOrder()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg>
+                <span>${isRev ? '倒序' : '正序'}</span>
               </button>
             </div>
           </div>
-          <div class="toc-list">${listHtml}</div>
+          <div class="${listClass}">${listHtml}</div>
         `;
         return;
       }

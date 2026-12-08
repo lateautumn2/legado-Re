@@ -1,6 +1,6 @@
 # legado-RC 阅读页改版 · 设计交付规范（Design Handoff）
 
-- **文档版本**：v1.0
+- **文档版本**：v1.1（2026-12-08 更新：R4 目录弹窗升级为全宽三等分扁平 Tab 栏 + 无框次级工具条 + 通栏细线章节行，彻底去卡片化）
 - **日期**：2026-12-08
 - **设计语言**：`Floating Card + Minimalist Lines`（延续 `design_system/lib/src/tokens/app_tokens.dart` 温润纸感与浮岛轻盈秩序）
 - **关联 PRD**：`docs/prd/2026-12-08-reader-page-redesign.md`
@@ -105,20 +105,28 @@
     - 当 `_showTtsBar == false`：`rightEdgeDock` 距底 `bottom: 162 + bottomSafeInset`；
     - 当 `_showTtsBar == true`：`FloatingTtsBar` 位于 `bottom: _showOverlay ? 148 : 20`（自身高约 `62px`），此时 `rightEdgeDock` 平滑动画上移至 `bottom: 226 + bottomSafeInset`（`AnimatedPositioned`, `220ms`, `Curves.easeOutCubic`），两者间始终保有 `≥ 16px` 呼吸间隙。
 
-### 3.4 R4 目录三 Tab 弹窗（目录 / 书签 / 笔记 + 正/倒序）
-- **顶部单行工具栏（经 390px 实测防换行优化）**：
-  - 左侧 3 个紧凑胶囊 Tab（`padding: EdgeInsets.symmetric(horizontal: 8, vertical: 5)`, `11.5sp`, `tabularFigures()`，确保 375px 窄屏也不折行）：`目录 N`、`书签 M`、`笔记 K`。
-  - 右侧控件区：在「目录」Tab 展示「定位当前章」Icon（`Icons.my_location_rounded`, `28×28`）；3 个 Tab 均展示「正序 / 倒序」切换胶囊（`Icons.swap_vert_rounded` + `正序`/`倒序`）。
+### 3.4 R4 目录三 Tab 弹窗（v1.1 全宽扁平三等分 Tab 栏 · 去卡片化）
+- **弹窗顶部结构（移除冗余纯文字标题行，`showFloatingSheet(title: null)`）**：
+  - **Row 1 · 一行三等分无卡片 Tab 栏（高 `44px`，底部通栏 `0.75px` `HairlineDivider`）**：
+    - 左侧为 `Expanded` 包裹的三等分 `Row`（`目录` / `书签` / `笔记` 各占 1/3 宽，约 `106–110px`，**无任何胶囊背景或描边边框**），右侧贴边预留无框关闭图标 `IconButton(Icons.close_rounded, size: 18, 32×32)`。
+    - 每项居中展示：`Tab 名称`（选中态 `14sp`, `w600`, `inkPrimary`；未选中 `14sp`, `w500`, `inkMuted`）+ `4px` 间距 + 轻量化计数（`11sp`, `tabularFigures()`；选中态 `accent` `w600`，未选中 `inkMuted` 80% 透明），超大章数（如 `1361`）亦可从容居中绝不拥挤。
+    - **底部滑动指示条**：在三等分区域底部叠加 `AnimatedAlign`（`duration: 220ms`, `Curves.easeOutCubic`），指示器为居中圆头短横条（宽 `26px`、高 `2.5px`、`BorderRadius.circular(99)`、`tokens.accent`），随 Tab 切换丝滑滑动。
+  - **Row 2 · 无框次级工具条（高 `36px`，背景 `tokens.cardSurfaceSubtle`，底边 `0.75px` `HairlineDivider`，水平内边距 `18px`）**：
+    - 左侧：当前 Tab 摘要（`11.5sp`, `inkMuted`, `tabularFigures()`），例如 `共 1361 章 · 当前第 38 章` / `共 3 条书签` / `共 4 条划线与笔记`。
+    - 右侧：纯文字+细图标轻按钮（常态无背景无边框，点击态 `accentSoft` 圆角反馈）：
+      - 「目录」Tab：`Icons.my_location_rounded (13px) + 定位` + `0.75×12px` 细竖线 + `Icons.swap_vert_rounded (13px) + 正序/倒序`。
+      - 「书签 / 笔记」Tab：`Icons.swap_vert_rounded (13px) + 倒序/正序`。
 - **默认排序策略（对应 PRD A-09）**：
-  - 目录：默认**正序**（`0 -> N-1`）；当前章 `accentSoft` 底色 + `accent` 边框 + 右侧 `当前` 标签。
-  - 书签 & 笔记：默认**倒序**（最新在前），均可一键切换正/倒序。
-- **笔记卡片结构**：
-  - `cardSurfaceSubtle` 容器（`radius: 13`, `padding: 11×12`），左侧 `3.5px` 圆头竖色条（取对应 `ReaderHighlightPalette[colorIndex].underline`）。
-  - 右侧：引用原文（衬线/正文字体 `12.5sp`, `maxLines: 2`, `ellipsis`）+ 批注气泡（若有，`cardSurface` 浅框，`12sp`, `inkSecondary`, `maxLines: 2`）+ 底部元信息（章节名 + 时间 + `编辑` / `删除` 轻量操作）。
+  - 目录：默认**正序**（`0 -> N-1`）；书签 & 笔记：默认**倒序**（最新在前），均可一键切换正/倒序。
+- **列表项视觉规范**：
+  - **目录 Tab（去卡片化通栏细线行）**：取消原独立圆角胶囊卡片，改为通栏行（`padding: EdgeInsets.symmetric(horizontal: 18, vertical: 13)`，行间 `0.75px` `HairlineDivider`）；当前章行铺 `tokens.accentSoft` 轻底色 + 左侧贴边 `3px` 圆头 `tokens.accent` 竖标 + 标题 `tokens.accent` `w600` + 右侧 `当前` 标签（`11sp`, `w600`, `tokens.accent`）。
+  - **书签 / 笔记 Tab**：内边距 `12×16px`、`10px` 项距；笔记卡片为 `cardSurfaceSubtle` 容器（`radius: 13`, `padding: 11×12`），左侧 `3.5px` 圆头竖色条（取对应 `ReaderHighlightPalette[colorIndex].underline`），右侧展示引用原文（`12.5sp`, `maxLines: 2`）+ 批注气泡（若有）+ 底部章节/时间与 `编辑`/`删除`。
 - **三类空态规范**：居中图标（`28px`, `inkMuted`）+ 10px 间距 + 引导文案（`12.5sp`, `inkMuted`）：
   - 目录：`暂无章节目录`
   - 书签：`暂无书签，可在右上角「更多」中添加书签`
   - 笔记：`暂无划线与笔记，长按正文选择文字即可添加`
+- **Flutter 实现建议（`reader_sheets.dart`）**：
+  - `showFloatingSheet` 传入 `title: null` 与 `contentPadding: EdgeInsets.zero`（或为 TOC 弹窗使用贴边内边距），移除 `_CompactTabPill` 卡片式 Tab 与原章节 `FloatingCard` 外壳，改用 `Stack` + `Row(Expanded × 3)` + `AnimatedAlign` 指示条与 `ListView.separated(..., separatorBuilder: HairlineDivider)`。
 
 ### 3.5 R5 排版弹窗 & 仿真翻页 + 跨章零叠影视觉规范
 - **排版弹窗**：保留字号（14–26）、行距（1.3–2.2）、页边距（12–36）步进调节条与 3 套 `PaperThemeSwatch`；翻页模式扩展为 5 枚 `MinimalPill`：`仿真`、`覆盖`、`滑动`、`滚动`、`无动画`。
