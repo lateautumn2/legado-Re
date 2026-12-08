@@ -9,7 +9,9 @@ environment:
 
 dependencies:
   core_domain: ^0.1.0
+  core_network: ^0.1.0
   design_system: ^0.1.0
+  dio: ^5.11.1
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
@@ -17,3 +19,4 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  test: any

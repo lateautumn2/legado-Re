@@ -1,4 +1,7 @@
-﻿import 'package:core_domain/core_domain.dart';
+﻿import 'dart:async';
+import 'dart:io';
+
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,62 +9,409 @@ class MangaReaderScreen extends StatefulWidget {
   const MangaReaderScreen({
     super.key,
     required this.book,
+    this.chapters = const <BookChapter>[],
+    this.initialChapterIndex = 0,
+    this.loadChapterImages,
+    this.imageHeaders = const <String, String>{},
+    this.onChapterChanged,
   });
 
   final Book book;
+  final List<BookChapter> chapters;
+  final int initialChapterIndex;
+  final Future<List<String>> Function(BookChapter chapter)? loadChapterImages;
+  final Map<String, String> imageHeaders;
+  final ValueChanged<int>? onChapterChanged;
 
   @override
   State<MangaReaderScreen> createState() => _MangaReaderScreenState();
 }
 
 class _MangaReaderScreenState extends State<MangaReaderScreen> {
-  bool _showControls = true;
+  final PageController _pageController = PageController();
+  final ScrollController _scrollController = ScrollController();
+
+  bool _showOverlay = false;
+  bool _webtoonMode = true;
+  bool _loading = false;
+  String? _errorMessage;
+
+  late int _chapterIndex;
+  int _currentPageIndex = 0;
+  List<String> _imageUrls = const <String>[];
+  int _reloadSalt = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _chapterIndex = widget.chapters.isEmpty
+        ? 0
+        : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
+    unawaited(_loadChapter(_chapterIndex));
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  List<String> _extractUrlsFromText(String raw) {
+    final urls = <String>[];
+    final seen = <String>{};
+    for (final line in raw.split(RegExp(r'[\r\n]+'))) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) {
+        continue;
+      }
+      var candidate = trimmed;
+      if (trimmed.startsWith('[IMG:') && trimmed.endsWith(']')) {
+        candidate = trimmed.substring(5, trimmed.length - 1).trim();
+      }
+      if ((candidate.startsWith('http://') ||
+              candidate.startsWith('https://') ||
+              File(candidate).existsSync()) &&
+          seen.add(candidate)) {
+        urls.add(candidate);
+      }
+    }
+    return urls;
+  }
+
+  Future<void> _loadChapter(int index) async {
+    if (widget.chapters.isEmpty) {
+      setState(() {
+        _loading = false;
+        _imageUrls = const <String>[];
+        _errorMessage = '当前漫画暂无可用章节';
+      });
+      return;
+    }
+
+    final safeIdx = index.clamp(0, widget.chapters.length - 1);
+    final chapter = widget.chapters[safeIdx];
+    setState(() {
+      _chapterIndex = safeIdx;
+      _currentPageIndex = 0;
+      _loading = true;
+      _errorMessage = null;
+    });
+    widget.onChapterChanged?.call(safeIdx);
+
+    try {
+      var images = <String>[];
+      if (widget.loadChapterImages != null) {
+        images = await widget.loadChapterImages!(chapter);
+      } else if (chapter.content != null && chapter.content!.trim().isNotEmpty) {
+        images = _extractUrlsFromText(chapter.content!);
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _imageUrls = images;
+        if (images.isEmpty) {
+          _errorMessage = '本话未提取到可显示的漫画图片';
+        }
+      });
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(0);
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _imageUrls = const <String>[];
+        _errorMessage = '漫画章节加载失败: $error';
+      });
+    }
+  }
+
+  void _openTocSheet() {
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '漫画话数目录 (${widget.chapters.length})',
+        builder: (sheetContext) => SizedBox(
+          height: 360,
+          child: widget.chapters.isEmpty
+              ? Center(
+                  child: Text(
+                    '暂无漫画目录',
+                    style: Theme.of(sheetContext).textTheme.bodyMedium,
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: widget.chapters.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, index) {
+                    final chapter = widget.chapters[index];
+                    final active = index == _chapterIndex;
+                    return FloatingCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      borderColor: active ? ctx.tokens.accent : null,
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        unawaited(_loadChapter(index));
+                      },
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              chapter.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: active
+                                    ? ctx.tokens.accent
+                                    : ctx.tokens.inkPrimary,
+                                fontWeight: active
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                          if (active)
+                            Icon(
+                              Icons.menu_book_rounded,
+                              size: 16,
+                              color: ctx.tokens.accent,
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImageItem(AppTokens tokens, String source, int index) {
+    final headers = widget.imageHeaders.isEmpty ? null : widget.imageHeaders;
+    final key = ValueKey<String>('$source#$_reloadSalt');
+
+    Widget buildErrorCard(String reason) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: FloatingCard(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.broken_image_outlined, color: tokens.inkMuted),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '第 ${index + 1} 页图片加载失败 ($reason)',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: tokens.inkSecondary, fontSize: 12.5),
+                ),
+              ),
+              const SizedBox(width: 8),
+              MinimalPill(
+                label: '重试',
+                onTap: () => setState(() => _reloadSalt++),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (source.startsWith('http://') || source.startsWith('https://')) {
+      return Image.network(
+        source,
+        key: key,
+        headers: headers,
+        fit: _webtoonMode ? BoxFit.fitWidth : BoxFit.contain,
+        width: _webtoonMode ? double.infinity : null,
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) {
+            return child;
+          }
+          final expected = progress.expectedTotalBytes;
+          final value = expected != null && expected > 0
+              ? progress.cumulativeBytesLoaded / expected
+              : null;
+          return SizedBox(
+            height: 220,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  CircularProgressIndicator(value: value, strokeWidth: 2),
+                  const SizedBox(height: 8),
+                  Text(
+                    '第 ${index + 1} 页加载中...',
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+        errorBuilder: (_, error, _) => buildErrorCard('$error'),
+      );
+    }
+
+    final file = File(source);
+    if (file.existsSync()) {
+      return Image.file(
+        file,
+        key: key,
+        fit: _webtoonMode ? BoxFit.fitWidth : BoxFit.contain,
+        width: _webtoonMode ? double.infinity : null,
+        errorBuilder: (_, error, _) => buildErrorCard('$error'),
+      );
+    }
+    return buildErrorCard('无效图片路径');
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final currentChapter =
+        widget.chapters.isEmpty ? null : widget.chapters[_chapterIndex];
 
     return Scaffold(
-      backgroundColor: tokens.canvasBg,
+      backgroundColor: Colors.black,
       body: Stack(
         children: <Widget>[
           GestureDetector(
-            onTap: () => setState(() => _showControls = !_showControls),
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(20, 84, 20, 96),
-              itemCount: 4,
-              separatorBuilder: (_, _) => const SizedBox(height: 16),
-              itemBuilder: (context, index) {
-                return FloatingCard(
-                  elevated: false,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 72,
-                  ),
-                  child: Column(
-                    children: <Widget>[
-                      Icon(
-                        Icons.image_outlined,
-                        size: 30,
-                        color: tokens.inkMuted,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        '${widget.book.title} - 第 ${index + 1} 页图像画布',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'M4 将接入书源图集预加载与双指缩放视图',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+            behavior: HitTestBehavior.translucent,
+            onTapUp: _webtoonMode
+                ? (_) => setState(() => _showOverlay = !_showOverlay)
+                : (details) {
+                    final width = MediaQuery.sizeOf(context).width;
+                    final dx = details.localPosition.dx;
+                    if (dx < width * 0.25) {
+                      if (_currentPageIndex > 0) {
+                        unawaited(
+                          _pageController.previousPage(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
+                          ),
+                        );
+                      } else if (_chapterIndex > 0) {
+                        unawaited(_loadChapter(_chapterIndex - 1));
+                      }
+                    } else if (dx > width * 0.75) {
+                      if (_currentPageIndex + 1 < _imageUrls.length) {
+                        unawaited(
+                          _pageController.nextPage(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
+                          ),
+                        );
+                      } else if (_chapterIndex + 1 < widget.chapters.length) {
+                        unawaited(_loadChapter(_chapterIndex + 1));
+                      }
+                    } else {
+                      setState(() => _showOverlay = !_showOverlay);
+                    }
+                  },
+            child: _loading
+                ? const Center(
+                    child: CircularProgressIndicator(color: Colors.white),
+                  )
+                : _imageUrls.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: FloatingCard(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  _errorMessage ?? '本话暂无图片',
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    MinimalPill(
+                                      label: '重试',
+                                      selected: true,
+                                      onTap: () =>
+                                          unawaited(_loadChapter(_chapterIndex)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    MinimalPill(
+                                      label: '目录',
+                                      onTap: _openTocSheet,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : _webtoonMode
+                        ? InteractiveViewer(
+                            minScale: 1.0,
+                            maxScale: 3.5,
+                            child: ListView.builder(
+                              controller: _scrollController,
+                              padding: EdgeInsets.zero,
+                              itemCount: _imageUrls.length,
+                              itemBuilder: (context, index) => _buildImageItem(
+                                tokens,
+                                _imageUrls[index],
+                                index,
+                              ),
+                            ),
+                          )
+                        : PageView.builder(
+                            controller: _pageController,
+                            itemCount: _imageUrls.length,
+                            onPageChanged: (idx) =>
+                                setState(() => _currentPageIndex = idx),
+                            itemBuilder: (context, index) => InteractiveViewer(
+                              minScale: 1.0,
+                              maxScale: 3.5,
+                              child: Center(
+                                child: _buildImageItem(
+                                  tokens,
+                                  _imageUrls[index],
+                                  index,
+                                ),
+                              ),
+                            ),
+                          ),
           ),
-          if (_showControls) ...<Widget>[
+          if (_imageUrls.isNotEmpty)
+            Positioned(
+              right: 12,
+              bottom: _showOverlay ? 88 : 14,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  _webtoonMode
+                      ? '${currentChapter?.title ?? widget.book.title} (${_imageUrls.length}P)'
+                      : '${_currentPageIndex + 1} / ${_imageUrls.length}',
+                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                ),
+              ),
+            ),
+          if (_showOverlay)
             Positioned(
               top: 0,
               left: 0,
@@ -83,49 +433,84 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
                           icon: const Icon(Icons.arrow_back_rounded, size: 20),
                           visualDensity: VisualDensity.compact,
                         ),
-                        const SizedBox(width: 6),
                         Expanded(
-                          child: Text(
-                            widget.book.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                widget.book.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              Text(
+                                currentChapter?.title ?? widget.book.originName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
                           ),
                         ),
-                        const MinimalPill(label: '条漫模式'),
+                        MinimalPill(
+                          label: _webtoonMode ? '条漫' : '翻页',
+                          selected: true,
+                          onTap: () =>
+                              setState(() => _webtoonMode = !_webtoonMode),
+                        ),
+                        const SizedBox(width: 6),
+                        MinimalPill(
+                          label: '目录',
+                          onTap: _openTocSheet,
+                        ),
                       ],
                     ),
                   ),
                 ),
               ),
             ),
+          if (_showOverlay)
             Positioned(
-              left: 20,
-              right: 20,
+              left: 0,
+              right: 0,
               bottom: 0,
               child: SafeArea(
                 top: false,
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
+                      constraints: const BoxConstraints(maxWidth: 460),
                       child: FloatingCard(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
+                          horizontal: 12,
+                          vertical: 8,
                         ),
-                        borderRadius: tokens.radiusDock,
+                        borderRadius: 20,
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: <Widget>[
-                            Text(
-                              widget.book.currentChapterTitle.isEmpty
-                                  ? '第 1 话'
-                                  : widget.book.currentChapterTitle,
-                              style: Theme.of(context).textTheme.bodyMedium,
+                            MinimalPill(
+                              label: '上一话',
+                              onTap: _chapterIndex > 0
+                                  ? () => unawaited(
+                                        _loadChapter(_chapterIndex - 1),
+                                      )
+                                  : null,
                             ),
-                            const MinimalPill(label: '目录 / 设置', selected: true),
+                            Text(
+                              '第 ${_chapterIndex + 1} / ${widget.chapters.isEmpty ? 1 : widget.chapters.length} 话',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            MinimalPill(
+                              label: '下一话',
+                              selected: true,
+                              onTap: _chapterIndex + 1 < widget.chapters.length
+                                  ? () => unawaited(
+                                        _loadChapter(_chapterIndex + 1),
+                                      )
+                                  : null,
+                            ),
                           ],
                         ),
                       ),
@@ -134,7 +519,6 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
                 ),
               ),
             ),
-          ],
         ],
       ),
     );

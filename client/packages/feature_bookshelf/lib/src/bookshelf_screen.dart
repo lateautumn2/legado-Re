@@ -2,125 +2,756 @@
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class BookshelfScreen extends StatefulWidget {
   const BookshelfScreen({
     super.key,
     required this.books,
+    required this.userGroups,
     required this.layout,
-    required this.onToggleLayout,
+    required this.sort,
+    this.gridColumns = 3,
     required this.onOpenBook,
-    required this.onOpenSearch,
+    required this.onOpenBookInfo,
+    required this.onToggleLayout,
+    required this.onChangeSort,
+    this.onChangeGridColumns,
     this.onImportLocalBook,
+    this.onRefreshAllToc,
+    this.onRefreshBookToc,
+    this.onCreateGroup,
+    this.onDeleteGroup,
+    this.onChangeBookGroup,
+    this.onUpdateBook,
+    this.onOpenChangeSource,
+    this.onEditBookSource,
+    this.onClearBookCache,
     this.onDeleteBook,
+    this.onOpenSources,
   });
 
   final List<Book> books;
+  final List<BookGroup> userGroups;
   final BookshelfLayout layout;
-  final VoidCallback onToggleLayout;
+  final BookshelfSort sort;
+  final int gridColumns;
   final ValueChanged<Book> onOpenBook;
-  final VoidCallback onOpenSearch;
+  final ValueChanged<Book> onOpenBookInfo;
+  final VoidCallback onToggleLayout;
+  final ValueChanged<BookshelfSort> onChangeSort;
+  final ValueChanged<int>? onChangeGridColumns;
   final VoidCallback? onImportLocalBook;
+  final Future<int> Function()? onRefreshAllToc;
+  final Future<void> Function(Book book)? onRefreshBookToc;
+  final Future<void> Function(String name)? onCreateGroup;
+  final Future<void> Function(String groupId)? onDeleteGroup;
+  final Future<void> Function(Book book, String groupId)? onChangeBookGroup;
+  final Future<void> Function(Book updated)? onUpdateBook;
+  final ValueChanged<Book>? onOpenChangeSource;
+  final ValueChanged<Book>? onEditBookSource;
+  final Future<int> Function(Book book)? onClearBookCache;
   final ValueChanged<Book>? onDeleteBook;
+  final VoidCallback? onOpenSources;
 
   @override
   State<BookshelfScreen> createState() => _BookshelfScreenState();
 }
 
 class _BookshelfScreenState extends State<BookshelfScreen> {
-  BookMediaType? _selectedFilter;
+  final GlobalKey _groupButtonKey = GlobalKey();
+  final GlobalKey _moreButtonKey = GlobalKey();
+  final TextEditingController _searchController = TextEditingController();
 
-  List<Book> get _filteredBooks {
-    final filter = _selectedFilter;
-    if (filter == null) {
-      return widget.books;
-    }
-    if (filter == BookMediaType.text) {
-      return widget.books
-          .where(
-            (book) =>
-                book.mediaType == BookMediaType.text ||
-                book.mediaType == BookMediaType.epub,
-          )
-          .toList(growable: false);
-    }
-    return widget.books
-        .where((book) => book.mediaType == filter)
-        .toList(growable: false);
+  String _activeFilterId = BookGroup.secondaryAll;
+  bool _searchingShelf = false;
+  String _searchQuery = '';
+  bool _refreshingAll = false;
+
+  static const List<({String id, String label, IconData icon})>
+      _builtinFilterOptions =
+      <({String id, String label, IconData icon})>[
+    (
+      id: BookGroup.secondaryAll,
+      label: '全部',
+      icon: Icons.collections_bookmark_outlined,
+    ),
+    (
+      id: BookGroup.secondaryLocal,
+      label: '本地',
+      icon: Icons.folder_copy_outlined,
+    ),
+    (
+      id: BookGroup.secondaryUngrouped,
+      label: '未分组',
+      icon: Icons.label_off_outlined,
+    ),
+    (
+      id: BookGroup.primaryNovel,
+      label: '小说',
+      icon: Icons.menu_book_outlined,
+    ),
+    (
+      id: BookGroup.primaryManga,
+      label: '漫画',
+      icon: Icons.auto_stories_outlined,
+    ),
+    (
+      id: BookGroup.primaryAudio,
+      label: '有声',
+      icon: Icons.headphones_outlined,
+    ),
+    (
+      id: BookGroup.primaryVideo,
+      label: '视频',
+      icon: Icons.play_circle_outline_rounded,
+    ),
+  ];
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
-  void _showBookActions(BuildContext context, Book book) {
+  String get _activeFilterLabel {
+    for (final item in _builtinFilterOptions) {
+      if (item.id == _activeFilterId) {
+        return item.label;
+      }
+    }
+    for (final group in widget.userGroups) {
+      if (group.id == _activeFilterId) {
+        return group.name;
+      }
+    }
+    return '全部';
+  }
+
+  List<Book> get _visibleBooks {
+    final userGroupIdSet = widget.userGroups.map((g) => g.id).toSet();
+    final q = _searchQuery.trim().toLowerCase();
+
+    final filtered = widget.books.where((book) {
+      final matchesFilter = switch (_activeFilterId) {
+        BookGroup.secondaryAll => true,
+        BookGroup.secondaryLocal => book.isLocal,
+        BookGroup.secondaryUngrouped =>
+          !book.isLocal && !userGroupIdSet.contains(book.groupId),
+        BookGroup.primaryNovel =>
+          book.mediaType == BookMediaType.text ||
+              book.mediaType == BookMediaType.epub,
+        BookGroup.primaryManga => book.mediaType == BookMediaType.manga,
+        BookGroup.primaryAudio => book.mediaType == BookMediaType.audio,
+        BookGroup.primaryVideo => book.mediaType == BookMediaType.video,
+        _ => book.groupId == _activeFilterId,
+      };
+      if (!matchesFilter) {
+        return false;
+      }
+      if (q.isEmpty) {
+        return true;
+      }
+      return book.title.toLowerCase().contains(q) ||
+          book.author.toLowerCase().contains(q) ||
+          book.originName.toLowerCase().contains(q);
+    }).toList();
+
+    switch (widget.sort) {
+      case BookshelfSort.recentRead:
+        filtered.sort(
+          (a, b) => b.lastReadAtEpochMs.compareTo(a.lastReadAtEpochMs),
+        );
+      case BookshelfSort.recentAdded:
+        filtered.sort((a, b) => b.id.compareTo(a.id));
+      case BookshelfSort.titleAsc:
+        filtered.sort((a, b) => a.title.compareTo(b.title));
+    }
+    return filtered;
+  }
+
+  String _coverBadgeLabel(Book book) {
+    if (book.isLocal &&
+        (book.mediaType == BookMediaType.text ||
+            book.mediaType == BookMediaType.epub)) {
+      return '本地';
+    }
+    switch (book.mediaType) {
+      case BookMediaType.text:
+      case BookMediaType.epub:
+        return '小说';
+      case BookMediaType.manga:
+        return '漫画';
+      case BookMediaType.audio:
+        return '有声';
+      case BookMediaType.video:
+        return '视频';
+    }
+  }
+
+  String _groupDisplayName(String groupId) {
+    for (final g in widget.userGroups) {
+      if (g.id == groupId) {
+        return g.name;
+      }
+    }
+    return '全部';
+  }
+
+  String _formatLatestLine(Book book) {
+    final latest = book.latestChapterTitle.trim();
+    if (book.lastReadAtEpochMs > 0 && latest.isNotEmpty) {
+      final elapsedMs =
+          DateTime.now().millisecondsSinceEpoch - book.lastReadAtEpochMs;
+      final String timePrefix;
+      if (elapsedMs < 3600000) {
+        final mins = (elapsedMs ~/ 60000).clamp(1, 59);
+        timePrefix = '$mins分钟前';
+      } else if (elapsedMs < 86400000) {
+        final hours = (elapsedMs ~/ 3600000).clamp(1, 23);
+        timePrefix = '$hours小时前';
+      } else {
+        final days = (elapsedMs ~/ 86400000).clamp(1, 999);
+        timePrefix = '$days天前';
+      }
+      return '$timePrefix: $latest';
+    }
+    if (latest.isNotEmpty) {
+      return '最新: $latest';
+    }
+    return '共 ${book.totalChapters} 章';
+  }
+
+  Future<void> _handleRefreshAllToc() async {
+    final handler = widget.onRefreshAllToc;
+    if (handler == null || _refreshingAll) {
+      return;
+    }
+    setState(() => _refreshingAll = true);
+    try {
+      final updatedCount = await handler();
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('目录检查完成，更新 $updatedCount 本书籍'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('更新目录失败: $error'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _refreshingAll = false);
+      }
+    }
+  }
+
+  Future<void> _openGroupPopover() async {
+    final items = <FloatingMenuItem<String>>[
+      for (final opt in _builtinFilterOptions)
+        FloatingMenuItem<String>(
+          value: opt.id,
+          label: opt.label,
+          icon: opt.icon,
+          selected: _activeFilterId == opt.id,
+        ),
+      for (final group in widget.userGroups)
+        if (group.show)
+          FloatingMenuItem<String>(
+            value: group.id,
+            label: group.name,
+            icon: Icons.folder_outlined,
+            selected: _activeFilterId == group.id,
+          ),
+    ];
+
+    final chosen = await showFloatingMenu<String>(
+      context: context,
+      anchorKey: _groupButtonKey,
+      items: items,
+      minWidth: 156,
+      maxWidth: 210,
+    );
+    if (!mounted || chosen == null) {
+      return;
+    }
+    setState(() => _activeFilterId = chosen);
+  }
+
+  Future<void> _openBookshelfMoreMenu() async {
+    final items = <FloatingMenuItem<String>>[
+      if (widget.onImportLocalBook != null)
+        const FloatingMenuItem<String>(
+          value: 'local',
+          label: '添加本地',
+          icon: Icons.upload_file_outlined,
+        ),
+      const FloatingMenuItem<String>(
+        value: 'group',
+        label: '分组管理',
+        icon: Icons.folder_outlined,
+      ),
+      const FloatingMenuItem<String>(
+        value: 'layout',
+        label: '书架布局',
+        icon: Icons.tune_rounded,
+      ),
+    ];
+
+    final chosen = await showFloatingMenu<String>(
+      context: context,
+      anchorKey: _moreButtonKey,
+      items: items,
+      minWidth: 164,
+      maxWidth: 210,
+    );
+    if (!mounted || chosen == null) {
+      return;
+    }
+    switch (chosen) {
+      case 'local':
+        widget.onImportLocalBook?.call();
+      case 'group':
+        _showGroupManageSheet();
+      case 'layout':
+        _showLayoutAndSortSheet();
+    }
+  }
+
+  void _showLayoutAndSortSheet() {
     unawaited(
       showFloatingSheet<void>(
         context: context,
-        title: book.title,
+        title: '书架布局与排序',
+        builder: (sheetContext) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              MinimalSettingRow(
+                title: '视图样式',
+                subtitle: widget.layout == BookshelfLayout.grid
+                    ? '当前为网格书架 (${widget.gridColumns} 列)'
+                    : '当前为列表书架',
+                trailing: MinimalPill(
+                  label:
+                      widget.layout == BookshelfLayout.grid ? '切换列表' : '切换网格',
+                  selected: true,
+                  onTap: () {
+                    widget.onToggleLayout();
+                    Navigator.of(sheetContext).pop();
+                  },
+                ),
+              ),
+              if (widget.onChangeGridColumns != null) ...<Widget>[
+                const HairlineDivider(),
+                const SizedBox(height: 12),
+                Text(
+                  '网格列数',
+                  style: Theme.of(sheetContext).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <int>[3, 4].map((cols) {
+                    return MinimalPill(
+                      label: '$cols 列',
+                      selected: widget.gridColumns == cols,
+                      onTap: () {
+                        widget.onChangeGridColumns!(cols);
+                        Navigator.of(sheetContext).pop();
+                      },
+                    );
+                  }).toList(growable: false),
+                ),
+              ],
+              const SizedBox(height: 12),
+              const HairlineDivider(),
+              const SizedBox(height: 12),
+              Text(
+                '排序方式',
+                style: Theme.of(sheetContext).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  MinimalPill(
+                    label: '最近阅读',
+                    selected: widget.sort == BookshelfSort.recentRead,
+                    onTap: () {
+                      widget.onChangeSort(BookshelfSort.recentRead);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                  MinimalPill(
+                    label: '最新加入',
+                    selected: widget.sort == BookshelfSort.recentAdded,
+                    onTap: () {
+                      widget.onChangeSort(BookshelfSort.recentAdded);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                  MinimalPill(
+                    label: '书名排序',
+                    selected: widget.sort == BookshelfSort.titleAsc,
+                    onTap: () {
+                      widget.onChangeSort(BookshelfSort.titleAsc);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showGroupManageSheet() {
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '分组管理',
+        builder: (sheetContext) => _GroupManageSheetBody(
+          groups: widget.userGroups,
+          onCreateGroup: widget.onCreateGroup,
+          onDeleteGroup: widget.onDeleteGroup,
+        ),
+      ),
+    );
+  }
+
+  void _showEditBookSheet(Book book) {
+    final handler = widget.onUpdateBook;
+    if (handler == null) {
+      return;
+    }
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '编辑书本',
+        builder: (sheetContext) => _EditBookSheetBody(
+          book: book,
+          onSave: handler,
+        ),
+      ),
+    );
+  }
+
+  void _showBookActions(Book book) {
+    final messenger = ScaffoldMessenger.of(context);
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
         builder: (sheetContext) {
           final tokens = sheetContext.tokens;
+          final errorColor = Theme.of(sheetContext).colorScheme.error;
+
+          final gridActions =
+              <({IconData icon, String label, VoidCallback onTap})>[
+            (
+              icon: Icons.info_outline_rounded,
+              label: '书本详情',
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                widget.onOpenBookInfo(book);
+              },
+            ),
+            if (widget.onUpdateBook != null)
+              (
+                icon: Icons.edit_outlined,
+                label: '编辑书本',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _showEditBookSheet(book);
+                },
+              ),
+            if (!book.isLocal && widget.onOpenChangeSource != null)
+              (
+                icon: Icons.swap_horiz_rounded,
+                label: '更换书源',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  widget.onOpenChangeSource!(book);
+                },
+              ),
+            if (!book.isLocal && widget.onRefreshBookToc != null)
+              (
+                icon: Icons.refresh_rounded,
+                label: '更新目录',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(widget.onRefreshBookToc!(book));
+                },
+              ),
+            if (!book.isLocal && widget.onEditBookSource != null)
+              (
+                icon: Icons.extension_outlined,
+                label: '编辑书源',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  widget.onEditBookSource!(book);
+                },
+              ),
+            if (!book.isLocal && widget.onClearBookCache != null)
+              (
+                icon: Icons.cleaning_services_outlined,
+                label: '清除缓存',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(
+                    widget.onClearBookCache!(book).then((cleared) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          content: Text('已清除 $cleared 章正文缓存'),
+                        ),
+                      );
+                    }),
+                  );
+                },
+              ),
+            (
+              icon: Icons.menu_book_outlined,
+              label: '开始阅读',
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                widget.onOpenBook(book);
+              },
+            ),
+          ];
+
+          final showCopyUrl = !book.isLocal && book.bookUrl.isNotEmpty;
+          final showMoveGroup = widget.onChangeBookGroup != null;
+
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Text(
-                '${book.author} / ${book.originName}',
-                style: Theme.of(sheetContext).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 14),
               FloatingCard(
                 elevated: false,
-                backgroundColor: tokens.accentSoft,
-                borderColor: tokens.accent,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  widget.onOpenBook(book);
-                },
+                backgroundColor: tokens.cardSurfaceSubtle,
+                borderRadius: 16,
+                padding: const EdgeInsets.all(12),
                 child: Row(
                   children: <Widget>[
-                    Icon(
-                      Icons.menu_book_outlined,
-                      size: 18,
-                      color: tokens.accent,
+                    SizedBox(
+                      width: 54,
+                      height: 74,
+                      child: MinimalBookCover(
+                        title: book.title,
+                        author: book.author,
+                        mediaLabel: _coverBadgeLabel(book),
+                        coverUrl: book.coverUrl,
+                        compact: true,
+                        borderRadius: 8,
+                        showMediaBadge: false,
+                      ),
                     ),
-                    const SizedBox(width: 10),
-                    Text(
-                      '继续阅读',
-                      style: TextStyle(
-                        color: tokens.accent,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            book.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(sheetContext)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '作者: ${book.author.isEmpty ? '未知' : book.author}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.inkSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '来源: ${book.isLocal ? '本地文件' : book.originName}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.inkMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '分组: ${_groupDisplayName(book.groupId)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.inkMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(height: 14),
+              const HairlineDivider(),
+              const SizedBox(height: 14),
+              LayoutBuilder(
+                builder: (gridContext, constraints) {
+                  final tileWidth = (constraints.maxWidth / 4).floorToDouble();
+                  return Wrap(
+                    runSpacing: 14,
+                    children: gridActions.map((act) {
+                      return SizedBox(
+                        width: tileWidth,
+                        child: InkWell(
+                          onTap: act.onTap,
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: tokens.cardSurfaceSubtle,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: tokens.hairlineBorder,
+                                      width: tokens.hairlineWidth,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    act.icon,
+                                    size: 20,
+                                    color: tokens.inkPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  act.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: tokens.inkSecondary,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(growable: false),
+                  );
+                },
+              ),
+              if (showCopyUrl || showMoveGroup) ...<Widget>[
+                const SizedBox(height: 14),
+                FloatingCard(
+                  elevated: false,
+                  backgroundColor: tokens.cardSurfaceSubtle,
+                  borderRadius: 16,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (showCopyUrl)
+                        MinimalSettingRow(
+                          title: '复制网址',
+                          subtitle: book.bookUrl,
+                          trailing: Icon(
+                            Icons.send_outlined,
+                            size: 18,
+                            color: tokens.inkMuted,
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(
+                              Clipboard.setData(
+                                ClipboardData(text: book.bookUrl),
+                              ),
+                            );
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                behavior: SnackBarBehavior.floating,
+                                content: Text('已复制书籍网址'),
+                              ),
+                            );
+                          },
+                        ),
+                      if (showCopyUrl && showMoveGroup) const HairlineDivider(),
+                      if (showMoveGroup)
+                        MinimalSettingRow(
+                          title: '移动分组',
+                          subtitle: '当前: ${_groupDisplayName(book.groupId)}',
+                          trailing: Icon(
+                            Icons.layers_outlined,
+                            size: 18,
+                            color: tokens.inkMuted,
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            _showPickBookGroupSheet(book);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               if (widget.onDeleteBook != null) ...<Widget>[
                 const SizedBox(height: 10),
                 FloatingCard(
                   elevated: false,
                   backgroundColor: tokens.cardSurfaceSubtle,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  borderRadius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
                     widget.onDeleteBook!(book);
                   },
                   child: Row(
                     children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '删除书籍',
+                          style: TextStyle(
+                            color: errorColor,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                       Icon(
                         Icons.delete_outline_rounded,
-                        size: 18,
-                        color: Theme.of(sheetContext).colorScheme.error,
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '从书架移除',
-                        style: TextStyle(
-                          color: Theme.of(sheetContext).colorScheme.error,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                        ),
+                        size: 19,
+                        color: errorColor,
                       ),
                     ],
                   ),
@@ -133,329 +764,633 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     );
   }
 
+  void _showPickBookGroupSheet(Book book) {
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '选择分组',
+        builder: (sheetContext) {
+          final tokens = sheetContext.tokens;
+          final options = <({String id, String name})>[
+            (id: 'default', name: '默认 / 未分组'),
+            for (final group in widget.userGroups)
+              (id: group.id, name: group.name),
+          ];
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: options.map((opt) {
+              final selected = book.groupId == opt.id;
+              return MinimalSettingRow(
+                title: opt.name,
+                trailing: selected
+                    ? Icon(Icons.check_rounded, size: 18, color: tokens.accent)
+                    : null,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(widget.onChangeBookGroup!(book, opt.id));
+                },
+              );
+            }).toList(growable: false),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final bottomPadding = MediaQuery.paddingOf(context).bottom + 20;
-    final visibleBooks = _filteredBooks;
+    final bottomPadding =
+        MediaQuery.paddingOf(context).bottom +
+        AdaptiveShell.floatingDockReserveHeight +
+        24;
+    final visibleBooks = _visibleBooks;
 
-    return CustomScrollView(
-      slivers: <Widget>[
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            '书架',
-                            style: Theme.of(context).textTheme.headlineSmall,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${widget.books.length} 本藏书 - 极简多端工作区',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (widget.onImportLocalBook != null) ...<Widget>[
-                      MinimalPill(
-                        label: '导入',
-                        icon: Icons.add_rounded,
-                        selected: true,
-                        onTap: widget.onImportLocalBook,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    MinimalPill(
-                      label: '搜索',
-                      icon: Icons.search_rounded,
-                      onTap: widget.onOpenSearch,
-                    ),
-                    const SizedBox(width: 8),
-                    FloatingCard(
-                      padding: const EdgeInsets.all(9),
-                      borderRadius: tokens.radiusPill,
-                      elevated: false,
-                      onTap: widget.onToggleLayout,
-                      child: Icon(
-                        widget.layout == BookshelfLayout.grid
-                            ? Icons.view_agenda_outlined
-                            : Icons.grid_view_outlined,
-                        size: 18,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: <Widget>[
-                      MinimalPill(
-                        label: '全部',
-                        selected: _selectedFilter == null,
-                        onTap: () => setState(() => _selectedFilter = null),
-                      ),
-                      const SizedBox(width: 8),
-                      MinimalPill(
-                        label: '小说',
-                        selected: _selectedFilter == BookMediaType.text,
-                        onTap: () => setState(
-                          () => _selectedFilter = BookMediaType.text,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      MinimalPill(
-                        label: '漫画',
-                        selected: _selectedFilter == BookMediaType.manga,
-                        onTap: () => setState(
-                          () => _selectedFilter = BookMediaType.manga,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      MinimalPill(
-                        label: '听书',
-                        selected: _selectedFilter == BookMediaType.audio,
-                        onTap: () => setState(
-                          () => _selectedFilter = BookMediaType.audio,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      MinimalPill(
-                        label: '视频',
-                        selected: _selectedFilter == BookMediaType.video,
-                        onTap: () => setState(
-                          () => _selectedFilter = BookMediaType.video,
-                        ),
-                      ),
-                    ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
+          child: Row(
+            children: <Widget>[
+              Text(
+                '书架',
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              if (_refreshingAll) ...<Widget>[
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 15,
+                  height: 15,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: tokens.accent,
                   ),
                 ),
               ],
-            ),
-          ),
-        ),
-        if (visibleBooks.isEmpty)
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(20, 24, 20, bottomPadding),
-            sliver: SliverToBoxAdapter(
-              child: FloatingCard(
-                child: Column(
-                  children: <Widget>[
-                    Icon(
-                      Icons.menu_book_outlined,
-                      size: 28,
-                      color: tokens.inkMuted,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '当前分类暂无书目',
-                      style: TextStyle(color: tokens.inkSecondary),
+              const Spacer(),
+              Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: tokens.cardSurface,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: tokens.hairlineBorder,
+                    width: tokens.hairlineWidth,
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: tokens.shadowColor,
+                      blurRadius: 14,
+                      spreadRadius: -4,
+                      offset: const Offset(0, 4),
                     ),
                   ],
                 ),
-              ),
-            ),
-          )
-        else if (widget.layout == BookshelfLayout.grid)
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(20, 4, 20, bottomPadding),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 230,
-                mainAxisSpacing: 14,
-                crossAxisSpacing: 14,
-                childAspectRatio: 0.86,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final book = visibleBooks[index];
-                  return _BookGridCard(
-                    book: book,
-                    onTap: () => widget.onOpenBook(book),
-                    onLongPress: () => _showBookActions(context, book),
-                  );
-                },
-                childCount: visibleBooks.length,
-              ),
-            ),
-          )
-        else
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(20, 4, 20, bottomPadding),
-            sliver: SliverList.separated(
-              itemCount: visibleBooks.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                final book = visibleBooks[index];
-                return _BookListCard(
-                  book: book,
-                  onTap: () => widget.onOpenBook(book),
-                  onLongPress: () => _showBookActions(context, book),
-                );
-              },
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _BookGridCard extends StatelessWidget {
-  const _BookGridCard({
-    required this.book,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  final Book book;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-
-    return FloatingCard(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              _MediaBadge(mediaType: book.mediaType),
-              const Spacer(),
-              Text(
-                '${(book.progress * 100).round()}%',
-                style: TextStyle(
-                  color: tokens.inkMuted,
-                  fontSize: 11,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    InkWell(
+                      key: _groupButtonKey,
+                      onTap: () => unawaited(_openGroupPopover()),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 88),
+                              child: Text(
+                                _activeFilterLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.inkPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 17,
+                              color: tokens.inkPrimary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Tooltip(
+                      message: widget.layout == BookshelfLayout.grid
+                          ? '切换列表视图'
+                          : '切换网格视图',
+                      child: InkWell(
+                        onTap: widget.onToggleLayout,
+                        borderRadius: BorderRadius.circular(999),
+                        child: Padding(
+                          padding: const EdgeInsets.all(7),
+                          child: Icon(
+                            widget.layout == BookshelfLayout.grid
+                                ? Icons.view_list_rounded
+                                : Icons.grid_view_rounded,
+                            size: 19,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Tooltip(
+                      message: '筛选书架',
+                      child: InkWell(
+                        onTap: () {
+                          setState(() {
+                            _searchingShelf = !_searchingShelf;
+                            if (!_searchingShelf) {
+                              _searchController.clear();
+                              _searchQuery = '';
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(999),
+                        child: Padding(
+                          padding: const EdgeInsets.all(7),
+                          child: Icon(
+                            _searchingShelf
+                                ? Icons.search_off_rounded
+                                : Icons.search,
+                            size: 19,
+                            color: _searchingShelf
+                                ? tokens.accent
+                                : tokens.inkPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Tooltip(
+                      message: '书架菜单',
+                      child: InkWell(
+                        key: _moreButtonKey,
+                        onTap: () => unawaited(_openBookshelfMoreMenu()),
+                        borderRadius: BorderRadius.circular(999),
+                        child: Padding(
+                          padding: const EdgeInsets.all(7),
+                          child: Icon(
+                            Icons.more_vert_rounded,
+                            size: 19,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            book.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: tokens.inkPrimary,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              height: 1.3,
+        ),
+        if (_searchingShelf)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: FloatingCard(
+              elevated: false,
+              backgroundColor: tokens.cardSurfaceSubtle,
+              borderRadius: 14,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.search, size: 17, color: tokens.inkMuted),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      autofocus: true,
+                      onChanged: (value) =>
+                          setState(() => _searchQuery = value),
+                      decoration: InputDecoration(
+                        hintText: '搜索书架书名或作者',
+                        hintStyle: TextStyle(
+                          color: tokens.inkMuted,
+                          fontSize: 13,
+                        ),
+                        border: InputBorder.none,
+                        isDense: true,
+                      ),
+                      style: TextStyle(
+                        color: tokens.inkPrimary,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 17,
+                      color: tokens.inkMuted,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        if (_searchQuery.isNotEmpty) {
+                          _searchController.clear();
+                          _searchQuery = '';
+                        } else {
+                          _searchingShelf = false;
+                        }
+                      });
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            book.author,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: tokens.inkMuted,
-              fontSize: 12,
+        const HairlineDivider(),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _handleRefreshAllToc,
+            color: tokens.accent,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: <Widget>[
+                if (visibleBooks.isEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPadding),
+                    sliver: SliverToBoxAdapter(
+                      child: FloatingCard(
+                        padding: const EdgeInsets.all(22),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              widget.books.isEmpty
+                                  ? '书架暂无书籍'
+                                  : (_searchQuery.trim().isNotEmpty
+                                      ? '未找到匹配的书架书籍'
+                                      : '当前分组暂无书籍'),
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              widget.books.isEmpty
+                                  ? '可从右上角菜单导入本地 TXT / EPUB，或前往「我的 -> 书源管理」导入书源后通过底部搜索找书。'
+                                  : '请调整右上角筛选分组或搜索关键字。',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: <Widget>[
+                                if (widget.books.isNotEmpty)
+                                  MinimalPill(
+                                    label: '显示全部书籍',
+                                    selected: true,
+                                    onTap: () {
+                                      setState(() {
+                                        _activeFilterId = BookGroup.secondaryAll;
+                                        _searchController.clear();
+                                        _searchQuery = '';
+                                        _searchingShelf = false;
+                                      });
+                                    },
+                                  ),
+                                if (widget.books.isEmpty &&
+                                    widget.onImportLocalBook != null)
+                                  MinimalPill(
+                                    label: '添加本地书籍',
+                                    icon: Icons.add_rounded,
+                                    selected: true,
+                                    onTap: widget.onImportLocalBook,
+                                  ),
+                                if (widget.books.isEmpty &&
+                                    widget.onOpenSources != null)
+                                  MinimalPill(
+                                    label: '书源管理',
+                                    icon: Icons.extension_outlined,
+                                    onTap: widget.onOpenSources,
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else if (widget.layout == BookshelfLayout.grid)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),
+                    sliver: SliverLayoutBuilder(
+                      builder: (context, constraints) {
+                        final wideCols = constraints.crossAxisExtent >= 680
+                            ? 5
+                            : widget.gridColumns;
+                        return SliverGrid(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: wideCols,
+                            mainAxisSpacing: 10,
+                            crossAxisSpacing: 10,
+                            childAspectRatio: 0.62,
+                          ),
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) =>
+                                _buildGridCard(visibleBooks[index]),
+                            childCount: visibleBooks.length,
+                          ),
+                        );
+                      },
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),
+                    sliver: SliverLayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.crossAxisExtent >= 600) {
+                          return SliverGrid(
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 10,
+                              crossAxisSpacing: 10,
+                              mainAxisExtent: 118,
+                            ),
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) =>
+                                  _buildListCard(visibleBooks[index]),
+                              childCount: visibleBooks.length,
+                            ),
+                          );
+                        }
+                        return SliverList.separated(
+                          itemCount: visibleBooks.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) =>
+                              _buildListCard(visibleBooks[index]),
+                        );
+                      },
+                    ),
+                  ),
+              ],
             ),
           ),
-          const Spacer(),
-          Text(
-            book.currentChapterTitle.isEmpty
-                ? book.latestChapterTitle
-                : book.currentChapterTitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: tokens.inkSecondary,
-              fontSize: 11.5,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGridCard(Book book) {
+    final tokens = context.tokens;
+    final unreadCount = (book.totalChapters - 1 - book.currentChapterIndex)
+        .clamp(0, 9999);
+    final badgeBg = unreadCount > 20
+        ? tokens.accent
+        : tokens.inkPrimary.withValues(alpha: 0.72);
+
+    return FloatingCard(
+      padding: EdgeInsets.zero,
+      borderRadius: 12,
+      onTap: () => widget.onOpenBook(book),
+      onLongPress: () => _showBookActions(book),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                MinimalBookCover(
+                  title: book.title,
+                  author: book.author,
+                  mediaLabel: _coverBadgeLabel(book),
+                  coverUrl: book.coverUrl,
+                  compact: true,
+                  borderRadius: 0,
+                  showMediaBadge: false,
+                ),
+                Positioned(
+                  top: 5,
+                  left: 5,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.accent.withValues(alpha: 0.90),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      _coverBadgeLabel(book),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                if (unreadCount > 0)
+                  Positioned(
+                    top: 5,
+                    right: 5,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        unreadCount > 99 ? '99+' : '$unreadCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: 8),
-          _HairlineProgress(value: book.progress),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Text(
+              book.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: tokens.inkPrimary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
-}
 
-class _BookListCard extends StatelessWidget {
-  const _BookListCard({
-    required this.book,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  final Book book;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildListCard(Book book) {
     final tokens = context.tokens;
+    final unreadCount = (book.totalChapters - 1 - book.currentChapterIndex)
+        .clamp(0, 9999);
+    final authorChapters = book.author.isEmpty
+        ? '共${book.totalChapters}章'
+        : '${book.author}  共${book.totalChapters}章';
 
     return FloatingCard(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.all(10),
+      borderRadius: 14,
+      onTap: () => widget.onOpenBook(book),
+      onLongPress: () => _showBookActions(book),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
+          SizedBox(
+            width: 66,
+            height: 92,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  MinimalBookCover(
+                    title: book.title,
+                    author: book.author,
+                    mediaLabel: _coverBadgeLabel(book),
+                    coverUrl: book.coverUrl,
+                    compact: true,
+                    borderRadius: 0,
+                    showMediaBadge: false,
+                  ),
+                  Positioned(
+                    top: 4,
+                    left: 4,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.accent.withValues(alpha: 0.90),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        _coverBadgeLabel(book),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    _MediaBadge(mediaType: book.mediaType),
-                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         book.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: tokens.inkPrimary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w600),
                       ),
                     ),
+                    if (unreadCount > 0) ...<Widget>[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.accentSoft,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: tokens.accent.withValues(alpha: 0.35),
+                            width: tokens.hairlineWidth,
+                          ),
+                        ),
+                        child: Text(
+                          unreadCount > 99 ? '99+' : '$unreadCount',
+                          style: TextStyle(
+                            color: tokens.accent,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 3),
                 Text(
-                  '${book.author} / ${book.currentChapterTitle}',
+                  authorChapters,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: tokens.inkSecondary,
-                    fontSize: 12.5,
+                    fontSize: 11.5,
                   ),
                 ),
-                const SizedBox(height: 10),
-                _HairlineProgress(value: book.progress),
-              ],
-            ),
-          ),
-          const SizedBox(width: 14),
-          Text(
-            '${(book.progress * 100).round()}%',
-            style: TextStyle(
-              color: tokens.inkMuted,
-              fontSize: 12,
-              fontFeatures: const <FontFeature>[
-                FontFeature.tabularFigures(),
+                const SizedBox(height: 2),
+                Text(
+                  book.currentChapterTitle.isEmpty
+                      ? '已读: 尚未开始阅读'
+                      : '已读: ${book.currentChapterTitle}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.inkMuted,
+                    fontSize: 11.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '来源: ${book.isLocal ? '本地文件' : book.originName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.inkMuted,
+                    fontSize: 11.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _formatLatestLine(book),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.inkMuted,
+                    fontSize: 11.5,
+                  ),
+                ),
               ],
             ),
           ),
@@ -465,69 +1400,232 @@ class _BookListCard extends StatelessWidget {
   }
 }
 
-class _MediaBadge extends StatelessWidget {
-  const _MediaBadge({required this.mediaType});
+class _EditBookSheetBody extends StatefulWidget {
+  const _EditBookSheetBody({
+    required this.book,
+    required this.onSave,
+  });
 
-  final BookMediaType mediaType;
+  final Book book;
+  final Future<void> Function(Book updated) onSave;
 
-  String get _label {
-    switch (mediaType) {
-      case BookMediaType.text:
-        return 'TXT';
-      case BookMediaType.epub:
-        return 'EPUB';
-      case BookMediaType.manga:
-        return '漫画';
-      case BookMediaType.audio:
-        return '听书';
-      case BookMediaType.video:
-        return '视频';
+  @override
+  State<_EditBookSheetBody> createState() => _EditBookSheetBodyState();
+}
+
+class _EditBookSheetBodyState extends State<_EditBookSheetBody> {
+  late final TextEditingController _titleController =
+      TextEditingController(text: widget.book.title);
+  late final TextEditingController _authorController =
+      TextEditingController(text: widget.book.author);
+  late final TextEditingController _coverController =
+      TextEditingController(text: widget.book.coverUrl ?? '');
+  late final TextEditingController _introController =
+      TextEditingController(text: widget.book.intro);
+
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _authorController.dispose();
+    _coverController.dispose();
+    _introController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final nextTitle = _titleController.text.trim();
+    if (nextTitle.isEmpty || _saving) {
+      return;
+    }
+    setState(() => _saving = true);
+    final nextCover = _coverController.text.trim();
+    final updated = widget.book.copyWith(
+      title: nextTitle,
+      author: _authorController.text.trim(),
+      coverUrl: nextCover,
+      intro: _introController.text.trim(),
+    );
+    try {
+      await widget.onSave(updated);
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: tokens.cardSurfaceSubtle,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(
-          color: tokens.hairlineBorder,
-          width: tokens.hairlineWidth,
+
+    Widget buildField(
+      String label,
+      TextEditingController controller, {
+      int maxLines = 1,
+    }) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: TextStyle(
+              color: tokens.inkSecondary,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          FloatingCard(
+            elevated: false,
+            backgroundColor: tokens.cardSurfaceSubtle,
+            borderRadius: 12,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: TextField(
+              controller: controller,
+              maxLines: maxLines,
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                isDense: true,
+              ),
+              style: TextStyle(color: tokens.inkPrimary, fontSize: 13.5),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        buildField('书名', _titleController),
+        const SizedBox(height: 10),
+        buildField('作者', _authorController),
+        const SizedBox(height: 10),
+        buildField('封面链接', _coverController),
+        const SizedBox(height: 10),
+        buildField('简介', _introController, maxLines: 3),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerRight,
+          child: MinimalPill(
+            label: _saving ? '保存中...' : '保存修改',
+            selected: true,
+            onTap: _saving ? null : _save,
+          ),
         ),
-      ),
-      child: Text(
-        _label,
-        style: TextStyle(
-          color: tokens.inkSecondary,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
+      ],
     );
   }
 }
 
-class _HairlineProgress extends StatelessWidget {
-  const _HairlineProgress({required this.value});
+class _GroupManageSheetBody extends StatefulWidget {
+  const _GroupManageSheetBody({
+    required this.groups,
+    this.onCreateGroup,
+    this.onDeleteGroup,
+  });
 
-  final double value;
+  final List<BookGroup> groups;
+  final Future<void> Function(String name)? onCreateGroup;
+  final Future<void> Function(String groupId)? onDeleteGroup;
+
+  @override
+  State<_GroupManageSheetBody> createState() => _GroupManageSheetBodyState();
+}
+
+class _GroupManageSheetBodyState extends State<_GroupManageSheetBody> {
+  final TextEditingController _nameController = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final name = _nameController.text.trim();
+    if (name.isEmpty || widget.onCreateGroup == null) {
+      return;
+    }
+    _nameController.clear();
+    await widget.onCreateGroup!(name);
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(99),
-      child: SizedBox(
-        height: 2.2,
-        child: LinearProgressIndicator(
-          value: value.clamp(0.0, 1.0),
-          backgroundColor: tokens.hairlineBorder,
-          valueColor: AlwaysStoppedAnimation<Color>(tokens.accent),
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: FloatingCard(
+                elevated: false,
+                backgroundColor: tokens.cardSurfaceSubtle,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                borderRadius: 12,
+                child: TextField(
+                  controller: _nameController,
+                  decoration: InputDecoration(
+                    hintText: '输入新分组名称',
+                    hintStyle: TextStyle(color: tokens.inkMuted, fontSize: 13),
+                    border: InputBorder.none,
+                    isDense: true,
+                  ),
+                  style: TextStyle(color: tokens.inkPrimary, fontSize: 13),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            MinimalPill(
+              label: '新建',
+              selected: true,
+              onTap: _add,
+            ),
+          ],
         ),
-      ),
+        const SizedBox(height: 12),
+        if (widget.groups.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              '暂无自定义分组',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          )
+        else
+          ...widget.groups.map(
+            (group) => MinimalSettingRow(
+              title: group.name,
+              trailing: widget.onDeleteGroup == null
+                  ? null
+                  : IconButton(
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 18,
+                        color: tokens.inkMuted,
+                      ),
+                      onPressed: () {
+                        unawaited(widget.onDeleteGroup!(group.id));
+                        Navigator.of(context).pop();
+                      },
+                    ),
+            ),
+          ),
+      ],
     );
   }
 }

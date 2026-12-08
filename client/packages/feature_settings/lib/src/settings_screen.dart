@@ -76,17 +76,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final tokens = context.tokens;
     final bottomPadding = MediaQuery.paddingOf(context).bottom + 24;
     final settings = widget.settings;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 18, 20, bottomPadding),
       children: <Widget>[
-        Text('设置', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 2),
-        Text(
-          '4 张悬浮卡收敛核心偏好 - 告别历史冗余开关',
-          style: Theme.of(context).textTheme.bodySmall,
+        const MinimalPageHeader(
+          eyebrow: 'PREFERENCES',
+          title: '设置',
+          subtitle: '4 张悬浮卡收敛核心偏好 - 告别历史冗余开关',
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
         // Card 1: 外观与主题
         FloatingCard(
           child: Column(
@@ -97,18 +97,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: 'Floating Card + Minimalist Lines',
               ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: ThemePreset.values.map((preset) {
-                  return MinimalPill(
-                    label: _themeLabel(preset),
-                    selected: settings.themePreset == preset,
-                    onTap: () => widget.onUpdateSettings(
-                      settings.copyWith(themePreset: preset),
+              Column(
+                children: <Widget>[
+                  for (var i = 0;
+                      i < ThemePreset.values.length;
+                      i += 2) ...<Widget>[
+                    if (i > 0) const SizedBox(height: 10),
+                    Row(
+                      children: <Widget>[
+                        for (var j = i;
+                            j < i + 2 && j < ThemePreset.values.length;
+                            j++) ...<Widget>[
+                          if (j > i) const SizedBox(width: 10),
+                          Expanded(
+                            child: PaperThemeSwatch(
+                              preset: ThemePreset.values[j],
+                              accentPreset: settings.accentPreset,
+                              label: _themeLabel(ThemePreset.values[j]),
+                              selected:
+                                  settings.themePreset == ThemePreset.values[j],
+                              onTap: () => widget.onUpdateSettings(
+                                settings.copyWith(
+                                  themePreset: ThemePreset.values[j],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  );
-                }).toList(growable: false),
+                  ],
+                ],
               ),
               const SizedBox(height: 14),
               const HairlineDivider(),
@@ -117,16 +136,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 '低饱和强调色',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              const SizedBox(height: 10),
+              Row(
                 children: AccentPreset.values.map((accent) {
-                  return MinimalPill(
-                    label: _accentLabel(accent),
-                    selected: settings.accentPreset == accent,
-                    onTap: () => widget.onUpdateSettings(
-                      settings.copyWith(accentPreset: accent),
+                  final selected = settings.accentPreset == accent;
+                  final swatch =
+                      AppTokens.accentSwatchColor(accent, isDark: isDark);
+                  return Expanded(
+                    child: InkWell(
+                      onTap: () => widget.onUpdateSettings(
+                        settings.copyWith(accentPreset: accent),
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              width: 28,
+                              height: 28,
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: selected
+                                      ? swatch
+                                      : tokens.hairlineBorder,
+                                  width: selected ? 1.5 : tokens.hairlineWidth,
+                                ),
+                              ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: swatch,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              _accentLabel(accent),
+                              style: TextStyle(
+                                color: selected
+                                    ? tokens.inkPrimary
+                                    : tokens.inkMuted,
+                                fontSize: 11.5,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   );
                 }).toList(growable: false),
@@ -141,94 +204,81 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               const MinimalSectionHeader(title: '阅读与书架默认设置'),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      '书架布局',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                  MinimalPill(
-                    label: '网格',
-                    selected:
-                        settings.bookshelfLayout == BookshelfLayout.grid,
-                    onTap: () => widget.onUpdateSettings(
-                      settings.copyWith(bookshelfLayout: BookshelfLayout.grid),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  MinimalPill(
-                    label: '列表',
-                    selected:
-                        settings.bookshelfLayout == BookshelfLayout.list,
-                    onTap: () => widget.onUpdateSettings(
-                      settings.copyWith(bookshelfLayout: BookshelfLayout.list),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const HairlineDivider(),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          '预加载章数',
-                          style: Theme.of(context).textTheme.titleSmall,
+              const SizedBox(height: 6),
+              MinimalSettingRow(
+                icon: Icons.dashboard_outlined,
+                title: '书架布局',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    MinimalPill(
+                      label: '网格',
+                      selected:
+                          settings.bookshelfLayout == BookshelfLayout.grid,
+                      onTap: () => widget.onUpdateSettings(
+                        settings.copyWith(
+                          bookshelfLayout: BookshelfLayout.grid,
                         ),
-                        Text(
-                          '当前预加载 ${settings.preloadChapterCount} 章',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  MinimalPill(
-                    label: '-1',
-                    onTap: settings.preloadChapterCount > 1
-                        ? () => widget.onUpdateSettings(
-                              settings.copyWith(
-                                preloadChapterCount:
-                                    settings.preloadChapterCount - 1,
-                              ),
-                            )
-                        : null,
-                  ),
-                  const SizedBox(width: 8),
-                  MinimalPill(
-                    label: '+1',
-                    onTap: settings.preloadChapterCount < 10
-                        ? () => widget.onUpdateSettings(
-                              settings.copyWith(
-                                preloadChapterCount:
-                                    settings.preloadChapterCount + 1,
-                              ),
-                            )
-                        : null,
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    MinimalPill(
+                      label: '列表',
+                      selected:
+                          settings.bookshelfLayout == BookshelfLayout.list,
+                      onTap: () => widget.onUpdateSettings(
+                        settings.copyWith(
+                          bookshelfLayout: BookshelfLayout.list,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
               const HairlineDivider(),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  '正文净化替换规则',
-                  style: Theme.of(context).textTheme.titleSmall,
+              MinimalSettingRow(
+                icon: Icons.layers_outlined,
+                title: '预加载章数',
+                subtitle: '当前预加载 ${settings.preloadChapterCount} 章',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    MinimalPill(
+                      label: '-1',
+                      onTap: settings.preloadChapterCount > 1
+                          ? () => widget.onUpdateSettings(
+                                settings.copyWith(
+                                  preloadChapterCount:
+                                      settings.preloadChapterCount - 1,
+                                ),
+                              )
+                          : null,
+                    ),
+                    const SizedBox(width: 6),
+                    MinimalPill(
+                      label: '+1',
+                      onTap: settings.preloadChapterCount < 10
+                          ? () => widget.onUpdateSettings(
+                                settings.copyWith(
+                                  preloadChapterCount:
+                                      settings.preloadChapterCount + 1,
+                                ),
+                              )
+                          : null,
+                    ),
+                  ],
                 ),
-                subtitle: Text(
-                  '自动过滤常见网页广告与乱码片段',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                value: settings.enableReplaceRules,
-                onChanged: (value) => widget.onUpdateSettings(
-                  settings.copyWith(enableReplaceRules: value),
+              ),
+              const HairlineDivider(),
+              MinimalSettingRow(
+                icon: Icons.cleaning_services_outlined,
+                title: '正文净化替换规则',
+                subtitle: '自动过滤常见网页广告与乱码片段',
+                trailing: Switch.adaptive(
+                  value: settings.enableReplaceRules,
+                  onChanged: (value) => widget.onUpdateSettings(
+                    settings.copyWith(enableReplaceRules: value),
+                  ),
                 ),
               ),
             ],
@@ -245,21 +295,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 trailingLabel: '书源管理',
                 onTrailingTap: widget.onOpenSources,
               ),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      'WebDAV 同步状态',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                  MinimalPill(
-                    label: settings.webDavUrl.isEmpty ? '待 M4 配置' : '已连接',
-                  ),
-                ],
+              const SizedBox(height: 4),
+              MinimalSettingRow(
+                icon: Icons.hub_outlined,
+                title: '书源导入与解析规则',
+                subtitle: '支持标准 Legado JSON 书源导入与路由',
+                onTap: widget.onOpenSources,
               ),
-              const SizedBox(height: 12),
+              const HairlineDivider(),
+              MinimalSettingRow(
+                icon: Icons.cloud_sync_outlined,
+                title: 'WebDAV 同步状态',
+                trailing: MinimalPill(
+                  label: settings.webDavUrl.isEmpty ? '待 M4 配置' : '已连接',
+                ),
+              ),
               const HairlineDivider(),
               const SizedBox(height: 12),
               Text(
@@ -305,19 +355,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'AI 与保留扩展模块',
                 subtitle: '已移除弹幕、RSS、订阅源与本地 Web 服务',
               ),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      '默认 AI 模型',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                  MinimalPill(label: settings.aiModel, selected: true),
-                ],
+              const SizedBox(height: 6),
+              MinimalSettingRow(
+                icon: Icons.auto_awesome_outlined,
+                title: '默认 AI 模型',
+                trailing: MinimalPill(label: settings.aiModel, selected: true),
               ),
-              const SizedBox(height: 12),
               const HairlineDivider(),
               const SizedBox(height: 12),
               const Wrap(
