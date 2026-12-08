@@ -42,7 +42,7 @@ class FloatingCard extends StatelessWidget {
         onLongPress: onLongPress,
         borderRadius: resolvedRadius,
         splashColor: tokens.accentSoft,
-        highlightColor: tokens.accentSoft.withValues(alpha: 0.5),
+        highlightColor: tokens.accentSoft.withValues(alpha: 0.45),
         child: content,
       );
     }
@@ -60,8 +60,15 @@ class FloatingCard extends StatelessWidget {
             ? <BoxShadow>[
                 BoxShadow(
                   color: tokens.shadowColor,
-                  blurRadius: 20,
-                  offset: const Offset(0, 6),
+                  blurRadius: 24,
+                  spreadRadius: -4,
+                  offset: const Offset(0, 10),
+                ),
+                BoxShadow(
+                  color: tokens.shadowColor
+                      .withValues(alpha: tokens.shadowColor.a * 0.6),
+                  blurRadius: 4,
+                  offset: const Offset(0, 1.5),
                 ),
               ]
             : null,

@@ -1,8 +1,14 @@
 export 'src/components/adaptive_shell.dart';
 export 'src/components/floating_card.dart';
+export 'src/components/floating_menu.dart';
 export 'src/components/floating_sheet.dart';
 export 'src/components/hairline_divider.dart';
+export 'src/components/minimal_book_cover.dart';
+export 'src/components/minimal_page_header.dart';
 export 'src/components/minimal_pill.dart';
 export 'src/components/minimal_section_header.dart';
+export 'src/components/minimal_setting_row.dart';
+export 'src/components/paper_theme_swatch.dart';
 export 'src/theme/app_theme.dart';
 export 'src/tokens/app_tokens.dart';
+export 'src/tokens/reader_tokens.dart';

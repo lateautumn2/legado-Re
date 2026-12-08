@@ -1,6 +1,7 @@
 ﻿import 'dart:ui' show lerpDouble;
 
 import 'package:core_domain/core_domain.dart';
+import 'package:design_system/src/tokens/reader_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
 @immutable
@@ -16,10 +17,12 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.accent,
     required this.accentSoft,
     required this.shadowColor,
-    this.hairlineWidth = 0.85,
+    this.hairlineWidth = 0.75,
     this.radiusCard = 18.0,
     this.radiusDock = 26.0,
     this.radiusPill = 12.0,
+    this.highlightPalette = ReaderHighlightPalette.paperLight,
+    this.pageCurl = ReaderPageCurlTokens.paperLight,
   });
 
   final Color canvasBg;
@@ -36,8 +39,10 @@ class AppTokens extends ThemeExtension<AppTokens> {
   final double radiusCard;
   final double radiusDock;
   final double radiusPill;
+  final ReaderHighlightPalette highlightPalette;
+  final ReaderPageCurlTokens pageCurl;
 
-  static Color _resolveAccent(AccentPreset preset, {required bool isDark}) {
+  static Color accentSwatchColor(AccentPreset preset, {required bool isDark}) {
     switch (preset) {
       case AccentPreset.slateTeal:
         return isDark ? const Color(0xFF5FA8A0) : const Color(0xFF2B6B65);
@@ -51,50 +56,56 @@ class AppTokens extends ThemeExtension<AppTokens> {
   }
 
   factory AppTokens.paperLight(AccentPreset accentPreset) {
-    final accent = _resolveAccent(accentPreset, isDark: false);
+    final accent = accentSwatchColor(accentPreset, isDark: false);
     return AppTokens(
-      canvasBg: const Color(0xFFF6F6F3),
+      canvasBg: const Color(0xFFF5F4F0),
       cardSurface: const Color(0xFFFFFFFF),
-      cardSurfaceSubtle: const Color(0xFFFBFBFA),
-      hairlineBorder: const Color(0xFFE4E4DF),
-      inkPrimary: const Color(0xFF18181B),
-      inkSecondary: const Color(0xFF52525B),
-      inkMuted: const Color(0xFF8C8C94),
+      cardSurfaceSubtle: const Color(0xFFF9F8F5),
+      hairlineBorder: const Color(0xFFE6E4DD),
+      inkPrimary: const Color(0xFF17171A),
+      inkSecondary: const Color(0xFF54545C),
+      inkMuted: const Color(0xFF8E8E98),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.10),
-      shadowColor: const Color(0x0D18181B),
+      shadowColor: const Color(0x0C17171A),
+      highlightPalette: ReaderHighlightPalette.paperLight,
+      pageCurl: ReaderPageCurlTokens.paperLight,
     );
   }
 
   factory AppTokens.warmPaper(AccentPreset accentPreset) {
-    final accent = _resolveAccent(accentPreset, isDark: false);
+    final accent = accentSwatchColor(accentPreset, isDark: false);
     return AppTokens(
-      canvasBg: const Color(0xFFF3EDE2),
+      canvasBg: const Color(0xFFEFE8DC),
       cardSurface: const Color(0xFFFAF6EE),
-      cardSurfaceSubtle: const Color(0xFFF5EFE4),
-      hairlineBorder: const Color(0xFFE2D9C9),
-      inkPrimary: const Color(0xFF262019),
-      inkSecondary: const Color(0xFF5C5245),
-      inkMuted: const Color(0xFF8E8272),
+      cardSurfaceSubtle: const Color(0xFFF4EDE0),
+      hairlineBorder: const Color(0xFFDFD5C3),
+      inkPrimary: const Color(0xFF241E17),
+      inkSecondary: const Color(0xFF5D5245),
+      inkMuted: const Color(0xFF8F8271),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.11),
-      shadowColor: const Color(0x10262019),
+      shadowColor: const Color(0x0F241E17),
+      highlightPalette: ReaderHighlightPalette.warmPaper,
+      pageCurl: ReaderPageCurlTokens.warmPaper,
     );
   }
 
   factory AppTokens.inkDark(AccentPreset accentPreset) {
-    final accent = _resolveAccent(accentPreset, isDark: true);
+    final accent = accentSwatchColor(accentPreset, isDark: true);
     return AppTokens(
-      canvasBg: const Color(0xFF0D0E10),
-      cardSurface: const Color(0xFF15171A),
-      cardSurfaceSubtle: const Color(0xFF1B1E23),
-      hairlineBorder: const Color(0xFF262930),
-      inkPrimary: const Color(0xFFECEEF2),
-      inkSecondary: const Color(0xFFA3A9B5),
-      inkMuted: const Color(0xFF6B7280),
+      canvasBg: const Color(0xFF0B0C0F),
+      cardSurface: const Color(0xFF15171C),
+      cardSurfaceSubtle: const Color(0xFF1B1E25),
+      hairlineBorder: const Color(0xFF262A34),
+      inkPrimary: const Color(0xFFEEF0F4),
+      inkSecondary: const Color(0xFFA2A8B5),
+      inkMuted: const Color(0xFF6A7282),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.16),
-      shadowColor: const Color(0x3D000000),
+      shadowColor: const Color(0x4D000000),
+      highlightPalette: ReaderHighlightPalette.inkDark,
+      pageCurl: ReaderPageCurlTokens.inkDark,
     );
   }
 
@@ -114,6 +125,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     double? radiusCard,
     double? radiusDock,
     double? radiusPill,
+    ReaderHighlightPalette? highlightPalette,
+    ReaderPageCurlTokens? pageCurl,
   }) {
     return AppTokens(
       canvasBg: canvasBg ?? this.canvasBg,
@@ -130,6 +143,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
       radiusCard: radiusCard ?? this.radiusCard,
       radiusDock: radiusDock ?? this.radiusDock,
       radiusPill: radiusPill ?? this.radiusPill,
+      highlightPalette: highlightPalette ?? this.highlightPalette,
+      pageCurl: pageCurl ?? this.pageCurl,
     );
   }
 
@@ -158,6 +173,12 @@ class AppTokens extends ThemeExtension<AppTokens> {
       radiusCard: lerpDouble(radiusCard, other.radiusCard, t) ?? radiusCard,
       radiusDock: lerpDouble(radiusDock, other.radiusDock, t) ?? radiusDock,
       radiusPill: lerpDouble(radiusPill, other.radiusPill, t) ?? radiusPill,
+      highlightPalette: ReaderHighlightPalette.lerp(
+        highlightPalette,
+        other.highlightPalette,
+        t,
+      ),
+      pageCurl: ReaderPageCurlTokens.lerp(pageCurl, other.pageCurl, t),
     );
   }
 }

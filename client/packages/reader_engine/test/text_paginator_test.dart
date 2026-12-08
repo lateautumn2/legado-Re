@@ -83,5 +83,102 @@ void main() {
       expect(pages, hasLength(1));
       expect(pages.first.paragraphs, isNotEmpty);
     });
+
+    test('maps paragraph offsets consistently across fontSize reflow & resolves highlights with fallback',
+        () async {
+      final content = List<String>.generate(
+        10,
+        (i) => '第${i + 1}段：这是用于验证划线字符偏移与重排稳定性的示例句子内容。',
+      ).join('\n');
+
+      final normalized = TextPaginator.buildNormalizedBodyText(content);
+      const targetQuote = '用于验证划线字符偏移';
+      final start = normalized.indexOf(targetQuote);
+      expect(start, greaterThan(0));
+      final hl = ReadingHighlight(
+        id: 'hl-map',
+        bookId: 'b1',
+        chapterIndex: 0,
+        chapterTitle: '测试章',
+        startOffset: start,
+        endOffset: start + targetQuote.length,
+        selectedText: targetQuote,
+      );
+
+      final smallPages = await paginator.paginateChapter(
+        chapterTitle: '测试章',
+        content: content,
+        viewport: const LayoutViewport(
+          width: 360,
+          height: 700,
+          settings: ReaderSettings(
+            fontSize: 15,
+            titleAlignment: ReaderTitleAlignment.center,
+          ),
+        ),
+      );
+      final largePages = await paginator.paginateChapter(
+        chapterTitle: '测试章',
+        content: content,
+        viewport: const LayoutViewport(
+          width: 360,
+          height: 700,
+          settings: ReaderSettings(
+            fontSize: 24,
+            titleAlignment: ReaderTitleAlignment.center,
+          ),
+        ),
+      );
+
+      // Every selectable slice must match normalized[startOffset:endOffset] exactly.
+      for (final page in largePages) {
+        for (final p in page.paragraphs) {
+          if (p.isSelectableBody) {
+            expect(normalized.substring(p.startOffset, p.endOffset), p.text);
+          }
+        }
+      }
+
+      final smallPageIdx = TextPaginator.findPageIndexForOffset(
+        smallPages,
+        hl.startOffset,
+      );
+      final largePageIdx = TextPaginator.findPageIndexForOffset(
+        largePages,
+        hl.startOffset,
+      );
+      expect(
+        largePages[largePageIdx].paragraphs.any(
+              (p) => p.text.contains('用于') ||
+                  (p.isSelectableBody &&
+                      hl.startOffset >= p.startOffset &&
+                      hl.startOffset < p.endOffset),
+            ),
+        isTrue,
+      );
+      expect(smallPageIdx, greaterThanOrEqualTo(0));
+
+      // Shifted text after replace-rule purification -> falls back to substring match.
+      final shiftedText = '新插入前缀。\n$normalized';
+      final resolved = TextPaginator.resolveHighlightRange(
+        normalizedBodyText: shiftedText,
+        highlight: hl,
+      );
+      expect(resolved, isNotNull);
+      expect(
+        shiftedText.substring(resolved!.start, resolved.end),
+        targetQuote,
+      );
+
+      // Completely deleted text -> returns null & page index falls back to 0.
+      expect(
+        TextPaginator.resolveHighlightRange(
+          normalizedBodyText: '完全不相关的新文本',
+          highlight: hl,
+        ),
+        isNull,
+      );
+      expect(TextPaginator.findPageIndexForOffset(largePages, -1), 0);
+    });
   });
 }

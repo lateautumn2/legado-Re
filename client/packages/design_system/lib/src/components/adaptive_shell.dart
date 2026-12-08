@@ -1,4 +1,5 @@
-﻿import 'package:design_system/src/tokens/app_tokens.dart';
+﻿import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
 class AdaptiveNavItem {
@@ -13,25 +14,48 @@ class AdaptiveNavItem {
   final IconData selectedIcon;
 }
 
+List<BoxShadow> _floatingDockShadows(AppTokens tokens) {
+  return <BoxShadow>[
+    BoxShadow(
+      color: tokens.shadowColor,
+      blurRadius: 28,
+      spreadRadius: -4,
+      offset: const Offset(0, 12),
+    ),
+    BoxShadow(
+      color: tokens.shadowColor.withValues(alpha: tokens.shadowColor.a * 0.6),
+      blurRadius: 6,
+      offset: const Offset(0, 2),
+    ),
+  ];
+}
+
 class FloatingBottomDock extends StatelessWidget {
   const FloatingBottomDock({
     super.key,
     required this.items,
     required this.currentIndex,
     required this.onSelect,
+    this.embedded = false,
   });
 
   final List<AdaptiveNavItem> items;
   final int currentIndex;
   final ValueChanged<int> onSelect;
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      margin: embedded
+          ? EdgeInsets.zero
+          : const EdgeInsets.fromLTRB(22, 0, 22, 14),
+      padding: EdgeInsets.symmetric(
+        horizontal: embedded ? 4 : 6,
+        vertical: 6,
+      ),
       decoration: BoxDecoration(
         color: tokens.cardSurface,
         borderRadius: BorderRadius.circular(tokens.radiusDock),
@@ -39,65 +63,108 @@ class FloatingBottomDock extends StatelessWidget {
           color: tokens.hairlineBorder,
           width: tokens.hairlineWidth,
         ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: tokens.shadowColor,
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        boxShadow: _floatingDockShadows(tokens),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: embedded ? MainAxisSize.max : MainAxisSize.min,
         children: List<Widget>.generate(items.length, (index) {
           final item = items[index];
           final selected = index == currentIndex;
           final fgColor = selected ? tokens.accent : tokens.inkMuted;
 
-          return Flexible(
-            child: InkWell(
-              onTap: () => onSelect(index),
-              borderRadius: BorderRadius.circular(tokens.radiusDock - 6),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
+          final button = InkWell(
+            onTap: () => onSelect(index),
+            borderRadius: BorderRadius.circular(tokens.radiusDock - 6),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.symmetric(
+                horizontal: embedded ? 4 : 14,
+                vertical: 6,
+              ),
+              decoration: BoxDecoration(
+                color: selected ? tokens.accentSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(tokens.radiusDock - 6),
+                border: Border.all(
+                  color: selected
+                      ? tokens.accent.withValues(alpha: 0.25)
+                      : Colors.transparent,
+                  width: tokens.hairlineWidth,
                 ),
-                decoration: BoxDecoration(
-                  color: selected ? tokens.accentSoft : Colors.transparent,
-                  borderRadius: BorderRadius.circular(tokens.radiusDock - 6),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Icon(
-                      selected ? item.selectedIcon : item.icon,
-                      size: 19,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    selected ? item.selectedIcon : item.icon,
+                    size: 20,
+                    color: fgColor,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
                       color: fgColor,
+                      fontSize: 10.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: fgColor,
-                          fontSize: 12.5,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           );
+
+          return embedded ? Expanded(child: button) : Flexible(child: button);
         }),
+      ),
+    );
+  }
+}
+
+class _FloatingSearchOrb extends StatelessWidget {
+  const _FloatingSearchOrb({
+    required this.onTap,
+    required this.tooltip,
+    this.onLongPress,
+  });
+
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+
+    return Tooltip(
+      message: tooltip,
+      child: Container(
+        width: 54,
+        height: 54,
+        decoration: BoxDecoration(
+          color: tokens.cardSurface,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: tokens.hairlineBorder,
+            width: tokens.hairlineWidth,
+          ),
+          boxShadow: _floatingDockShadows(tokens),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Icon(
+              Icons.search_rounded,
+              size: 22,
+              color: tokens.inkPrimary,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -109,12 +176,18 @@ class FloatingSideRail extends StatelessWidget {
     required this.items,
     required this.currentIndex,
     required this.onSelect,
+    this.onSearchTap,
+    this.onSearchLongPress,
+    this.searchTooltip = '搜索 (长按打开 AI 助手)',
     this.footer,
   });
 
   final List<AdaptiveNavItem> items;
   final int currentIndex;
   final ValueChanged<int> onSelect;
+  final VoidCallback? onSearchTap;
+  final VoidCallback? onSearchLongPress;
+  final String searchTooltip;
   final Widget? footer;
 
   @override
@@ -122,7 +195,7 @@ class FloatingSideRail extends StatelessWidget {
     final tokens = context.tokens;
 
     return Container(
-      width: 76,
+      width: 78,
       margin: const EdgeInsets.fromLTRB(16, 16, 8, 16),
       padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
       decoration: BoxDecoration(
@@ -136,7 +209,8 @@ class FloatingSideRail extends StatelessWidget {
           BoxShadow(
             color: tokens.shadowColor,
             blurRadius: 24,
-            offset: const Offset(0, 8),
+            spreadRadius: -4,
+            offset: const Offset(0, 10),
           ),
         ],
       ),
@@ -149,7 +223,7 @@ class FloatingSideRail extends StatelessWidget {
               color: tokens.accentSoft,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: tokens.accent.withValues(alpha: 0.35),
+                color: tokens.accent.withValues(alpha: 0.3),
                 width: tokens.hairlineWidth,
               ),
             ),
@@ -159,7 +233,35 @@ class FloatingSideRail extends StatelessWidget {
               color: tokens.accent,
             ),
           ),
-          const SizedBox(height: 20),
+          if (onSearchTap != null) ...<Widget>[
+            const SizedBox(height: 12),
+            Tooltip(
+              message: searchTooltip,
+              child: InkWell(
+                onTap: onSearchTap,
+                onLongPress: onSearchLongPress,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    color: tokens.cardSurfaceSubtle,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: tokens.hairlineBorder,
+                      width: tokens.hairlineWidth,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.search_rounded,
+                    size: 19,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
           Expanded(
             child: Column(
               children: List<Widget>.generate(items.length, (index) {
@@ -179,6 +281,12 @@ class FloatingSideRail extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: selected ? tokens.accentSoft : Colors.transparent,
                         borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: selected
+                              ? tokens.accent.withValues(alpha: 0.25)
+                              : Colors.transparent,
+                          width: tokens.hairlineWidth,
+                        ),
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -206,7 +314,11 @@ class FloatingSideRail extends StatelessWidget {
               }),
             ),
           ),
-          if (footer != null) footer!,
+          if (footer != null) ...<Widget>[
+            const HairlineDivider(indent: 8, endIndent: 8),
+            const SizedBox(height: 10),
+            footer!,
+          ],
         ],
       ),
     );
@@ -220,6 +332,9 @@ class AdaptiveShell extends StatelessWidget {
     required this.currentIndex,
     required this.onSelect,
     required this.body,
+    this.onSearchTap,
+    this.onSearchLongPress,
+    this.searchTooltip = '搜索 (长按打开 AI 助手)',
     this.railFooter,
     this.wideBreakpoint = 720,
   });
@@ -228,6 +343,9 @@ class AdaptiveShell extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onSelect;
   final Widget body;
+  final VoidCallback? onSearchTap;
+  final VoidCallback? onSearchLongPress;
+  final String searchTooltip;
   final Widget? railFooter;
   final double wideBreakpoint;
 
@@ -237,58 +355,74 @@ class AdaptiveShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
 
-    return Scaffold(
-      backgroundColor: tokens.canvasBg,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= wideBreakpoint;
-          if (isWide) {
-            return SafeArea(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= wideBreakpoint;
+        if (isWide) {
+          return Scaffold(
+            backgroundColor: tokens.canvasBg,
+            body: SafeArea(
               child: Row(
                 children: <Widget>[
                   FloatingSideRail(
                     items: items,
                     currentIndex: currentIndex,
                     onSelect: onSelect,
+                    onSearchTap: onSearchTap,
+                    onSearchLongPress: onSearchLongPress,
+                    searchTooltip: searchTooltip,
                     footer: railFooter,
                   ),
                   Expanded(child: body),
                 ],
               ),
-            );
-          }
-
-          final baseMedia = MediaQuery.of(context);
-          final bodyMedia = baseMedia.copyWith(
-            padding: baseMedia.padding.copyWith(
-              bottom: baseMedia.padding.bottom + floatingDockReserveHeight,
             ),
           );
+        }
 
-          return Stack(
-            children: <Widget>[
-              MediaQuery(
-                data: bodyMedia,
-                child: SafeArea(
-                  bottom: false,
-                  child: body,
-                ),
-              ),
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: SafeArea(
-                  top: false,
-                  child: FloatingBottomDock(
-                    items: items,
-                    currentIndex: currentIndex,
-                    onSelect: onSelect,
+        return Scaffold(
+          backgroundColor: tokens.canvasBg,
+          extendBody: true,
+          body: SafeArea(
+            bottom: false,
+            child: body,
+          ),
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: onSearchTap == null
+                ? Align(
+                    alignment: Alignment.bottomCenter,
+                    heightFactor: 1.0,
+                    child: FloatingBottomDock(
+                      items: items,
+                      currentIndex: currentIndex,
+                      onSelect: onSelect,
+                    ),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: FloatingBottomDock(
+                            items: items,
+                            currentIndex: currentIndex,
+                            onSelect: onSelect,
+                            embedded: true,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        _FloatingSearchOrb(
+                          onTap: onSearchTap!,
+                          onLongPress: onSearchLongPress,
+                          tooltip: searchTooltip,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }

@@ -13,6 +13,28 @@ class TextPaginator implements PageLayoutEngine {
     return settings.twoColumnOnWideScreen && width >= wideScreenBreakpoint;
   }
 
+  /// Builds normalized body string whose character offsets align 1:1 with
+  /// [TextPageParagraph.startOffset] and [TextPageParagraph.endOffset].
+  static String buildNormalizedBodyText(String content) {
+    final paragraphs = buildChapterParagraphs(
+      chapterTitle: '',
+      content: content,
+    );
+    final buffer = StringBuffer();
+    var first = true;
+    for (final p in paragraphs) {
+      if (!p.isSelectableBody) {
+        continue;
+      }
+      if (!first) {
+        buffer.write('\n');
+      }
+      buffer.write(p.text);
+      first = false;
+    }
+    return buffer.toString();
+  }
+
   static List<TextPageParagraph> buildChapterParagraphs({
     required String chapterTitle,
     required String content,
@@ -29,20 +51,111 @@ class TextPaginator implements PageLayoutEngine {
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
         .split('\n');
+    var cursor = 0;
+    var hasBodyParagraph = false;
+
     for (final rawLine in rawLines) {
       final trimmed = rawLine.trim();
       if (trimmed.isEmpty) {
         continue;
       }
+      if (trimmed.startsWith('[IMG:') && trimmed.endsWith(']')) {
+        result.add(TextPageParagraph(text: trimmed));
+        continue;
+      }
       final indented =
           trimmed.startsWith('\u3000') ? trimmed : '\u3000\u3000$trimmed';
-      result.add(TextPageParagraph(text: indented));
+      if (hasBodyParagraph) {
+        cursor += 1; // '\n' separator between selectable body paragraphs
+      }
+      final start = cursor;
+      final end = start + indented.length;
+      cursor = end;
+      hasBodyParagraph = true;
+      result.add(
+        TextPageParagraph(
+          text: indented,
+          startOffset: start,
+          endOffset: end,
+        ),
+      );
     }
 
-    if (result.length <= 1 && content.trim().isEmpty) {
+    if (!hasBodyParagraph && content.trim().isEmpty) {
       result.add(const TextPageParagraph(text: '\u3000\u3000本章暂无内容。'));
     }
     return result;
+  }
+
+  /// Resolves a stored [ReadingHighlight] onto [normalizedBodyText].
+  /// Falls back to substring matching when upstream text changed (e.g., replace rules).
+  static ({int start, int end})? resolveHighlightRange({
+    required String normalizedBodyText,
+    required ReadingHighlight highlight,
+  }) {
+    final needle = highlight.selectedText;
+    if (normalizedBodyText.isEmpty || needle.isEmpty) {
+      return null;
+    }
+    final s = highlight.startOffset;
+    final e = highlight.endOffset;
+    if (s >= 0 &&
+        e > s &&
+        e <= normalizedBodyText.length &&
+        normalizedBodyText.substring(s, e) == needle) {
+      return (start: s, end: e);
+    }
+
+    var searchFrom = 0;
+    int? bestStart;
+    var bestDist = 1 << 30;
+    while (true) {
+      final idx = normalizedBodyText.indexOf(needle, searchFrom);
+      if (idx < 0) {
+        break;
+      }
+      final dist = (idx - s).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestStart = idx;
+      }
+      searchFrom = idx + 1;
+    }
+    if (bestStart != null) {
+      return (start: bestStart, end: bestStart + needle.length);
+    }
+
+    final trimmedNeedle = needle.trim();
+    if (trimmedNeedle.isNotEmpty && trimmedNeedle != needle) {
+      final idx = normalizedBodyText.indexOf(trimmedNeedle);
+      if (idx >= 0) {
+        return (start: idx, end: idx + trimmedNeedle.length);
+      }
+    }
+    return null;
+  }
+
+  /// Finds the page index containing [charOffset], falling back safely to 0.
+  static int findPageIndexForOffset(List<TextPageData> pages, int charOffset) {
+    if (pages.isEmpty || charOffset < 0) {
+      return 0;
+    }
+    for (var i = 0; i < pages.length; i++) {
+      for (final p in pages[i].paragraphs) {
+        if (p.isSelectableBody &&
+            charOffset >= p.startOffset &&
+            charOffset < p.endOffset) {
+          return i;
+        }
+      }
+    }
+    for (var i = 0; i < pages.length; i++) {
+      final last = pages[i].lastBodyOffset;
+      if (last > charOffset) {
+        return i;
+      }
+    }
+    return 0;
   }
 
   @override
@@ -50,11 +163,13 @@ class TextPaginator implements PageLayoutEngine {
     required String chapterTitle,
     required String content,
     required LayoutViewport viewport,
+    int chapterIndex = 0,
   }) async {
     return paginateSync(
       chapterTitle: chapterTitle,
       content: content,
       viewport: viewport,
+      chapterIndex: chapterIndex,
     );
   }
 
@@ -62,6 +177,7 @@ class TextPaginator implements PageLayoutEngine {
     required String chapterTitle,
     required String content,
     required LayoutViewport viewport,
+    int chapterIndex = 0,
   }) {
     final settings = viewport.settings;
     final horizontalTotal = settings.horizontalPadding * 2;
@@ -72,6 +188,10 @@ class TextPaginator implements PageLayoutEngine {
     final columnWidth = rawColumnWidth.clamp(140.0, 1200.0);
     final columnHeight =
         (viewport.height - chromeVerticalReserve).clamp(140.0, 2400.0);
+
+    final headingAlign = settings.titleAlignment == ReaderTitleAlignment.center
+        ? TextAlign.center
+        : TextAlign.start;
 
     final headingStyle = TextStyle(
       fontSize: settings.fontSize + 3.0,
@@ -102,25 +222,56 @@ class TextPaginator implements PageLayoutEngine {
 
     for (final source in sourceParagraphs) {
       final style = source.isHeading ? headingStyle : bodyStyle;
+      final textAlign = source.isHeading ? headingAlign : TextAlign.start;
       final spacingAfter = source.isHeading
           ? settings.paragraphSpacing + 8.0
           : settings.paragraphSpacing;
 
       var remainingText = source.text;
       var isContinuation = source.isContinuation;
+      var cursorOffset = source.startOffset;
+
+      if (source.isImageTag) {
+        final imageBoxHeight = 220.0.clamp(120.0, columnHeight);
+        if (currentPage.isNotEmpty && imageBoxHeight > remainingHeight) {
+          flushPage();
+        }
+        currentPage.add(
+          TextPageParagraph(
+            text: remainingText,
+            isHeading: false,
+            isContinuation: isContinuation,
+          ),
+        );
+        remainingHeight =
+            (remainingHeight - imageBoxHeight - spacingAfter).clamp(
+          0.0,
+          columnHeight,
+        );
+        continue;
+      }
 
       while (remainingText.isNotEmpty) {
         final painter = TextPainter(
           text: TextSpan(text: remainingText, style: style),
+          textAlign: textAlign,
           textDirection: TextDirection.ltr,
-        )..layout(maxWidth: columnWidth);
+        )..layout(
+            minWidth: source.isHeading ? columnWidth : 0.0,
+            maxWidth: columnWidth,
+          );
 
         if (painter.height <= remainingHeight) {
+          final sliceStart = cursorOffset >= 0 ? cursorOffset : -1;
+          final sliceEnd =
+              cursorOffset >= 0 ? cursorOffset + remainingText.length : -1;
           currentPage.add(
             TextPageParagraph(
               text: remainingText,
               isHeading: source.isHeading,
               isContinuation: isContinuation,
+              startOffset: sliceStart,
+              endOffset: sliceEnd,
             ),
           );
           remainingHeight =
@@ -166,11 +317,16 @@ class TextPaginator implements PageLayoutEngine {
           splitIndex = 1;
         }
         if (splitIndex >= remainingText.length) {
+          final sliceStart = cursorOffset >= 0 ? cursorOffset : -1;
+          final sliceEnd =
+              cursorOffset >= 0 ? cursorOffset + remainingText.length : -1;
           currentPage.add(
             TextPageParagraph(
               text: remainingText,
               isHeading: source.isHeading,
               isContinuation: isContinuation,
+              startOffset: sliceStart,
+              endOffset: sliceEnd,
             ),
           );
           remainingHeight = 0.0;
@@ -180,16 +336,23 @@ class TextPaginator implements PageLayoutEngine {
 
         final head = remainingText.substring(0, splitIndex);
         final tail = remainingText.substring(splitIndex);
+        final headStart = cursorOffset >= 0 ? cursorOffset : -1;
+        final headEnd = cursorOffset >= 0 ? cursorOffset + head.length : -1;
 
         currentPage.add(
           TextPageParagraph(
             text: head,
             isHeading: source.isHeading,
             isContinuation: isContinuation,
+            startOffset: headStart,
+            endOffset: headEnd,
           ),
         );
         flushPage();
 
+        if (cursorOffset >= 0) {
+          cursorOffset += head.length;
+        }
         remainingText = tail;
         isContinuation = true;
       }
@@ -210,6 +373,7 @@ class TextPaginator implements PageLayoutEngine {
         pageIndex: index,
         totalPages: totalPages,
         chapterTitle: chapterTitle,
+        chapterIndex: chapterIndex,
         paragraphs: List<TextPageParagraph>.unmodifiable(rawPages[index]),
       ),
       growable: false,

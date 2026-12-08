@@ -99,6 +99,41 @@ void main() {
     expect(border.top.width, tokens.hairlineWidth);
   });
 
+  testWidgets('MinimalBookCover and PaperThemeSwatch render cleanly',
+      (tester) async {
+    var tapped = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+        home: Scaffold(
+          body: Column(
+            children: <Widget>[
+              const MinimalBookCover(
+                title: '三体全集',
+                author: '刘慈欣',
+                mediaLabel: 'EPUB',
+                width: 90,
+                height: 124,
+              ),
+              PaperThemeSwatch(
+                preset: ThemePreset.warmPaper,
+                accentPreset: AccentPreset.slateTeal,
+                label: '护眼暖纸',
+                selected: true,
+                onTap: () => tapped = true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('三体全集'), findsOneWidget);
+    expect(find.text('EPUB'), findsOneWidget);
+    await tester.tap(find.text('护眼暖纸'));
+    expect(tapped, isTrue);
+  });
+
   test('All ThemePresets build cleanly with distinct canvas colors', () {
     final light = AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal);
     final warm = AppTheme.build(ThemePreset.warmPaper, AccentPreset.terracotta);
@@ -109,9 +144,124 @@ void main() {
       platformBrightness: Brightness.dark,
     );
 
-    expect(light.scaffoldBackgroundColor, const Color(0xFFF6F6F3));
-    expect(warm.scaffoldBackgroundColor, const Color(0xFFF3EDE2));
-    expect(dark.scaffoldBackgroundColor, const Color(0xFF0D0E10));
-    expect(sysDark.scaffoldBackgroundColor, const Color(0xFF0D0E10));
+    expect(light.scaffoldBackgroundColor, const Color(0xFFF5F4F0));
+    expect(warm.scaffoldBackgroundColor, const Color(0xFFEFE8DC));
+    expect(dark.scaffoldBackgroundColor, const Color(0xFF0B0C0F));
+    expect(sysDark.scaffoldBackgroundColor, const Color(0xFF0B0C0F));
+
+    final lightTokens = light.extension<AppTokens>()!;
+    final warmTokens = warm.extension<AppTokens>()!;
+    final darkTokens = dark.extension<AppTokens>()!;
+
+    expect(lightTokens.highlightPalette.swatches, hasLength(4));
+    expect(lightTokens.highlightPalette.byIndex(0).fill, const Color(0x3DD9A538));
+    expect(lightTokens.highlightPalette.byIndex(3).underline, const Color(0xFF4E5FA8));
+    expect(warmTokens.highlightPalette.byIndex(1).swatch, const Color(0xFF378673));
+    expect(darkTokens.highlightPalette.byIndex(2).fill, const Color(0x3BD98A6C));
+
+    expect(lightTokens.pageCurl.pageBgOpaque.a, 1.0);
+    expect(lightTokens.pageCurl.backBase.a, 1.0);
+    expect(lightTokens.pageCurl.backFold.a, 1.0);
+    expect(warmTokens.pageCurl.backBase, const Color(0xFFE5DBC9));
+    expect(darkTokens.pageCurl.backFold, const Color(0xFF1E222B));
+  });
+
+  testWidgets(
+      'AdaptiveShell supports detached search orb tap & longPress on mobile and rail',
+      (tester) async {
+    var searchTapped = 0;
+    var aiLongPressed = 0;
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+        home: AdaptiveShell(
+          items: navItems,
+          currentIndex: 0,
+          onSelect: (_) {},
+          onSearchTap: () => searchTapped++,
+          onSearchLongPress: () => aiLongPressed++,
+          body: const Center(child: Text('Body')),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byIcon(Icons.search_rounded));
+    expect(searchTapped, 1);
+
+    await tester.longPress(find.byIcon(Icons.search_rounded));
+    expect(aiLongPressed, 1);
+
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.search_rounded));
+    expect(searchTapped, 2);
+  });
+
+  testWidgets('showFloatingMenu opens compact anchored popover and returns choice',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final anchorKey = GlobalKey();
+    String? chosen;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 40, right: 20),
+              child: Builder(
+                builder: (buttonContext) => IconButton(
+                  key: anchorKey,
+                  icon: const Icon(Icons.more_vert_rounded),
+                  onPressed: () async {
+                    chosen = await showFloatingMenu<String>(
+                      context: buttonContext,
+                      anchorKey: anchorKey,
+                      items: const <FloatingMenuItem<String>>[
+                        FloatingMenuItem<String>(
+                          value: 'one',
+                          label: '选项一',
+                          icon: Icons.folder_outlined,
+                          selected: true,
+                        ),
+                        FloatingMenuItem<String>(
+                          value: 'two',
+                          label: '选项二',
+                          icon: Icons.tune_rounded,
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byIcon(Icons.more_vert_rounded));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('选项一'), findsOneWidget);
+    expect(find.text('选项二'), findsOneWidget);
+
+    await tester.tap(find.text('选项二'));
+    await tester.pumpAndSettle();
+    expect(chosen, 'two');
   });
 }
