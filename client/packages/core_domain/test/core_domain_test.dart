@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:core_domain/core_domain.dart';
 import 'package:test/test.dart';
 
@@ -394,6 +396,164 @@ void main() {
       expect(audio.isQysg, isTrue);
       expect(audio.type, BookSourceType.audio);
       expect(audio.url, 'https://example.com/hy.html');
+    });
+
+    test('exploreUrl brace-aware &&, interactive controls, loginUi, and non-async QYSG parsing', () {
+      // Brace-aware && inside JSON option + plain single URL
+      const mixedExplore = '热榜::/hot,{"headers":{"X-A":"1&&2"}}&&完结::/fin';
+      final kinds = BookSource.parseExploreKinds(mixedExplore);
+      expect(kinds, hasLength(2));
+      expect(kinds[0].title, '热榜');
+      expect(kinds[0].url, '/hot,{"headers":{"X-A":"1&&2"}}');
+      expect(kinds[1].title, '完结');
+      expect(kinds[1].url, '/fin');
+
+      final singlePlain = BookSource.parseExploreKinds('https://plain.test/top');
+      expect(singlePlain, hasLength(1));
+      expect(singlePlain.single.url, 'https://plain.test/top');
+
+      // JSON explore with interactive button & flex styles
+      final jsonExplore = jsonEncode(<Map<String, Object?>>[
+        <String, Object?>{
+          'title': '签到',
+          'type': 'button',
+          'action': 'signIn()',
+          'style': <String, Object?>{'layout_flexBasisPercent': 0.5},
+        },
+        <String, Object?>{
+          'title': '网页专区',
+          'url': 'https://vip.example.com',
+          'type': 1,
+        },
+        <String, Object?>{
+          'title': '推荐榜单',
+          'url': '/rank,{"webView":true}',
+        },
+      ]);
+      final jsonKinds = BookSource.parseExploreKinds(jsonExplore);
+      expect(jsonKinds, hasLength(3));
+      expect(jsonKinds[0].isInteractiveControl, isTrue);
+      expect(jsonKinds[0].flexBasisPercent, closeTo(0.5, 0.001));
+      expect(jsonKinds[1].isWebView, isTrue);
+      expect(jsonKinds[2].isContentCategory, isTrue);
+
+      // parseLoginUi extended controls
+      final loginUi = BookSource.parseLoginUi(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'name': '线路',
+            'type': 'select',
+            'chars': <String>['主线', '备用'],
+            'default': '备用',
+          },
+          <String, Object?>{
+            'name': '开启无图',
+            'type': 'toggle',
+            'chars': <String>['开', '关'],
+          },
+          <String, Object?>{
+            'name': '打开网页登录',
+            'type': 'button',
+            'action': 'https://example.com/login',
+          },
+        ]),
+      );
+      expect(loginUi, hasLength(3));
+      expect(loginUi[0].chars, <String>['主线', '备用']);
+      expect(loginUi[0].defaultValue, '备用');
+      expect(loginUi[1].type, 'toggle');
+      expect(loginUi[2].action, 'https://example.com/login');
+
+      // Non-async QYSG HTML + case-insensitive tags + getloginurl
+      const syncQysgHtml = '''
+<!DOCTYPE html>
+<HTML><HEAD><TITLE>同步轻悦站</TITLE></HEAD>
+<SCRIPT>
+  function search(key, page) { return "[]"; }
+  function getfinds() { return "[]"; }
+  function find(url, page) { return "[]"; }
+  function getloginurl() { return "https://sync.qysg.test/login"; }
+</SCRIPT>
+</HTML>
+''';
+      expect(BookSource.looksLikeQysgHtml(syncQysgHtml), isTrue);
+      final parsedSync = BookSource.parseSources(
+        syncQysgHtml,
+        sourceUrlHint: 'file:///storage/emulated/0/src.html',
+      ).single;
+      expect(parsedSync.isQysg, isTrue);
+      expect(parsedSync.name, '同步轻悦站');
+      expect(parsedSync.url, isNot(startsWith('file://')));
+      expect(parsedSync.hasWebLoginUrl, isFalse);
+      expect(parsedSync.hasJsLoginUi, isFalse);
+    });
+
+    test('parses QYSG JSON-wrapped html sources and classifies real ExploreKind variants', () {
+      final qysgWrappedJson = jsonEncode(<Map<String, Object?>>[
+        <String, Object?>{
+          'bookSourceName': '速读谷',
+          'bookSourceUrl': 'https://www.sudugu520.com/',
+          'html':
+              '<!DOCTYPE html><html><head><title>速读谷</title></head><script>function getfinds(){return "[]";} function find(u,p){return "[]";} function search(k,p){return "[]";}</script></html>',
+        },
+      ]);
+      final sources = BookSource.parseSources(qysgWrappedJson);
+      expect(sources, hasLength(1));
+      expect(sources.single.isQysg, isTrue);
+      expect(sources.single.name, '速读谷');
+      expect(sources.single.url, 'https://www.sudugu520.com/');
+      expect(sources.single.qysgHtml, contains('function getfinds'));
+
+      final kinds = BookSource.parseExploreKinds(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{'title': '玄幻奇幻', 'url': '', 'type': 1},
+          <String, Object?>{
+            'title': '永久发布页',
+            'url': 'https://vip.example.com',
+            'type': 1,
+          },
+          <String, Object?>{
+            'title': '线路',
+            'url': 'v1',
+            'type': 2,
+            'chars': <String>['v1', 'v2'],
+            'default': 'v1',
+          },
+          <String, Object?>{
+            'title': '更新配置',
+            'url': '{{java.toast("updated")}}',
+          },
+          <String, Object?>{
+            'title': '书源设置',
+            'url': '',
+            'type': 4,
+            'action': 'openSettings()',
+          },
+          <String, Object?>{'title': '--', 'url': ''},
+        ]),
+      );
+
+      expect(kinds, hasLength(6));
+      // type: 1 with empty url is a section header, never a WebView button.
+      expect(kinds[0].isWebView, isFalse);
+      expect(kinds[0].isInteractiveControl, isFalse);
+      expect(kinds[0].isSectionHeader, isTrue);
+      // type: 1 with non-empty url is a WebView button.
+      expect(kinds[1].isWebView, isTrue);
+      expect(kinds[1].isInteractiveControl, isTrue);
+      // type: 2 select control.
+      expect(kinds[2].isSelectControl, isTrue);
+      expect(kinds[2].chars, <String>['v1', 'v2']);
+      expect(kinds[2].defaultValue, 'v1');
+      // Pure {{...}} JS URL becomes action button instead of content tab.
+      expect(kinds[3].isPureJsUrl, isTrue);
+      expect(kinds[3].isActionButton, isTrue);
+      expect(kinds[3].isContentCategory, isFalse);
+      // type: 4 button.
+      expect(kinds[4].isActionButton, isTrue);
+      // Pure punctuation spacer.
+      expect(kinds[5].isSpacer, isTrue);
+      expect(kinds[5].isSectionHeader, isFalse);
     });
   });
 }

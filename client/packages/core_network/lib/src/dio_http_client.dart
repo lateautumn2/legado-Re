@@ -19,7 +19,7 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
                 receiveTimeout: const Duration(seconds: 15),
                 followRedirects: true,
                 maxRedirects: 5,
-                validateStatus: (status) => status != null && status < 500,
+                validateStatus: (status) => status != null && status < 600,
               ),
             ),
         _cookieStore = cookieStore,
@@ -43,41 +43,62 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     return trimmed;
   }
 
+  static Map<String, String> _parseCookieHeader(String raw) {
+    final map = <String, String>{};
+    for (final part in raw.split(';')) {
+      final eq = part.indexOf('=');
+      if (eq > 0) {
+        final name = part.substring(0, eq).trim();
+        final value = part.substring(eq + 1).trim();
+        if (name.isNotEmpty) {
+          map[name] = value;
+        }
+      }
+    }
+    return map;
+  }
+
   @override
   Future<NetworkResponse> send(NetworkRequest request) async {
     final normalizedUrl = normalizeUrlScheme(request.url);
     final uri = Uri.parse(normalizedUrl);
     final verifiedUa = _userAgentStore?.getForUri(uri);
     final mergedHeaders = <String, String>{
-      'User-Agent': verifiedUa ?? defaultUserAgent,
       ...request.headers,
     };
+
+    if (verifiedUa != null && verifiedUa.isNotEmpty) {
+      mergedHeaders.removeWhere((k, _) => k.toLowerCase() == 'user-agent');
+      mergedHeaders['User-Agent'] = verifiedUa;
+    } else if (!mergedHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+      mergedHeaders['User-Agent'] = defaultUserAgent;
+    }
 
     final cookieStore = _cookieStore;
     if (cookieStore != null) {
       final stored = await cookieStore.loadCookies(uri);
       if (stored.isNotEmpty) {
-        if (!mergedHeaders.keys.any((k) => k.toLowerCase() == 'cookie')) {
-          mergedHeaders['Cookie'] = stored.entries
-              .map((entry) => '${entry.key}=${entry.value}')
-              .join('; ');
+        final combined = <String, String>{};
+        final existingCookieKeys = mergedHeaders.keys
+            .where((k) => k.toLowerCase() == 'cookie')
+            .toList(growable: false);
+        for (final key in existingCookieKeys) {
+          combined.addAll(_parseCookieHeader(mergedHeaders[key] ?? ''));
+          mergedHeaders.remove(key);
         }
-        // Cloudflare cf_clearance is cryptographically bound to the verifying WebView UA.
-        if (verifiedUa != null && stored.containsKey('cf_clearance')) {
-          final existingUaKey = mergedHeaders.keys.firstWhere(
-            (k) => k.toLowerCase() == 'user-agent',
-            orElse: () => 'User-Agent',
-          );
-          mergedHeaders[existingUaKey] = verifiedUa;
-        }
+        combined.addAll(stored);
+        mergedHeaders['Cookie'] = combined.entries
+            .map((entry) => '${entry.key}=${entry.value}')
+            .join('; ');
       }
     }
 
     final methodUpper = request.method.toUpperCase();
+    final hasBody = methodUpper != 'GET' && methodUpper != 'HEAD';
     final hasContentType = mergedHeaders.keys.any(
       (k) => k.toLowerCase() == 'content-type',
     );
-    if (!hasContentType && request.body is String && methodUpper != 'GET') {
+    if (!hasContentType && request.body is String && hasBody) {
       final bodyText = (request.body as String).trim();
       mergedHeaders['Content-Type'] =
           bodyText.startsWith('{') || bodyText.startsWith('[')
@@ -87,7 +108,7 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
 
     final response = await _dio.request<List<int>>(
       normalizedUrl,
-      data: request.body,
+      data: hasBody ? request.body : null,
       options: Options(
         method: methodUpper,
         headers: mergedHeaders,
@@ -97,7 +118,7 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
         connectTimeout: request.timeout,
         sendTimeout: request.timeout,
         receiveTimeout: request.timeout,
-        validateStatus: (status) => status != null && status < 500,
+        validateStatus: (status) => status != null && status < 600,
       ),
     );
 
@@ -114,10 +135,12 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     if (cookieStore != null) {
       final setCookieValues = response.headers['set-cookie'];
       if (setCookieValues != null && setCookieValues.isNotEmpty) {
-        final parsed = _parseSetCookies(setCookieValues);
-        if (parsed.isNotEmpty) {
-          await cookieStore.saveCookies(uri, parsed);
-        }
+        await _saveSetCookies(
+          cookieStore: cookieStore,
+          requestUri: uri,
+          finalUri: response.realUri,
+          rawHeaders: setCookieValues,
+        );
       }
     }
 
@@ -167,20 +190,62 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     }
   }
 
-  Map<String, String> _parseSetCookies(List<String> rawHeaders) {
-    final cookies = <String, String>{};
+  Future<void> _saveSetCookies({
+    required CookieStorePort cookieStore,
+    required Uri requestUri,
+    required Uri finalUri,
+    required List<String> rawHeaders,
+  }) async {
+    final targetUri = finalUri.host.isNotEmpty ? finalUri : requestUri;
+    final targetHost = targetUri.host.toLowerCase();
+    final byHost = <String, Map<String, String>>{};
+
     for (final raw in rawHeaders) {
-      final pair = raw.split(';').first.trim();
+      final segments = raw.split(';');
+      if (segments.isEmpty) {
+        continue;
+      }
+      final pair = segments.first.trim();
       final eq = pair.indexOf('=');
-      if (eq > 0) {
-        final name = pair.substring(0, eq).trim();
-        final value = pair.substring(eq + 1).trim();
-        if (name.isNotEmpty) {
-          cookies[name] = value;
+      if (eq <= 0) {
+        continue;
+      }
+      final name = pair.substring(0, eq).trim();
+      final value = pair.substring(eq + 1).trim();
+      if (name.isEmpty) {
+        continue;
+      }
+
+      String? cookieDomain;
+      for (var i = 1; i < segments.length; i++) {
+        final attr = segments[i].trim();
+        if (attr.toLowerCase().startsWith('domain=')) {
+          final rawDom =
+              attr.substring(7).trim().toLowerCase().replaceFirst(RegExp(r'^\.+'), '');
+          if (rawDom.isNotEmpty) {
+            cookieDomain = rawDom;
+          }
+          break;
         }
       }
+
+      byHost.putIfAbsent(targetHost, () => <String, String>{})[name] = value;
+      if (cookieDomain != null &&
+          cookieDomain != targetHost &&
+          (targetHost == cookieDomain || targetHost.endsWith('.$cookieDomain'))) {
+        byHost.putIfAbsent(cookieDomain, () => <String, String>{})[name] = value;
+      }
     }
-    return cookies;
+
+    for (final entry in byHost.entries) {
+      if (entry.key.isEmpty || entry.value.isEmpty) {
+        continue;
+      }
+      await cookieStore.saveCookies(
+        Uri(scheme: targetUri.scheme, host: entry.key),
+        entry.value,
+      );
+    }
   }
 
   String? _extractCharsetFromContentType(String? contentType) {

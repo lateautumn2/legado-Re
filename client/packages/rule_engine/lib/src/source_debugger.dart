@@ -24,15 +24,18 @@ class SourceDebugger {
     CookieStorePort? cookieStore,
     WebViewBridgePort? webViewBridge,
     QysgSourceExecutorPort? qysgExecutor,
+    HostUserAgentStore? userAgentStore,
   })  : _httpClient = httpClient,
         _cookieStore = cookieStore,
         _webViewBridge = webViewBridge,
-        _qysgExecutor = qysgExecutor;
+        _qysgExecutor = qysgExecutor,
+        _userAgentStore = userAgentStore;
 
   final HttpClientPort _httpClient;
   final CookieStorePort? _cookieStore;
   final WebViewBridgePort? _webViewBridge;
   final QysgSourceExecutorPort? _qysgExecutor;
+  final HostUserAgentStore? _userAgentStore;
 
   Future<void> debug(
     BookSource source,
@@ -49,6 +52,7 @@ class SourceDebugger {
       cookieStore: _cookieStore,
       webViewBridge: _webViewBridge,
       qysgExecutor: _qysgExecutor,
+      userAgentStore: _userAgentStore,
       jsRuntime: LegadoJsRuntime(
         httpClient: _httpClient,
         cookieStore: _cookieStore,
@@ -58,21 +62,37 @@ class SourceDebugger {
     );
 
     final input = keyOrExploreUrl.trim();
-    final isExplore = input.contains('::') ||
+    final isExploreInput = input.contains('::') ||
         input.startsWith('http://') ||
         input.startsWith('https://') ||
         input.startsWith('/');
+    final hasSearch =
+        source.searchUrl != null && source.searchUrl!.trim().isNotEmpty;
 
     try {
       emit('开始调试书源「${source.name}」(${source.url})');
       final List<dynamic> list;
-      if (isExplore) {
+      if (isExploreInput) {
         final targetUrl = input.contains('::')
             ? input.substring(input.indexOf('::') + 2).trim()
             : input;
         emit('发现分类地址: $targetUrl');
         step = 10;
         list = await executor.explore(source, targetUrl);
+      } else if (!hasSearch && source.hasExplore) {
+        emit('该书源未配置 searchUrl，自动拉取发现分类...');
+        final kinds = await executor.resolveExploreKinds(source);
+        final firstExplore = kinds.cast<ExploreKind?>().firstWhere(
+              (k) => k != null && k.isContentCategory && k.hasUrl,
+              orElse: () => null,
+            );
+        if (firstExplore == null) {
+          emit('未找到可用的发现分类链接，结束调试', isError: true);
+          return;
+        }
+        emit('发现分类「${firstExplore.title}」: ${firstExplore.url}');
+        step = 10;
+        list = await executor.explore(source, firstExplore.url!);
       } else {
         final searchKey = input.isEmpty ? '我的' : input;
         emit('搜索关键词: $searchKey');

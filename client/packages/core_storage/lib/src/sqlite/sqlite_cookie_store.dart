@@ -15,6 +15,11 @@ class SqliteCookieStore implements CookieStorePort {
     if (normalizedHost.isEmpty) {
       return const <String>[];
     }
+    if (normalizedHost == 'localhost' ||
+        normalizedHost.contains(':') ||
+        RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(normalizedHost)) {
+      return <String>[normalizedHost];
+    }
     final parts = normalizedHost.split('.');
     if (parts.length <= 2) {
       return <String>[normalizedHost];

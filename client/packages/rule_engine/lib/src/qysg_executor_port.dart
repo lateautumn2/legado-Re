@@ -6,6 +6,18 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:rule_engine/src/rule_analyzer.dart';
 import 'package:rule_engine/src/source_executor.dart';
 
+class QysgActionResult {
+  const QysgActionResult({
+    this.value,
+    this.refreshExplore = false,
+    this.toasts = const <String>[],
+  });
+
+  final dynamic value;
+  final bool refreshExplore;
+  final List<String> toasts;
+}
+
 abstract interface class QysgSourceExecutorPort {
   Future<List<ExploreKind>> getFinds(BookSource source);
 
@@ -32,6 +44,15 @@ abstract interface class QysgSourceExecutorPort {
   );
 
   Future<String?> getLoginUrl(BookSource source);
+
+  Future<dynamic> evalJs(BookSource source, String js);
+
+  Future<QysgActionResult> runAction(
+    BookSource source,
+    String js, {
+    Map<String, String> cacheUpdates = const <String, String>{},
+    Map<String, String>? loginInfo,
+  });
 
   Future<void> dispose();
 }
@@ -117,7 +138,16 @@ class QysgBridgeHelpers {
     if (trimmed.isEmpty) {
       return '';
     }
-    final withLineBreaks = trimmed
+    final sanitized = trimmed
+        .replaceAll(
+          RegExp(r'<script\b[^>]*>[\s\S]*?</script>', caseSensitive: false),
+          '',
+        )
+        .replaceAll(
+          RegExp(r'<style\b[^>]*>[\s\S]*?</style>', caseSensitive: false),
+          '',
+        );
+    final withLineBreaks = sanitized
         .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
         .replaceAll(
           RegExp(r'</?(?:p|div|li|h[1-6]|tr)\b[^>]*>', caseSensitive: false),
@@ -146,29 +176,58 @@ class QysgBridgeHelpers {
     if (cfMitigated.contains('challenge')) {
       return true;
     }
-    final server = lowerHeaders['server'] ?? '';
+
     final lower = body.toLowerCase();
-    if ((statusCode == 403 || statusCode == 503 || statusCode == 429) &&
-        server.contains('cloudflare') &&
-        (lower.contains('just a moment') ||
-            lower.contains('challenge') ||
-            lower.contains('cf-ray') ||
-            lower.contains('turnstile') ||
-            lower.contains('enable javascript'))) {
-      return true;
-    }
-    return lower.contains('just a moment...') ||
-        lower.contains('<title>just a moment') ||
+    final titleMatch = RegExp(
+      r'<title[^>]*>([\s\S]*?)</title>',
+      caseSensitive: false,
+    ).firstMatch(lower);
+    final titleLower = (titleMatch?.group(1) ?? '').trim();
+    final isChallengeTitle = titleLower.contains('just a moment') ||
+        titleLower.contains('verify yourself') ||
+        titleLower.contains('checking your browser') ||
+        titleLower.contains('attention required! | cloudflare') ||
+        titleLower.contains('please wait... | cloudflare') ||
+        titleLower == 'ddos-guard';
+
+    final hasStrictCfDom = lower.contains('_cf_chl_opt') ||
+        lower.contains('/cdn-cgi/challenge-platform/') ||
         lower.contains('cf-browser-verification') ||
-        lower.contains('attention required! | cloudflare') ||
-        lower.contains('challenge-platform') ||
-        lower.contains('challenges.cloudflare.com') ||
-        lower.contains('<title>verify yourself</title>') ||
-        lower.contains('checking your browser before accessing') ||
-        lower.contains('enable javascript and cookies to continue') ||
-        (lower.contains('cloudflare') && lower.contains('ray id')) ||
-        lower.contains('hcaptcha') ||
-        lower.contains('g-recaptcha');
+        lower.contains('id="cf-challenge-running"') ||
+        lower.contains("id='cf-challenge-running'") ||
+        lower.contains('checking your browser before accessing');
+
+    final hasChallengeFormOrTurnstile = hasStrictCfDom ||
+        lower.contains('id="challenge-form"') ||
+        lower.contains("id='challenge-form'") ||
+        lower.contains('class="cf-turnstile"') ||
+        lower.contains("class='cf-turnstile'") ||
+        lower.contains('challenges.cloudflare.com/turnstile');
+
+    final server = lowerHeaders['server'] ?? '';
+    final isChallengeStatus = statusCode == 403 ||
+        statusCode == 503 ||
+        statusCode == 429 ||
+        statusCode == 202;
+
+    if (isChallengeStatus) {
+      if (isChallengeTitle || hasChallengeFormOrTurnstile) {
+        return true;
+      }
+      if (server.contains('cloudflare') &&
+          (lower.contains('enable javascript and cookies to continue') ||
+              lower.contains('cf-challenge') ||
+              lower.contains('turnstile/v0/api.js'))) {
+        return true;
+      }
+      return false;
+    }
+
+    if (statusCode == 200) {
+      return isChallengeTitle || hasStrictCfDom;
+    }
+
+    return false;
   }
 }
 
@@ -252,6 +311,59 @@ class QysgResultMapper {
     return 'net-${hash.toRadixString(16)}';
   }
 
+  static bool _looksLikeUrlOrPath(String value) {
+    final t = value.trim();
+    if (t.isEmpty) {
+      return false;
+    }
+    final lower = t.toLowerCase();
+    return lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('http2://') ||
+        lower.startsWith('https2://') ||
+        t.startsWith('//') ||
+        t.startsWith('/') ||
+        t.startsWith('./') ||
+        t.startsWith('../');
+  }
+
+  static String _resolveUrlIfPath(String base, String raw) {
+    final cleaned = QysgBridgeHelpers.stripQysgUrlOptions(raw);
+    if (cleaned.isEmpty) {
+      return '';
+    }
+    if (!_looksLikeUrlOrPath(cleaned)) {
+      return cleaned;
+    }
+    if (cleaned.startsWith('//')) {
+      final baseUri = Uri.tryParse(base);
+      final scheme =
+          (baseUri != null && baseUri.hasScheme) ? baseUri.scheme : 'https';
+      return '$scheme:$cleaned';
+    }
+    if (base.isEmpty || !base.toLowerCase().startsWith('http')) {
+      return cleaned;
+    }
+    return LegadoRuleAnalyzer.resolveUrl(base, cleaned);
+  }
+
+  static double? _asDouble(Object? v) {
+    if (v is num) {
+      return v.toDouble();
+    }
+    if (v is String) {
+      return double.tryParse(v.trim());
+    }
+    return null;
+  }
+
+  static List<String> _asStringList(Object? v) {
+    if (v is List) {
+      return v.where((e) => e != null).map((e) => e.toString()).toList();
+    }
+    return const <String>[];
+  }
+
   static List<ExploreKind> parseExploreKinds(dynamic raw) {
     final decoded = _decodeMaybeJson(raw);
     if (decoded is! List) {
@@ -260,19 +372,42 @@ class QysgResultMapper {
     final kinds = <ExploreKind>[];
     for (final entry in decoded) {
       if (entry is Map) {
-        final title = _asStr(entry['title']);
+        final title = _asStr(entry['title']).isNotEmpty
+            ? _asStr(entry['title'])
+            : (_asStr(entry['name']).isNotEmpty
+                ? _asStr(entry['name'])
+                : _asStr(entry['viewName']));
         if (title.isEmpty) {
           continue;
         }
         final url = _asStr(entry['url']);
         final js = _asStr(entry['js']);
+        final action = _asStr(entry['action']);
+        final rawType = entry['type'];
+        final intType = _asInt(rawType);
+        final strType = rawType is String &&
+                rawType.trim().isNotEmpty &&
+                int.tryParse(rawType.trim()) == null
+            ? rawType.trim().toLowerCase()
+            : 'url';
+        final style = entry['style'] is Map ? entry['style'] as Map : null;
+        final defRaw = entry['default'];
+        final defStr = defRaw == null ? '' : defRaw.toString().trim();
+        final viewName = _asStr(entry['viewName']);
         kinds.add(
           ExploreKind(
             title: title,
             url: url.isEmpty ? null : url,
             js: js.isEmpty ? null : js,
-            type: _asInt(entry['type']),
+            type: intType,
             width: _asInt(entry['width']),
+            kindType: strType,
+            action: action.isEmpty ? null : action,
+            chars: _asStringList(entry['chars']),
+            defaultValue: defStr.isEmpty ? null : defStr,
+            viewName: viewName.isEmpty ? null : viewName,
+            flexBasisPercent: _asDouble(style?['layout_flexBasisPercent']),
+            flexGrow: _asDouble(style?['layout_flexGrow']),
           ),
         );
       }
@@ -300,21 +435,18 @@ class QysgResultMapper {
       if (name.isEmpty || rawUrl.isEmpty) {
         continue;
       }
-      final resolvedUrl = LegadoRuleAnalyzer.resolveUrl(
-        baseOrigin,
-        QysgBridgeHelpers.stripQysgUrlOptions(rawUrl),
-      );
-      final rawCover = QysgBridgeHelpers.stripQysgUrlOptions(
-        _asStr(entry['coverUrl']),
-      );
-      final resolvedCover = rawCover.isEmpty
-          ? null
-          : LegadoRuleAnalyzer.resolveUrl(baseOrigin, rawCover);
+      final resolvedUrl = rawUrl;
+      final rawCover = _asStr(entry['coverUrl']);
+      final resolvedCover =
+          rawCover.isEmpty ? null : _resolveUrlIfPath(baseOrigin, rawCover);
       final author = _asStr(entry['author']);
       var intro = _asStr(entry['intro']);
       if (intro.startsWith('@html:')) {
         intro = QysgBridgeHelpers.htmlToText(intro.substring(6));
       }
+      final latestChapter = _asStr(entry['latestChapterTitle']).isNotEmpty
+          ? _asStr(entry['latestChapterTitle'])
+          : _asStr(entry['lastChapter']);
       results.add(
         SearchResultItem(
           title: name,
@@ -322,7 +454,7 @@ class QysgResultMapper {
           bookUrl: resolvedUrl,
           sourceUrl: source.url,
           coverUrl: resolvedCover,
-          latestChapter: _asStr(entry['latestChapterTitle']),
+          latestChapter: latestChapter,
           intro: intro,
           kind: _asStr(entry['kind']),
           wordCount: _asStr(entry['wordCount']),
@@ -340,27 +472,18 @@ class QysgResultMapper {
     final decoded = _decodeMaybeJson(raw);
     final map = decoded is Map ? decoded : const <Object?, Object?>{};
     final baseOrigin = QysgBridgeHelpers.normalizeQysgUrl(source.url);
-    final rawBookUrl = _asStr(map['bookUrl']);
-    final bookUrl = rawBookUrl.isNotEmpty
-        ? LegadoRuleAnalyzer.resolveUrl(
-            baseOrigin,
-            QysgBridgeHelpers.stripQysgUrlOptions(rawBookUrl),
-          )
-        : fallbackBookUrl;
+    final rawBookUrl = _asStr(map['bookUrl']).isNotEmpty
+        ? _asStr(map['bookUrl'])
+        : _asStr(map['url']);
+    final bookUrl = rawBookUrl.isNotEmpty ? rawBookUrl : fallbackBookUrl;
     final rawTocUrl = _asStr(map['tocUrl']);
-    final tocUrl = rawTocUrl.isNotEmpty
-        ? LegadoRuleAnalyzer.resolveUrl(
-            bookUrl,
-            QysgBridgeHelpers.stripQysgUrlOptions(rawTocUrl),
-          )
-        : bookUrl;
+    final tocBase = _looksLikeUrlOrPath(bookUrl) ? bookUrl : baseOrigin;
+    final tocUrl = rawTocUrl.isNotEmpty ? rawTocUrl : bookUrl;
 
-    final rawCover = QysgBridgeHelpers.stripQysgUrlOptions(
-      _asStr(map['coverUrl']),
-    );
+    final rawCover = _asStr(map['coverUrl']);
     final coverUrl = rawCover.isEmpty
         ? null
-        : LegadoRuleAnalyzer.resolveUrl(bookUrl, rawCover);
+        : _resolveUrlIfPath(tocBase, rawCover);
 
     var intro = _asStr(map['intro']);
     if (intro.startsWith('@html:')) {
@@ -372,6 +495,9 @@ class QysgResultMapper {
         : _asStr(map['title']);
     final author = _asStr(map['author']);
     final mediaType = _mediaTypeFromCode(map['type'], source);
+    final latestChapter = _asStr(map['latestChapterTitle']).isNotEmpty
+        ? _asStr(map['latestChapterTitle'])
+        : _asStr(map['lastChapter']);
 
     return Book(
       id: _stableOnlineBookId(source.url, bookUrl),
@@ -381,7 +507,7 @@ class QysgResultMapper {
       coverUrl: coverUrl,
       originUrl: tocUrl,
       originName: source.name,
-      latestChapterTitle: _asStr(map['latestChapterTitle']),
+      latestChapterTitle: latestChapter,
       lastReadAtEpochMs: DateTime.now().millisecondsSinceEpoch,
       isLocal: false,
       intro: intro,
@@ -415,10 +541,7 @@ class QysgResultMapper {
       final rawUrl = _asStr(entry['chapterId']).isNotEmpty
           ? _asStr(entry['chapterId'])
           : _asStr(entry['url']);
-      final cleanedUrl = QysgBridgeHelpers.stripQysgUrlOptions(rawUrl);
-      final resolvedUrl = baseUrl.isNotEmpty && cleanedUrl.isNotEmpty
-          ? LegadoRuleAnalyzer.resolveUrl(baseUrl, cleanedUrl)
-          : cleanedUrl;
+      final resolvedUrl = rawUrl;
 
       final index = chapters.length;
       chapters.add(

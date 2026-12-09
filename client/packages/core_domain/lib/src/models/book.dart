@@ -261,6 +261,13 @@ class ExploreKind {
     this.js,
     this.type = 0,
     this.width = 0,
+    this.kindType = 'url',
+    this.action,
+    this.chars = const <String>[],
+    this.defaultValue,
+    this.viewName,
+    this.flexBasisPercent,
+    this.flexGrow,
   });
 
   final String title;
@@ -268,10 +275,63 @@ class ExploreKind {
   final String? js;
   final int type;
   final int width;
+  final String kindType;
+  final String? action;
+  final List<String> chars;
+  final String? defaultValue;
+  final String? viewName;
+  final double? flexBasisPercent;
+  final double? flexGrow;
 
   bool get hasUrl => url != null && url!.trim().isNotEmpty;
   bool get hasJs => js != null && js!.trim().isNotEmpty;
-  bool get isWebView => type == 1;
+  bool get hasAction => action != null && action!.trim().isNotEmpty;
+  bool get isWebView => type == 1 && (hasUrl || hasJs);
+
+  bool get isPureJsUrl {
+    final raw = url?.trim() ?? '';
+    if (raw.isEmpty) {
+      return false;
+    }
+    if (raw.startsWith('{{') && raw.endsWith('}}')) {
+      final inner = raw.substring(2, raw.length - 2).trim();
+      if (inner.isNotEmpty &&
+          inner != 'page' &&
+          inner != 'key' &&
+          (inner.contains('(') ||
+              inner.contains('java.') ||
+              inner.contains(';'))) {
+        return true;
+      }
+    }
+    final lower = raw.toLowerCase();
+    return (lower.startsWith('@js:') || lower.contains('<js>')) &&
+        (lower.contains('startbrowser') ||
+            lower.contains('open(') ||
+            lower.contains('toast('));
+  }
+
+  String get normalizedKindType => kindType.trim().toLowerCase();
+  bool get isSelectControl =>
+      normalizedKindType == 'select' || (type == 2 && chars.isNotEmpty);
+  bool get isTextControl => normalizedKindType == 'text' || type == 3;
+  bool get isToggleControl => normalizedKindType == 'toggle';
+  bool get isActionButton =>
+      normalizedKindType == 'button' || type == 4 || isPureJsUrl;
+  bool get isSpacer =>
+      !hasUrl &&
+      !hasAction &&
+      !hasJs &&
+      RegExp(r'^[-─=*_\s]+$').hasMatch(title.trim());
+  bool get isInteractiveControl =>
+      isActionButton ||
+      isToggleControl ||
+      isSelectControl ||
+      isTextControl ||
+      isWebView ||
+      (!hasUrl && (hasAction || hasJs));
+  bool get isContentCategory => hasUrl && !isInteractiveControl;
+  bool get isSectionHeader => !hasUrl && !isInteractiveControl && !isSpacer;
 }
 
 class Bookmark {

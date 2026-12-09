@@ -14,10 +14,12 @@ class LocalRuleExecutor implements SourceExecutor {
     CookieStorePort? cookieStore,
     WebViewBridgePort? webViewBridge,
     QysgSourceExecutorPort? qysgExecutor,
+    HostUserAgentStore? userAgentStore,
     LegadoJsRuntime? jsRuntime,
   })  : _httpClient = httpClient,
         _webViewBridge = webViewBridge,
         _qysgExecutor = qysgExecutor,
+        _userAgentStore = userAgentStore,
         _jsRuntime = jsRuntime ??
             LegadoJsRuntime(
               httpClient: httpClient,
@@ -28,6 +30,7 @@ class LocalRuleExecutor implements SourceExecutor {
   final HttpClientPort? _httpClient;
   final WebViewBridgePort? _webViewBridge;
   final QysgSourceExecutorPort? _qysgExecutor;
+  final HostUserAgentStore? _userAgentStore;
   final LegadoJsRuntime _jsRuntime;
 
   QysgSourceExecutorPort _requireQysg() {
@@ -40,7 +43,46 @@ class LocalRuleExecutor implements SourceExecutor {
     return exec;
   }
 
+  static NetworkResponse _decodeDataUrlResponse(String dataUrl) {
+    final commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) {
+      return NetworkResponse(statusCode: 200, body: '', finalUrl: dataUrl);
+    }
+    final meta = dataUrl.substring(5, commaIdx).toLowerCase();
+    final payload = dataUrl.substring(commaIdx + 1).trim();
+    if (meta.contains('base64')) {
+      final compact = payload.replaceAll(RegExp(r'\s+'), '');
+      final normalized = base64.normalize(
+        compact.replaceAll('-', '+').replaceAll('_', '/'),
+      );
+      final bytes = base64Decode(normalized);
+      final hexStr = bytes
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      return NetworkResponse(
+        statusCode: 200,
+        body: hexStr,
+        rawBytes: bytes,
+        finalUrl: dataUrl,
+      );
+    }
+    String decoded;
+    try {
+      decoded = Uri.decodeComponent(payload);
+    } catch (_) {
+      decoded = payload;
+    }
+    return NetworkResponse(
+      statusCode: 200,
+      body: decoded,
+      finalUrl: dataUrl,
+    );
+  }
+
   Future<NetworkResponse> _sendRequest(NetworkRequest request) async {
+    if (request.url.trim().toLowerCase().startsWith('data:')) {
+      return _decodeDataUrlResponse(request.url.trim());
+    }
     final bridge = _webViewBridge;
     if (request.useWebView && bridge != null) {
       final fetched = await bridge.fetchWithHeadlessWebView(
@@ -55,7 +97,37 @@ class LocalRuleExecutor implements SourceExecutor {
         finalUrl: fetched.finalUrl.isNotEmpty ? fetched.finalUrl : request.url,
       );
     }
-    return _requireHttp().send(request);
+    final response = await _requireHttp().send(request);
+    if (bridge != null &&
+        _userAgentStore != null &&
+        request.method.toUpperCase() == 'GET' &&
+        QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: response.statusCode,
+          headers: response.headers,
+          body: response.body,
+        )) {
+      final uri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(request.url));
+      if (uri != null && _userAgentStore.isRecentlyVerified(uri)) {
+        final fetched = await bridge.fetchWithHeadlessWebView(
+          url: request.url,
+          headers: request.headers,
+          timeout: request.timeout,
+        );
+        if (fetched.html.isNotEmpty &&
+            !QysgBridgeHelpers.isAntiBotChallenge(
+              statusCode: 200,
+              body: fetched.html,
+            )) {
+          return NetworkResponse(
+            statusCode: 200,
+            body: fetched.html,
+            finalUrl:
+                fetched.finalUrl.isNotEmpty ? fetched.finalUrl : request.url,
+          );
+        }
+      }
+    }
+    return response;
   }
 
   void _checkAntiBotResponse(
@@ -124,20 +196,214 @@ class LocalRuleExecutor implements SourceExecutor {
   }) async {
     if (source.searchUrl != null &&
         source.searchUrl!.trim().isNotEmpty &&
-        source.ruleSearch != null) {
+        (source.isQysg || source.ruleSearch != null)) {
       final results = await search(source, keyword);
       return results.isNotEmpty;
     }
     if (source.hasExplore) {
       final kinds = await resolveExploreKinds(source);
       for (final kind in kinds) {
-        if (kind.hasUrl) {
+        if (kind.isContentCategory && kind.hasUrl) {
           final results = await explore(source, kind.url!);
           return results.isNotEmpty;
         }
       }
     }
     return false;
+  }
+
+  Future<List<RowUiItem>> resolveLoginUi(BookSource source) async {
+    if (source.isQysg) {
+      final rawLogin = await _requireQysg().getLoginUrl(source);
+      if (rawLogin != null && rawLogin.trim().startsWith('[')) {
+        return BookSource.parseLoginUi(rawLogin);
+      }
+      return const <RowUiItem>[];
+    }
+    final raw = source.loginUi?.trim() ?? '';
+    if (raw.isEmpty) {
+      return const <RowUiItem>[];
+    }
+    if (!source.hasJsLoginUi) {
+      return BookSource.parseLoginUi(raw);
+    }
+    String code = raw;
+    final lower = raw.toLowerCase();
+    if (lower.startsWith('@js:')) {
+      code = raw.substring(4).trim();
+    } else if (lower.startsWith('<js>')) {
+      final endIdx = lower.lastIndexOf('</js>');
+      if (endIdx > 4) {
+        code = raw.substring(4, endIdx).trim();
+      } else {
+        final fallbackEnd = raw.lastIndexOf('<');
+        if (fallbackEnd > 4) {
+          code = raw.substring(4, fallbackEnd).trim();
+        }
+      }
+    }
+    final res = await _jsRuntime.evaluateLoginScript(
+      source: source,
+      action: code,
+      formValues: const <String, String>{},
+    );
+    final evaluated = res.value;
+    final jsonStr = evaluated is String
+        ? evaluated
+        : (evaluated is List || evaluated is Map
+            ? jsonEncode(evaluated)
+            : evaluated?.toString() ?? '');
+    return BookSource.parseLoginUi(jsonStr);
+  }
+
+  Future<LoginScriptExecutionResult> executeLoginAction(
+    BookSource source,
+    String action, {
+    Map<String, String> formValues = const <String, String>{},
+    void Function(String variable)? onVariableChanged,
+  }) async {
+    final trimmed = action.trim();
+    if (trimmed.isEmpty) {
+      return const LoginScriptExecutionResult();
+    }
+    if (trimmed.toLowerCase().startsWith('http://') ||
+        trimmed.toLowerCase().startsWith('https://')) {
+      final bridge = _webViewBridge;
+      if (bridge != null) {
+        await bridge.openInteractiveBrowser(
+          url: trimmed,
+          title: source.name,
+        );
+      }
+      return const LoginScriptExecutionResult(refreshExplore: true);
+    }
+    if (source.isQysg) {
+      final res = await _requireQysg().runAction(
+        source,
+        trimmed,
+        loginInfo: formValues,
+      );
+      return LoginScriptExecutionResult(
+        value: res.value,
+        refreshExplore: res.refreshExplore,
+        toasts: res.toasts,
+      );
+    }
+    return _jsRuntime.evaluateLoginScript(
+      source: source,
+      action: trimmed,
+      formValues: formValues,
+      onVariableChanged: onVariableChanged,
+    );
+  }
+
+  static String _unwrapPureJsAction(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('{{') && trimmed.endsWith('}}')) {
+      return trimmed.substring(2, trimmed.length - 2).trim();
+    }
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('@js:')) {
+      return trimmed.substring(4).trim();
+    }
+    if (lower.startsWith('<js>')) {
+      final endIdx = lower.lastIndexOf('</js>');
+      if (endIdx > 4) {
+        return trimmed.substring(4, endIdx).trim();
+      }
+    }
+    return trimmed;
+  }
+
+  Future<LoginScriptExecutionResult> executeExploreAction(
+    BookSource source,
+    ExploreKind kind, {
+    Map<String, String> formValues = const <String, String>{},
+    void Function(String variable)? onVariableChanged,
+  }) async {
+    if (source.isQysg) {
+      if (kind.isWebView && kind.hasUrl && !kind.hasJs) {
+        final target = LegadoRuleAnalyzer.resolveUrl(
+          QysgBridgeHelpers.normalizeQysgUrl(source.url),
+          kind.url!,
+        );
+        final res = await _requireQysg().runAction(
+          source,
+          'if (typeof startUrl === "function") { startUrl(${jsonEncode(target)}, ${jsonEncode(kind.title)}); } else { await flutterBridge.startBrowserWithShouldOverrideUrlLoading(${jsonEncode(target)}, ${jsonEncode(kind.title)}, "{}"); }',
+        );
+        return LoginScriptExecutionResult(
+          value: res.value,
+          refreshExplore: true,
+          toasts: res.toasts,
+        );
+      }
+      if (kind.hasAction) {
+        final cacheUpdates = <String, String>{};
+        if (formValues.containsKey(kind.title)) {
+          cacheUpdates[kind.title] = formValues[kind.title]!;
+        }
+        final res = await _requireQysg().runAction(
+          source,
+          kind.action!,
+          cacheUpdates: cacheUpdates,
+          loginInfo: formValues,
+        );
+        return LoginScriptExecutionResult(
+          value: res.value,
+          refreshExplore: res.refreshExplore || kind.isSelectControl,
+          toasts: res.toasts,
+        );
+      }
+      if (kind.hasJs) {
+        final res = await _requireQysg().runAction(source, kind.js!);
+        return LoginScriptExecutionResult(
+          value: res.value,
+          refreshExplore: true,
+          toasts: res.toasts,
+        );
+      }
+      return const LoginScriptExecutionResult();
+    }
+
+    if (kind.isWebView && kind.hasUrl) {
+      final bridge = _webViewBridge;
+      if (bridge != null) {
+        final target = LegadoRuleAnalyzer.resolveUrl(
+          QysgBridgeHelpers.normalizeQysgUrl(source.url),
+          kind.url!,
+        );
+        await bridge.openInteractiveBrowser(
+          url: target,
+          title: kind.title,
+        );
+      }
+      return const LoginScriptExecutionResult(refreshExplore: true);
+    }
+    if (kind.hasAction) {
+      return executeLoginAction(
+        source,
+        kind.action!,
+        formValues: formValues,
+        onVariableChanged: onVariableChanged,
+      );
+    }
+    if (kind.hasJs) {
+      return _jsRuntime.evaluateLoginScript(
+        source: source,
+        action: kind.js!,
+        formValues: formValues,
+        onVariableChanged: onVariableChanged,
+      );
+    }
+    if (kind.hasUrl && kind.isActionButton) {
+      return executeLoginAction(
+        source,
+        _unwrapPureJsAction(kind.url!),
+        formValues: formValues,
+        onVariableChanged: onVariableChanged,
+      );
+    }
+    return const LoginScriptExecutionResult();
   }
 
   Future<String?> _resolveSourceHeaderJson(BookSource source) async {
@@ -248,6 +514,335 @@ class LocalRuleExecutor implements SourceExecutor {
     return null;
   }
 
+  String _resolveGetTokens(
+    String input, {
+    Book? book,
+    BookChapter? chapter,
+  }) {
+    return input.replaceAllMapped(
+      RegExp(r'@get:\{([^}]+?)\}', caseSensitive: false),
+      (match) {
+        final key = (match.group(1) ?? '').trim();
+        if (key == 'bookName' && book != null && book.title.isNotEmpty) {
+          return book.title;
+        }
+        if (key == 'title' && chapter != null && chapter.title.isNotEmpty) {
+          return chapter.title;
+        }
+        return _jsRuntime.getContextVar(key);
+      },
+    );
+  }
+
+  bool _looksLikeSelectorBranch(String rawBranch) {
+    final trimmed = rawBranch.trim();
+    if (trimmed.isEmpty) {
+      return false;
+    }
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('@css:') ||
+        lower.startsWith('@xpath:') ||
+        lower.startsWith('@json:') ||
+        trimmed.startsWith('@@') ||
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('./') ||
+        trimmed.startsWith(r'$.') ||
+        trimmed.startsWith(r'$[') ||
+        trimmed.startsWith('.') ||
+        trimmed.startsWith('#') ||
+        lower.startsWith('class.') ||
+        lower.startsWith('id.') ||
+        lower.startsWith('tag.') ||
+        lower.startsWith('text.') ||
+        lower == 'children') {
+      return true;
+    }
+    final withoutTemplates = trimmed
+        .replaceAll(RegExp(r'@get:\{[^}]+?\}', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\{\{[\s\S]*?\}\}'), '');
+    if (withoutTemplates.trim().isEmpty) {
+      return false;
+    }
+    if (RegExp(
+      r'@(?:text|html|all|outerhtml|owntext|textnodes|href|src|data-src|attr\.)\b',
+      caseSensitive: false,
+    ).hasMatch(withoutTemplates)) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<String> _resolveTemplatesAndPutGet(
+    dynamic node,
+    String rule, {
+    required BookSource source,
+    Book? book,
+    BookChapter? chapter,
+    required String baseUrl,
+    String? keyword,
+    int page = 1,
+  }) async {
+    final extracted = LegadoRuleAnalyzer.extractPutRules(rule);
+    for (final entry in extracted.putRules.entries) {
+      final putVal = await _selectStringAsync(
+        node,
+        entry.value,
+        source: source,
+        book: book,
+        chapter: chapter,
+        baseUrl: baseUrl,
+        keyword: keyword,
+        page: page,
+      );
+      _jsRuntime.putContextVar(entry.key, putVal);
+    }
+
+    final working = extracted.cleanedRule;
+    if (working.isEmpty) {
+      return '';
+    }
+
+    Future<String> evaluateSingleBranch(String branch) async {
+      final trimmedBranch = branch.trim();
+      if (trimmedBranch.isEmpty) {
+        return '';
+      }
+      final treatAsSelector = _looksLikeSelectorBranch(trimmedBranch);
+      final withGetResolved = _resolveGetTokens(
+        trimmedBranch,
+        book: book,
+        chapter: chapter,
+      );
+
+      if (!withGetResolved.contains('{{')) {
+        if (treatAsSelector) {
+          return LegadoRuleAnalyzer.selectString(
+            node,
+            withGetResolved,
+            baseUrl: baseUrl,
+          );
+        }
+        final hashIdx = withGetResolved.indexOf('##');
+        if (hashIdx >= 0) {
+          return LegadoRuleAnalyzer.selectString(
+            withGetResolved.substring(0, hashIdx),
+            withGetResolved.substring(hashIdx),
+            baseUrl: baseUrl,
+          );
+        }
+        return withGetResolved.trim();
+      }
+
+      final getOnlyInsideTemplate =
+          RegExp(r'^@get:\{([^}]+?)\}$', caseSensitive: false);
+      final buffer = StringBuffer();
+      var cursor = 0;
+      while (cursor < trimmedBranch.length) {
+        final openIdx = trimmedBranch.indexOf('{{', cursor);
+        if (openIdx < 0) {
+          buffer.write(
+            _resolveGetTokens(
+              trimmedBranch.substring(cursor),
+              book: book,
+              chapter: chapter,
+            ),
+          );
+          break;
+        }
+        buffer.write(
+          _resolveGetTokens(
+            trimmedBranch.substring(cursor, openIdx),
+            book: book,
+            chapter: chapter,
+          ),
+        );
+        var innerBraceDepth = 0;
+        String? quote;
+        var scan = openIdx + 2;
+        var closeIdx = -1;
+        while (scan < trimmedBranch.length) {
+          final ch = trimmedBranch[scan];
+          if (quote != null) {
+            if (ch == r'\' && scan + 1 < trimmedBranch.length) {
+              scan += 2;
+              continue;
+            }
+            if (ch == quote) {
+              quote = null;
+            }
+            scan++;
+            continue;
+          }
+          if (ch == '"' || ch == "'") {
+            quote = ch;
+            scan++;
+            continue;
+          }
+          if (ch == '{') {
+            innerBraceDepth++;
+            scan++;
+            continue;
+          }
+          if (ch == '}') {
+            if (innerBraceDepth > 0) {
+              innerBraceDepth--;
+              scan++;
+              continue;
+            }
+            if (scan + 1 < trimmedBranch.length &&
+                trimmedBranch[scan + 1] == '}') {
+              closeIdx = scan;
+              break;
+            }
+          }
+          scan++;
+        }
+        if (closeIdx < 0) {
+          buffer.write(
+            _resolveGetTokens(
+              trimmedBranch.substring(openIdx),
+              book: book,
+              chapter: chapter,
+            ),
+          );
+          break;
+        }
+        final rawExpr = trimmedBranch.substring(openIdx + 2, closeIdx).trim();
+        if (rawExpr.isEmpty) {
+          cursor = closeIdx + 2;
+          continue;
+        }
+        final getMatch = getOnlyInsideTemplate.firstMatch(rawExpr);
+        if (getMatch != null) {
+          final k = (getMatch.group(1) ?? '').trim();
+          if (k == 'bookName' && book != null && book.title.isNotEmpty) {
+            buffer.write(book.title);
+          } else if (k == 'title' &&
+              chapter != null &&
+              chapter.title.isNotEmpty) {
+            buffer.write(chapter.title);
+          } else {
+            buffer.write(_jsRuntime.getContextVar(k));
+          }
+          cursor = closeIdx + 2;
+          continue;
+        }
+        final expr = _resolveGetTokens(
+          rawExpr,
+          book: book,
+          chapter: chapter,
+        ).trim();
+        if (expr.isEmpty) {
+          cursor = closeIdx + 2;
+          continue;
+        }
+        if (expr == 'key') {
+          buffer.write(keyword ?? '');
+        } else if (expr == 'page') {
+          buffer.write('$page');
+        } else if (expr.startsWith('@') ||
+            expr.startsWith(r'$.') ||
+            expr.startsWith(r'$[') ||
+            expr.startsWith('//') ||
+            _looksLikeSelectorBranch(expr)) {
+          buffer.write(
+            LegadoRuleAnalyzer.selectString(node, expr, baseUrl: baseUrl),
+          );
+        } else {
+          final evaluated = await _jsRuntime.evaluateScript(
+            script: expr,
+            result: node,
+            source: source,
+            book: book,
+            chapter: chapter,
+            baseUrl: baseUrl,
+            keyword: keyword,
+            page: page,
+          );
+          final text = evaluated?.toString() ?? '';
+          if (text != 'null' && text != 'undefined') {
+            buffer.write(text);
+          }
+        }
+        cursor = closeIdx + 2;
+      }
+      final substituted = buffer.toString();
+
+      if (!treatAsSelector) {
+        final hashIdx = substituted.indexOf('##');
+        if (hashIdx >= 0) {
+          return LegadoRuleAnalyzer.selectString(
+            substituted.substring(0, hashIdx),
+            substituted.substring(hashIdx),
+            baseUrl: baseUrl,
+          );
+        }
+        return substituted.trim();
+      }
+
+      return LegadoRuleAnalyzer.selectString(
+        node,
+        substituted,
+        baseUrl: baseUrl,
+      );
+    }
+
+    final alternatives =
+        LegadoRuleAnalyzer.splitTopLevelCombinators(working, const <String>['||']);
+    for (final alt in alternatives) {
+      final branch = alt.trim();
+      if (branch.isEmpty) {
+        continue;
+      }
+      if (LegadoRuleAnalyzer.splitTopLevelCombinators(branch, const <String>['%%']).length > 1) {
+        final lists = <List<String>>[];
+        for (final part
+            in LegadoRuleAnalyzer.splitTopLevelCombinators(branch, const <String>['%%'])) {
+          final val = await evaluateSingleBranch(part);
+          if (val.isNotEmpty) {
+            lists.add(val.split('\n'));
+          }
+        }
+        if (lists.isNotEmpty) {
+          final maxLen = lists
+              .map((l) => l.length)
+              .reduce((a, b) => a > b ? a : b);
+          final out = <String>[];
+          for (var i = 0; i < maxLen; i++) {
+            for (final l in lists) {
+              if (i < l.length) {
+                out.add(l[i]);
+              }
+            }
+          }
+          final joined = out.join('\n').trim();
+          if (joined.isNotEmpty) {
+            return joined;
+          }
+        }
+      } else if (LegadoRuleAnalyzer.splitTopLevelCombinators(branch, const <String>['&&']).length > 1) {
+        final parts = <String>[];
+        for (final part
+            in LegadoRuleAnalyzer.splitTopLevelCombinators(branch, const <String>['&&'])) {
+          final val = await evaluateSingleBranch(part);
+          if (val.isNotEmpty) {
+            parts.add(val);
+          }
+        }
+        final joined = parts.join('\n').trim();
+        if (joined.isNotEmpty) {
+          return joined;
+        }
+      } else {
+        final single = await evaluateSingleBranch(branch);
+        if (single.isNotEmpty) {
+          return single;
+        }
+      }
+    }
+    return '';
+  }
+
   Future<String> _selectStringAsync(
     dynamic node,
     String? rule, {
@@ -263,6 +858,18 @@ class LocalRuleExecutor implements SourceExecutor {
     }
     final trimmed = rule.trim();
     if (!LegadoJsRuntime.containsJs(trimmed)) {
+      if (LegadoRuleAnalyzer.hasTemplateOrPutGet(trimmed)) {
+        return _resolveTemplatesAndPutGet(
+          node,
+          trimmed,
+          source: source,
+          book: book,
+          chapter: chapter,
+          baseUrl: baseUrl,
+          keyword: keyword,
+          page: page,
+        );
+      }
       return LegadoRuleAnalyzer.selectString(node, trimmed, baseUrl: baseUrl);
     }
 
@@ -556,11 +1163,25 @@ class LocalRuleExecutor implements SourceExecutor {
           source: source,
           book: tempBook,
           baseUrl: finalUrl,
+          expectElements: true,
         );
-        if (evaluated != null &&
+        if (evaluated is List && evaluated.isNotEmpty) {
+          contextNode = evaluated.first;
+        } else if (evaluated is Map) {
+          contextNode = evaluated;
+        } else if (evaluated != null &&
             evaluated.toString().trim().isNotEmpty &&
             evaluated.toString().trim() != 'null') {
-          contextNode = evaluated;
+          final str = evaluated.toString().trim();
+          if (str.startsWith('{')) {
+            try {
+              contextNode = jsonDecode(str);
+            } catch (_) {
+              contextNode = evaluated;
+            }
+          } else {
+            contextNode = evaluated;
+          }
         }
       } else {
         final initNodes = await _selectElementsAsync(
@@ -661,9 +1282,20 @@ class LocalRuleExecutor implements SourceExecutor {
       );
     }
 
+    var reverseList = false;
+    var listRule = ruleToc.chapterList!.trim();
+    if (listRule.startsWith('-')) {
+      reverseList = true;
+      listRule = listRule.substring(1).trim();
+    } else if (listRule.startsWith('+')) {
+      listRule = listRule.substring(1).trim();
+    }
+
     final tocUrl = book.tocUrl.isNotEmpty
         ? book.tocUrl
-        : (book.originUrl.isNotEmpty ? book.originUrl : book.id);
+        : (book.bookUrl.isNotEmpty
+            ? book.bookUrl
+            : (book.originUrl.isNotEmpty ? book.originUrl : book.id));
     final request = await _buildRequest(tocUrl, source: source);
     final response = await _sendRequest(request);
     _checkAntiBotResponse(response, request);
@@ -672,55 +1304,173 @@ class LocalRuleExecutor implements SourceExecutor {
         '目标站点返回 HTTP ${response.statusCode}，无法获取章节目录',
       );
     }
-    final finalUrl =
+    final firstFinalUrl =
         response.finalUrl.isNotEmpty ? response.finalUrl : request.url;
 
-    final items = await _selectElementsAsync(
-      response.body,
-      ruleToc.chapterList,
-      source: source,
-      baseUrl: finalUrl,
-    );
-    final chapters = <BookChapter>[];
-
-    for (final node in items) {
-      final title = await _selectStringAsync(
-        node,
-        ruleToc.chapterName,
-        source: source,
-        book: book,
-        baseUrl: finalUrl,
-      );
-      final rawUrl = await _selectStringAsync(
-        node,
-        ruleToc.chapterUrl,
-        source: source,
-        book: book,
-        baseUrl: finalUrl,
-      );
-      if (title.isEmpty) {
-        continue;
+    Future<List<String>> extractNextUrls(
+      String pageBody,
+      String pageFinalUrl,
+    ) async {
+      final nextRule = ruleToc.nextTocUrl?.trim() ?? '';
+      if (nextRule.isEmpty) {
+        return const <String>[];
       }
-
-      final resolvedUrl = rawUrl.isEmpty
-          ? finalUrl
-          : LegadoRuleAnalyzer.resolveUrl(finalUrl, rawUrl);
-      final isVolStr = await _selectStringAsync(
-        node,
-        ruleToc.isVolume,
+      final raw = await _selectStringAsync(
+        pageBody,
+        nextRule,
         source: source,
         book: book,
-        baseUrl: finalUrl,
+        baseUrl: pageFinalUrl,
       );
-      final index = chapters.length;
+      if (raw.isEmpty) {
+        return const <String>[];
+      }
+      final urls = <String>[];
+      for (final line in LineSplitter.split(raw)) {
+        final t = line.trim();
+        if (t.isEmpty) {
+          continue;
+        }
+        final resolved = LegadoRuleAnalyzer.resolveUrl(pageFinalUrl, t);
+        if (resolved.isNotEmpty && resolved != pageFinalUrl) {
+          urls.add(resolved);
+        }
+      }
+      return urls;
+    }
+
+    Future<void> parsePageChapters(
+      String pageBody,
+      String pageFinalUrl,
+      List<({String title, String url, bool isVolume})> out,
+    ) async {
+      final items = await _selectElementsAsync(
+        pageBody,
+        listRule,
+        source: source,
+        baseUrl: pageFinalUrl,
+      );
+      for (final node in items) {
+        final title = await _selectStringAsync(
+          node,
+          ruleToc.chapterName,
+          source: source,
+          book: book,
+          baseUrl: pageFinalUrl,
+        );
+        if (title.isEmpty) {
+          continue;
+        }
+        final rawUrl = await _selectStringAsync(
+          node,
+          ruleToc.chapterUrl,
+          source: source,
+          book: book,
+          baseUrl: pageFinalUrl,
+        );
+        final resolvedUrl = rawUrl.isEmpty
+            ? pageFinalUrl
+            : LegadoRuleAnalyzer.resolveUrl(pageFinalUrl, rawUrl);
+        final isVolStr = await _selectStringAsync(
+          node,
+          ruleToc.isVolume,
+          source: source,
+          book: book,
+          baseUrl: pageFinalUrl,
+        );
+        out.add(
+          (
+            title: title,
+            url: resolvedUrl,
+            isVolume: isVolStr.toLowerCase() == 'true' || isVolStr == '1',
+          ),
+        );
+      }
+    }
+
+    final rawChapters = <({String title, String url, bool isVolume})>[];
+    await parsePageChapters(response.body, firstFinalUrl, rawChapters);
+
+    final visitedUrls = <String>{firstFinalUrl};
+    final firstNextUrls = await extractNextUrls(response.body, firstFinalUrl);
+    if (firstNextUrls.length == 1) {
+      var nextUrl = firstNextUrls.first;
+      while (nextUrl.isNotEmpty &&
+          visitedUrls.add(nextUrl) &&
+          visitedUrls.length <= 30) {
+        final nextReq = await _buildRequest(nextUrl, source: source);
+        final nextRes = await _sendRequest(nextReq);
+        _checkAntiBotResponse(nextRes, nextReq);
+        if (nextRes.statusCode >= 400) {
+          break;
+        }
+        final nextFinal =
+            nextRes.finalUrl.isNotEmpty ? nextRes.finalUrl : nextReq.url;
+        visitedUrls.add(nextFinal);
+        await parsePageChapters(nextRes.body, nextFinal, rawChapters);
+        final more = await extractNextUrls(nextRes.body, nextFinal);
+        nextUrl = more.isNotEmpty ? more.first : '';
+      }
+    } else if (firstNextUrls.length > 1) {
+      for (final nextUrl in firstNextUrls.take(30)) {
+        if (!visitedUrls.add(nextUrl)) {
+          continue;
+        }
+        final nextReq = await _buildRequest(nextUrl, source: source);
+        final nextRes = await _sendRequest(nextReq);
+        _checkAntiBotResponse(nextRes, nextReq);
+        if (nextRes.statusCode >= 400) {
+          continue;
+        }
+        final nextFinal =
+            nextRes.finalUrl.isNotEmpty ? nextRes.finalUrl : nextReq.url;
+        await parsePageChapters(nextRes.body, nextFinal, rawChapters);
+      }
+    }
+
+    final ordered =
+        reverseList ? rawChapters.reversed.toList(growable: false) : rawChapters;
+
+    final formatJs = ruleToc.formatJs?.trim() ?? '';
+    final chapters = <BookChapter>[];
+    for (var i = 0; i < ordered.length; i++) {
+      final entry = ordered[i];
+      var chapterTitle = entry.title;
+      final candidate = BookChapter(
+        id: '${book.id}:$i',
+        bookId: book.id,
+        index: i,
+        title: chapterTitle,
+        url: entry.url,
+        isVolume: entry.isVolume,
+      );
+      if (formatJs.isNotEmpty) {
+        try {
+          final formatted = await _jsRuntime.evaluateScript(
+            script: formatJs,
+            result: chapterTitle,
+            source: source,
+            book: book,
+            chapter: candidate,
+            baseUrl: firstFinalUrl,
+            page: i + 1,
+          );
+          final text = formatted?.toString().trim() ?? '';
+          if (text.isNotEmpty && text != 'null' && text != 'undefined') {
+            chapterTitle = text;
+          }
+        } catch (_) {
+          // Keep original title if optional formatJs fails.
+        }
+      }
       chapters.add(
         BookChapter(
-          id: '${book.id}:$index',
+          id: candidate.id,
           bookId: book.id,
-          index: index,
-          title: title,
-          url: resolvedUrl,
-          isVolume: isVolStr.toLowerCase() == 'true' || isVolStr == '1',
+          index: i,
+          title: chapterTitle,
+          url: entry.url,
+          isVolume: entry.isVolume,
         ),
       );
     }
@@ -752,23 +1502,71 @@ class LocalRuleExecutor implements SourceExecutor {
         '目标站点返回 HTTP ${response.statusCode}，无法获取章节正文',
       );
     }
-    final finalUrl =
+    final firstFinalUrl =
         response.finalUrl.isNotEmpty ? response.finalUrl : request.url;
 
-    final rawContent = await _selectStringAsync(
-      response.body,
-      ruleContent.content,
-      source: source,
-      book: book,
-      chapter: chapter,
-      baseUrl: finalUrl,
-    );
+    final rawPages = <String>[];
+    final visited = <String>{firstFinalUrl};
 
-    if (source.type == BookSourceType.manga) {
-      return _extractMangaImageUrls(rawContent, baseUrl: finalUrl);
+    var currentBody = response.body;
+    var currentFinalUrl = firstFinalUrl;
+
+    for (var pageIdx = 0; pageIdx < 25; pageIdx++) {
+      final pageRaw = await _selectStringAsync(
+        currentBody,
+        ruleContent.content,
+        source: source,
+        book: book,
+        chapter: chapter,
+        baseUrl: currentFinalUrl,
+      );
+      if (pageRaw.isNotEmpty) {
+        rawPages.add(pageRaw);
+      }
+
+      final nextContentRule = ruleContent.nextContentUrl?.trim() ?? '';
+      if (nextContentRule.isEmpty) {
+        break;
+      }
+      final rawNext = await _selectStringAsync(
+        currentBody,
+        nextContentRule,
+        source: source,
+        book: book,
+        chapter: chapter,
+        baseUrl: currentFinalUrl,
+      );
+      final firstLine = rawNext
+          .split('\n')
+          .map((l) => l.trim())
+          .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+      if (firstLine.isEmpty) {
+        break;
+      }
+      final nextUrl = LegadoRuleAnalyzer.resolveUrl(currentFinalUrl, firstLine);
+      if (nextUrl.isEmpty ||
+          nextUrl == chapter.url ||
+          !visited.add(nextUrl)) {
+        break;
+      }
+      final nextReq = await _buildRequest(nextUrl, source: source);
+      final nextRes = await _sendRequest(nextReq);
+      _checkAntiBotResponse(nextRes, nextReq);
+      if (nextRes.statusCode >= 400) {
+        break;
+      }
+      currentFinalUrl =
+          nextRes.finalUrl.isNotEmpty ? nextRes.finalUrl : nextReq.url;
+      visited.add(currentFinalUrl);
+      currentBody = nextRes.body;
     }
 
-    var cleaned = LegadoRuleAnalyzer.cleanContentHtml(rawContent);
+    final combinedRaw = rawPages.join('\n');
+    if (source.type == BookSourceType.manga) {
+      return _extractMangaImageUrls(combinedRaw, baseUrl: firstFinalUrl);
+    }
+
+    var cleaned = LegadoRuleAnalyzer.cleanContentHtml(combinedRaw);
     final replaceRegex = ruleContent.replaceRegex;
     if (replaceRegex != null && replaceRegex.trim().isNotEmpty) {
       cleaned = _applyInlineReplaceRegex(cleaned, replaceRegex.trim());

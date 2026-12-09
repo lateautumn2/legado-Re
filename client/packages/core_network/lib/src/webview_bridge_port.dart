@@ -1,3 +1,5 @@
+import 'dart:async';
+
 class WebViewFetchResult {
   const WebViewFetchResult({
     required this.html,
@@ -48,41 +50,154 @@ class AntiBotChallengeException implements Exception {
 }
 
 class HostUserAgentStore {
+  HostUserAgentStore({
+    void Function(Map<String, Object?> data)? onChanged,
+  }) : _onChanged = onChanged;
+
+  final void Function(Map<String, Object?> data)? _onChanged;
   final Map<String, String> _byHost = <String, String>{};
+  final Map<String, int> _verifiedAtMs = <String, int>{};
+
+  static final RegExp _ipv4Pattern = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
 
   static String _normalizeHost(String raw) =>
       raw.trim().toLowerCase().replaceFirst(RegExp(r'^\.+'), '');
 
+  static bool isIpOrLocalhost(String host) {
+    final normalized = _normalizeHost(host);
+    if (normalized.isEmpty) {
+      return false;
+    }
+    return normalized == 'localhost' ||
+        normalized.contains(':') ||
+        _ipv4Pattern.hasMatch(normalized);
+  }
+
+  static List<String> _lookupHosts(String normalizedHost) {
+    if (normalizedHost.isEmpty) {
+      return const <String>[];
+    }
+    if (isIpOrLocalhost(normalizedHost)) {
+      return <String>[normalizedHost];
+    }
+    final parts = normalizedHost.split('.');
+    if (parts.length <= 2) {
+      return <String>[normalizedHost];
+    }
+    final hosts = <String>[normalizedHost];
+    for (var i = 1; i <= parts.length - 2; i++) {
+      hosts.add(parts.sublist(i).join('.'));
+    }
+    return hosts;
+  }
+
   String? getForUri(Uri uri) {
     final host = _normalizeHost(uri.host);
-    if (host.isEmpty) {
-      return null;
-    }
-    final exact = _byHost[host];
-    if (exact != null && exact.isNotEmpty) {
-      return exact;
-    }
-    final parts = host.split('.');
-    for (var i = 1; i <= parts.length - 2; i++) {
-      final parent = parts.sublist(i).join('.');
-      final parentUa = _byHost[parent];
-      if (parentUa != null && parentUa.isNotEmpty) {
-        return parentUa;
+    for (final candidate in _lookupHosts(host)) {
+      final ua = _byHost[candidate];
+      if (ua != null && ua.isNotEmpty) {
+        return ua;
       }
     }
     return null;
   }
 
   void setForUri(Uri uri, String userAgent) {
+    if (_writeUserAgent(uri, userAgent)) {
+      _onChanged?.call(toJson());
+    }
+  }
+
+  void markVerified(Uri uri, String userAgent) {
+    final host = _normalizeHost(uri.host);
+    if (host.isEmpty) {
+      return;
+    }
+    final changed = _writeUserAgent(uri, userAgent);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _verifiedAtMs[host] = now;
+    if (!isIpOrLocalhost(host)) {
+      final parts = host.split('.');
+      if (parts.length >= 3) {
+        _verifiedAtMs['${parts[parts.length - 2]}.${parts.last}'] = now;
+      }
+    }
+    if (changed || _onChanged != null) {
+      _onChanged?.call(toJson());
+    }
+  }
+
+  bool isRecentlyVerified(
+    Uri uri, {
+    Duration maxAge = const Duration(minutes: 30),
+  }) {
+    final host = _normalizeHost(uri.host);
+    if (host.isEmpty) {
+      return false;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final candidate in _lookupHosts(host)) {
+      final ts = _verifiedAtMs[candidate];
+      if (ts != null && ts > 0 && now - ts <= maxAge.inMilliseconds) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _writeUserAgent(Uri uri, String userAgent) {
     final cleanUa = userAgent.trim();
     final host = _normalizeHost(uri.host);
     if (host.isEmpty || cleanUa.isEmpty) {
-      return;
+      return false;
     }
+    var changed = _byHost[host] != cleanUa;
     _byHost[host] = cleanUa;
-    final parts = host.split('.');
-    if (parts.length >= 3) {
-      _byHost['${parts[parts.length - 2]}.${parts.last}'] = cleanUa;
+    if (!isIpOrLocalhost(host)) {
+      final parts = host.split('.');
+      if (parts.length >= 3) {
+        final parent = '${parts[parts.length - 2]}.${parts.last}';
+        if (_byHost[parent] != cleanUa) {
+          changed = true;
+        }
+        _byHost[parent] = cleanUa;
+      }
+    }
+    return changed;
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'userAgents': Map<String, String>.from(_byHost),
+        'verifiedAtMs': Map<String, int>.from(_verifiedAtMs),
+      };
+
+  void loadFromJson(Map<String, Object?> json) {
+    final rawUas = json['userAgents'];
+    if (rawUas is Map) {
+      for (final entry in rawUas.entries) {
+        final k = entry.key?.toString().trim() ?? '';
+        final v = entry.value?.toString().trim() ?? '';
+        if (k.isNotEmpty && v.isNotEmpty) {
+          _byHost[_normalizeHost(k)] = v;
+        }
+      }
+    } else if (!json.containsKey('verifiedAtMs')) {
+      for (final entry in json.entries) {
+        if (entry.value is String && (entry.value as String).trim().isNotEmpty) {
+          _byHost[_normalizeHost(entry.key)] = (entry.value as String).trim();
+        }
+      }
+    }
+    final rawTs = json['verifiedAtMs'];
+    if (rawTs is Map) {
+      for (final entry in rawTs.entries) {
+        final k = entry.key?.toString().trim() ?? '';
+        final v = entry.value;
+        final ts = v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+        if (k.isNotEmpty && ts != null && ts > 0) {
+          _verifiedAtMs[_normalizeHost(k)] = ts;
+        }
+      }
     }
   }
 }
@@ -106,6 +221,8 @@ abstract interface class WebViewBridgePort {
     required String url,
     String title = '浏览器验证',
     Map<String, String> headers = const <String, String>{},
+    String? initialHtml,
+    Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
   });
 }

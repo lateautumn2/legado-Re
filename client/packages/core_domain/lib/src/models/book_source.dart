@@ -76,6 +76,104 @@ bool _asBool(Object? value, {required bool defaultValue}) {
   return defaultValue;
 }
 
+double? _asDouble(Object? value) {
+  if (value is num) {
+    return value.toDouble();
+  }
+  if (value is String) {
+    return double.tryParse(value.trim());
+  }
+  return null;
+}
+
+dynamic _decodeJsonLenient(String raw) {
+  try {
+    return jsonDecode(raw);
+  } catch (_) {
+    final buf = StringBuffer();
+    var inString = false;
+    var escaped = false;
+    for (var i = 0; i < raw.length; i++) {
+      final ch = raw[i];
+      if (inString) {
+        if (escaped) {
+          buf.write(ch);
+          escaped = false;
+          continue;
+        }
+        if (ch == r'\') {
+          buf.write(ch);
+          escaped = true;
+          continue;
+        }
+        if (ch == '"') {
+          inString = false;
+          buf.write(ch);
+          continue;
+        }
+        if (ch == '\n') {
+          buf.write(r'\n');
+          continue;
+        }
+        if (ch == '\r') {
+          buf.write(r'\r');
+          continue;
+        }
+        if (ch == '\t') {
+          buf.write(r'\t');
+          continue;
+        }
+        buf.write(ch);
+        continue;
+      }
+      if (ch == '"') {
+        inString = true;
+        buf.write(ch);
+        continue;
+      }
+      if (ch == ',') {
+        var look = i + 1;
+        while (look < raw.length &&
+            (raw[look] == ' ' ||
+                raw[look] == '\n' ||
+                raw[look] == '\r' ||
+                raw[look] == '\t')) {
+          look++;
+        }
+        if (look < raw.length && (raw[look] == '}' || raw[look] == ']')) {
+          continue;
+        }
+      }
+      buf.write(ch);
+    }
+    return jsonDecode(buf.toString());
+  }
+}
+
+String? _asScalarString(Object? value) {
+  if (value == null) {
+    return null;
+  }
+  if (value is String) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+  if (value is num || value is bool) {
+    return value.toString();
+  }
+  return null;
+}
+
+List<String> _asStringList(Object? value) {
+  if (value is List) {
+    return value
+        .where((e) => e != null)
+        .map((e) => e.toString())
+        .toList(growable: false);
+  }
+  return const <String>[];
+}
+
 int _asInt(Object? value, {required int defaultValue}) {
   if (value is num) {
     return value.toInt();
@@ -180,6 +278,7 @@ class BookInfoRule {
     this.coverUrl,
     this.tocUrl,
     this.wordCount,
+    this.canReName,
   });
 
   factory BookInfoRule.fromJson(Map<String, Object?> json) {
@@ -193,6 +292,7 @@ class BookInfoRule {
       coverUrl: _asNonEmptyString(json['coverUrl']),
       tocUrl: _asNonEmptyString(json['tocUrl']),
       wordCount: _asNonEmptyString(json['wordCount']),
+      canReName: _asNonEmptyString(json['canReName']),
     );
   }
 
@@ -205,6 +305,7 @@ class BookInfoRule {
   final String? coverUrl;
   final String? tocUrl;
   final String? wordCount;
+  final String? canReName;
 
   Map<String, Object?> toJson() => <String, Object?>{
         if (init != null) 'init': init,
@@ -216,6 +317,7 @@ class BookInfoRule {
         if (coverUrl != null) 'coverUrl': coverUrl,
         if (tocUrl != null) 'tocUrl': tocUrl,
         if (wordCount != null) 'wordCount': wordCount,
+        if (canReName != null) 'canReName': canReName,
       };
 }
 
@@ -226,6 +328,8 @@ class BookTocRule {
     this.chapterUrl,
     this.isVolume,
     this.nextTocUrl,
+    this.preUpdateJs,
+    this.formatJs,
   });
 
   factory BookTocRule.fromJson(Map<String, Object?> json) {
@@ -235,6 +339,8 @@ class BookTocRule {
       chapterUrl: _asNonEmptyString(json['chapterUrl']),
       isVolume: _asNonEmptyString(json['isVolume']),
       nextTocUrl: _asNonEmptyString(json['nextTocUrl']),
+      preUpdateJs: _asNonEmptyString(json['preUpdateJs']),
+      formatJs: _asNonEmptyString(json['formatJs']),
     );
   }
 
@@ -243,6 +349,8 @@ class BookTocRule {
   final String? chapterUrl;
   final String? isVolume;
   final String? nextTocUrl;
+  final String? preUpdateJs;
+  final String? formatJs;
 
   Map<String, Object?> toJson() => <String, Object?>{
         if (chapterList != null) 'chapterList': chapterList,
@@ -250,6 +358,8 @@ class BookTocRule {
         if (chapterUrl != null) 'chapterUrl': chapterUrl,
         if (isVolume != null) 'isVolume': isVolume,
         if (nextTocUrl != null) 'nextTocUrl': nextTocUrl,
+        if (preUpdateJs != null) 'preUpdateJs': preUpdateJs,
+        if (formatJs != null) 'formatJs': formatJs,
       };
 }
 
@@ -258,6 +368,9 @@ class BookContentRule {
     this.content,
     this.nextContentUrl,
     this.replaceRegex,
+    this.webJs,
+    this.sourceRegex,
+    this.title,
   });
 
   factory BookContentRule.fromJson(Map<String, Object?> json) {
@@ -265,17 +378,26 @@ class BookContentRule {
       content: _asNonEmptyString(json['content']),
       nextContentUrl: _asNonEmptyString(json['nextContentUrl']),
       replaceRegex: _asNonEmptyString(json['replaceRegex']),
+      webJs: _asNonEmptyString(json['webJs']),
+      sourceRegex: _asNonEmptyString(json['sourceRegex']),
+      title: _asNonEmptyString(json['title']),
     );
   }
 
   final String? content;
   final String? nextContentUrl;
   final String? replaceRegex;
+  final String? webJs;
+  final String? sourceRegex;
+  final String? title;
 
   Map<String, Object?> toJson() => <String, Object?>{
         if (content != null) 'content': content,
         if (nextContentUrl != null) 'nextContentUrl': nextContentUrl,
         if (replaceRegex != null) 'replaceRegex': replaceRegex,
+        if (webJs != null) 'webJs': webJs,
+        if (sourceRegex != null) 'sourceRegex': sourceRegex,
+        if (title != null) 'title': title,
       };
 }
 
@@ -284,11 +406,21 @@ class RowUiItem {
     required this.name,
     required this.type,
     this.action,
+    this.chars = const <String>[],
+    this.defaultValue,
+    this.viewName,
+    this.flexBasisPercent,
+    this.flexGrow,
   });
 
   final String name;
   final String type;
   final String? action;
+  final List<String> chars;
+  final String? defaultValue;
+  final String? viewName;
+  final double? flexBasisPercent;
+  final double? flexGrow;
 }
 
 class BookSource {
@@ -490,7 +622,7 @@ class BookSource {
       ];
     }
 
-    final decoded = jsonDecode(trimmed);
+    final decoded = _decodeJsonLenient(trimmed);
     final rawItems = <Map<String, Object?>>[];
 
     void collectMap(Object? item) {
@@ -544,7 +676,8 @@ class BookSource {
     return lower.contains('flutterjsbridge') ||
         lower.contains('flutter_inappwebview') ||
         RegExp(
-          r'async\s+function\s+(?:search|getfinds|find|info|chapter|content)\s*\(',
+          r'(?:async\s+)?function\s+(?:search|getfinds|find|info|chapter|content|getloginurl)\s*\(',
+          caseSensitive: false,
         ).hasMatch(lower);
   }
 
@@ -561,8 +694,11 @@ class BookSource {
     final parsedTitle = (titleMatch?.group(1) ?? '').trim();
 
     String? filenameFallback;
-    if (sourceUrlHint != null && sourceUrlHint.trim().isNotEmpty) {
-      final uri = Uri.tryParse(sourceUrlHint.trim());
+    final trimmedHint = sourceUrlHint?.trim() ?? '';
+    final isHttpHint = trimmedHint.toLowerCase().startsWith('http://') ||
+        trimmedHint.toLowerCase().startsWith('https://');
+    if (trimmedHint.isNotEmpty) {
+      final uri = Uri.tryParse(trimmedHint);
       final seg = (uri?.pathSegments.isNotEmpty ?? false)
           ? uri!.pathSegments.last
           : '';
@@ -590,8 +726,8 @@ class BookSource {
         : null;
 
     final resolvedUrl = cleanBaseUrl ??
-        (sourceUrlHint != null && sourceUrlHint.trim().isNotEmpty
-            ? sourceUrlHint.trim()
+        (isHttpHint
+            ? trimmedHint
             : 'qysg://${_stableSourceHash('$name|$html')}');
 
     final lowerName = name.toLowerCase();
@@ -616,10 +752,16 @@ class BookSource {
     }
 
     final hasSearchFn = RegExp(
-      r'async\s+function\s+search\s*\(',
+      r'(?:async\s+)?function\s+search\s*\(',
+      caseSensitive: false,
     ).hasMatch(html);
     final hasExploreFn = RegExp(
-      r'async\s+function\s+(?:getfinds|find)\s*\(',
+      r'(?:async\s+)?function\s+(?:getfinds|find)\s*\(',
+      caseSensitive: false,
+    ).hasMatch(html);
+    final hasLoginFn = RegExp(
+      r'(?:async\s+)?function\s+getloginurl\s*\(',
+      caseSensitive: false,
     ).hasMatch(html);
 
     final initial = BookSource(
@@ -633,6 +775,7 @@ class BookSource {
       comment: '轻悦时光 WebView 书源',
       searchUrl: hasSearchFn ? 'qysg://search' : null,
       exploreUrl: hasExploreFn ? 'qysg://explore' : null,
+      loginUrl: hasLoginFn ? 'qysg://login' : null,
     );
     return initial.copyWith(rawJson: jsonEncode(initial.toLegadoJson()));
   }
@@ -684,6 +827,113 @@ class BookSource {
     return trimmed.startsWith('@js:') || trimmed.contains('<js>');
   }
 
+  bool get hasJsLoginUi {
+    final trimmed = loginUi?.trim().toLowerCase() ?? '';
+    return trimmed.startsWith('@js:') || trimmed.contains('<js>');
+  }
+
+  bool get hasWebLoginUrl {
+    final trimmed = loginUrl?.trim().toLowerCase() ?? '';
+    return trimmed.startsWith('http://') || trimmed.startsWith('https://');
+  }
+
+  String? get loginJs {
+    final raw = loginUrl?.trim();
+    if (raw == null || raw.isEmpty) {
+      return null;
+    }
+    final lower = raw.toLowerCase();
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('qysg://')) {
+      return null;
+    }
+    if (lower.startsWith('@js:')) {
+      final code = raw.substring(4).trim();
+      return code.isEmpty ? null : code;
+    }
+    if (lower.startsWith('<js>')) {
+      final endIdx = lower.lastIndexOf('</js>');
+      if (endIdx > 4) {
+        final code = raw.substring(4, endIdx).trim();
+        return code.isEmpty ? null : code;
+      }
+      final fallbackEnd = raw.lastIndexOf('<');
+      if (fallbackEnd > 4) {
+        final code = raw.substring(4, fallbackEnd).trim();
+        return code.isEmpty ? null : code;
+      }
+    }
+    return raw;
+  }
+
+  static List<String> _splitExploreSegments(String input) {
+    final segments = <String>[];
+    final buf = StringBuffer();
+    var braceDepth = 0;
+    String? quote;
+    var i = 0;
+    while (i < input.length) {
+      final ch = input[i];
+      if (quote != null) {
+        buf.write(ch);
+        if (ch == r'\' && i + 1 < input.length) {
+          i++;
+          buf.write(input[i]);
+        } else if (ch == quote) {
+          quote = null;
+        }
+        i++;
+        continue;
+      }
+      if (ch == '"' || ch == "'") {
+        quote = ch;
+        buf.write(ch);
+        i++;
+        continue;
+      }
+      if (ch == '{') {
+        braceDepth++;
+        buf.write(ch);
+        i++;
+        continue;
+      }
+      if (ch == '}' && braceDepth > 0) {
+        braceDepth--;
+        buf.write(ch);
+        i++;
+        continue;
+      }
+      if (braceDepth == 0) {
+        if (ch == '\r' || ch == '\n') {
+          final seg = buf.toString().trim();
+          if (seg.isNotEmpty) {
+            segments.add(seg);
+          }
+          buf.clear();
+          i++;
+          continue;
+        }
+        if (ch == '&' && i + 1 < input.length && input[i + 1] == '&') {
+          final seg = buf.toString().trim();
+          if (seg.isNotEmpty) {
+            segments.add(seg);
+          }
+          buf.clear();
+          i += 2;
+          continue;
+        }
+      }
+      buf.write(ch);
+      i++;
+    }
+    final tail = buf.toString().trim();
+    if (tail.isNotEmpty) {
+      segments.add(tail);
+    }
+    return segments;
+  }
+
   static List<ExploreKind> parseExploreKinds(String? exploreUrl) {
     final trimmed = exploreUrl?.trim() ?? '';
     if (trimmed.isEmpty) {
@@ -695,17 +945,40 @@ class BookSource {
     }
     if (trimmed.startsWith('[')) {
       try {
-        final decoded = jsonDecode(trimmed);
+        final decoded = _decodeJsonLenient(trimmed);
         if (decoded is List) {
           final kinds = <ExploreKind>[];
           for (final item in decoded) {
             if (item is Map) {
-              final title = _asNonEmptyString(item['title']);
+              final title = _asNonEmptyString(item['title']) ??
+                  _asNonEmptyString(item['name']) ??
+                  _asNonEmptyString(item['viewName']);
               if (title != null) {
+                final rawType = item['type'];
+                final intType = rawType is num
+                    ? rawType.toInt()
+                    : (int.tryParse('${rawType ?? ''}') ?? 0);
+                final strType = rawType is String &&
+                        rawType.trim().isNotEmpty &&
+                        int.tryParse(rawType.trim()) == null
+                    ? rawType.trim().toLowerCase()
+                    : 'url';
+                final style = item['style'] is Map ? item['style'] as Map : null;
                 kinds.add(
                   ExploreKind(
                     title: title,
                     url: _asNonEmptyString(item['url']),
+                    js: _asNonEmptyString(item['js']),
+                    type: intType,
+                    width: _asInt(item['width'], defaultValue: 0),
+                    kindType: strType,
+                    action: _asNonEmptyString(item['action']),
+                    chars: _asStringList(item['chars']),
+                    defaultValue: _asScalarString(item['default']),
+                    viewName: _asNonEmptyString(item['viewName']),
+                    flexBasisPercent:
+                        _asDouble(style?['layout_flexBasisPercent']),
+                    flexGrow: _asDouble(style?['layout_flexGrow']),
                   ),
                 );
               }
@@ -719,21 +992,33 @@ class BookSource {
     }
 
     final kinds = <ExploreKind>[];
-    for (final rawSegment in trimmed.split(RegExp(r'(?:&&|\r?\n)+'))) {
-      final segment = rawSegment.trim();
-      if (segment.isEmpty) {
+    for (final segment in _splitExploreSegments(trimmed)) {
+      if (!segment.contains('::')) {
+        final segLower = segment.toLowerCase();
+        if (segLower.startsWith('http://') ||
+            segLower.startsWith('https://') ||
+            segment.startsWith('/') ||
+            segment.contains('{{page}}') ||
+            segment.contains(',{')) {
+          kinds.add(ExploreKind(title: '发现', url: segment));
+        } else {
+          kinds.add(ExploreKind(title: segment));
+        }
         continue;
       }
-      final parts = segment.split('::');
-      final title = parts.first.trim();
+      final idx = segment.indexOf('::');
+      final title = segment.substring(0, idx).trim();
+      final rawUrl = segment.substring(idx + 2).trim();
       if (title.isEmpty) {
+        if (rawUrl.isNotEmpty) {
+          kinds.add(ExploreKind(title: '发现', url: rawUrl));
+        }
         continue;
       }
-    final url = parts.length > 1 ? parts.sublist(1).join('::').trim() : null;
       kinds.add(
         ExploreKind(
           title: title,
-          url: (url == null || url.isEmpty) ? null : url,
+          url: rawUrl.isEmpty ? null : rawUrl,
         ),
       );
     }
@@ -746,21 +1031,30 @@ class BookSource {
       return const <RowUiItem>[];
     }
     try {
-      final decoded = jsonDecode(trimmed);
+      final decoded = _decodeJsonLenient(trimmed);
       if (decoded is! List) {
         return const <RowUiItem>[];
       }
       final items = <RowUiItem>[];
       for (final raw in decoded) {
         if (raw is Map) {
-          final name = _asNonEmptyString(raw['name']);
-          final type = _asNonEmptyString(raw['type']) ?? 'text';
+          final name = _asNonEmptyString(raw['name']) ??
+              _asNonEmptyString(raw['title']);
+          final type =
+              _asNonEmptyString(raw['type'])?.toLowerCase() ?? 'text';
+          final style = raw['style'] is Map ? raw['style'] as Map : null;
           if (name != null) {
             items.add(
               RowUiItem(
                 name: name,
                 type: type,
                 action: _asNonEmptyString(raw['action']),
+                chars: _asStringList(raw['chars']),
+                defaultValue: _asScalarString(raw['default']),
+                viewName: _asNonEmptyString(raw['viewName']),
+                flexBasisPercent:
+                    _asDouble(style?['layout_flexBasisPercent']),
+                flexGrow: _asDouble(style?['layout_flexGrow']),
               ),
             );
           }

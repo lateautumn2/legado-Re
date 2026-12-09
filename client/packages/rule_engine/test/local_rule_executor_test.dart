@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:core_domain/core_domain.dart';
@@ -730,7 +731,7 @@ void main() {
         ]),
         qysgSource,
       );
-      expect(books.single.bookUrl, 'https://qysg.test/book/1');
+      expect(books.single.bookUrl, '/book/1');
       expect(books.single.coverUrl, 'https://qysg.test/cover/1.jpg');
 
       final parsedInfo = QysgResultMapper.parseBookInfo(
@@ -814,7 +815,476 @@ void main() {
       );
       expect(jsOut.toString(), contains('WebView抓书'));
     });
+
+    test('strict AntiBot detection avoids false-positive 403/prose & supports @put/@get, ###, @@, &&/%%, reverse/next TOC/Content, login actions, verified fallback, and QYSG IDs', () async {
+      // 1. Strict AntiBot detection vs normal 403 / 404 / prose mentioning Cloudflare
+      expect(
+        QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: 403,
+          headers: const <String, String>{'cf-mitigated': 'challenge'},
+          body: '<html><title>Just a moment...</title></html>',
+        ),
+        isTrue,
+      );
+      expect(
+        QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: 503,
+          headers: const <String, String>{'server': 'cloudflare'},
+          body:
+              '<html><body><div id="cf-browser-verification">Checking your browser</div></body></html>',
+        ),
+        isTrue,
+      );
+      expect(
+        QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: 403,
+          headers: const <String, String>{'server': 'nginx'},
+          body: '<html><title>403 Forbidden</title><body>Access Denied</body></html>',
+        ),
+        isFalse,
+      );
+      expect(
+        QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: 404,
+          headers: const <String, String>{'server': 'cloudflare'},
+          body: '<html><title>404 Not Found</title></html>',
+        ),
+        isFalse,
+      );
+      expect(
+        QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: 200,
+          headers: const <String, String>{'server': 'cloudflare'},
+          body: '<div id="content"><p>${'今天小说里讨论了 Cloudflare Turnstile challenge 架构设计。' * 20}</p></div>',
+        ),
+        isFalse,
+      );
+
+      // 2. @put/@get/{{...}}, ##...### first-match, @@, &&/%%, - reverse TOC + nextTocUrl + nextContentUrl
+      expect(
+        LegadoRuleAnalyzer.selectString(
+          '<div class="txt">no digits here</div>',
+          r'.txt@text##(\d+)##第$1章###',
+        ),
+        '',
+      );
+      expect(
+        LegadoRuleAnalyzer.selectString(
+          '<div class="txt">前缀 88 尾巴</div>',
+          r'.txt@text##^\D+##章节:##$',
+        ),
+        contains('章节:88'),
+      );
+      expect(
+        LegadoRuleAnalyzer.selectString(
+          '<div class="txt">abc 45 def 67</div>',
+          r'.txt@text##(\d+)##第$1章###',
+        ),
+        '第45章',
+      );
+
+      final dynamicHttp = _CallbackMockHttpClient((request) async {
+        switch (request.url) {
+          case 'https://norm.test/book/77':
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://norm.test/book/77',
+              body: '''
+                <div class="meta">
+                  <h1 class="name">正常书源全链路测试</h1>
+                  <span class="author">正常作者</span>
+                  <span class="kind">玄幻</span>
+                  <div class="intro"><p>简介内容，包含 token 信息</p></div>
+                  <a class="toc" href="/toc/77?p=1">目录</a>
+                </div>
+              ''',
+            );
+          case 'https://norm.test/toc/77?p=1':
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://norm.test/toc/77?p=1',
+              body: '''
+                <ul class="chapters">
+                  <li><a href="/ch/4">第四章</a></li>
+                  <li><a href="/ch/3">第三章</a></li>
+                </ul>
+                <a class="next-toc" href="/toc/77?p=2">下一页</a>
+              ''',
+            );
+          case 'https://norm.test/toc/77?p=2':
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://norm.test/toc/77?p=2',
+              body: '''
+                <ul class="chapters">
+                  <li><a href="/ch/2">第二章</a></li>
+                  <li><a href="/ch/1">第一章</a></li>
+                </ul>
+              ''',
+            );
+          case 'https://norm.test/ch/1':
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://norm.test/ch/1',
+              body: '<div id="c">第一页正文。</div><a class="next-c" href="/ch/1_2">下页</a>',
+            );
+          case 'https://norm.test/ch/1_2':
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://norm.test/ch/1_2',
+              body: '<div id="c">第二页正文。</div>',
+            );
+          default:
+            return NetworkResponse(statusCode: 404, finalUrl: request.url, body: '');
+        }
+      });
+
+      final normSource = BookSource.parseListFromJson('''
+        {
+          "bookSourceUrl": "https://norm.test",
+          "bookSourceName": "正常站源",
+          "ruleBookInfo": {
+            "init": ".meta",
+            "name": ".name@text",
+            "author": ".author@text",
+            "kind": "@put:{k:.kind@text}{{@get:{k}}}&&.author@text",
+            "intro": ".intro p@text",
+            "tocUrl": ".toc@href"
+          },
+          "ruleToc": {
+            "chapterList": "-.chapters li a",
+            "chapterName": "text",
+            "chapterUrl": "href",
+            "nextTocUrl": ".next-toc@href"
+          },
+          "ruleContent": {
+            "content": "#c@html",
+            "nextContentUrl": ".next-c@href"
+          }
+        }
+      ''').single;
+
+      final normExec = LocalRuleExecutor(httpClient: dynamicHttp);
+      final info = await normExec.getBookInfo(normSource, 'https://norm.test/book/77');
+      expect(info.title, '正常书源全链路测试');
+      expect(info.kind, contains('玄幻'));
+      expect(info.tocUrl, 'https://norm.test/toc/77?p=1');
+
+      final chapters = await normExec.getChapterList(normSource, info);
+      expect(chapters.map((c) => c.title).toList(), <String>['第一章', '第二章', '第三章', '第四章']);
+      expect(chapters.first.url, 'https://norm.test/ch/1');
+
+      final content = await normExec.getContent(normSource, info, chapters.first);
+      expect(content, contains('第一页正文。'));
+      expect(content, contains('第二页正文。'));
+
+      // 3. Dynamic JS loginUi + executeLoginAction (java.startBrowser + source.setVariable)
+      String? savedLoginVar;
+      final loginBridge = _FakeWebViewBridge(
+        headlessHtml: '<div id="verified">ok</div>',
+        interactiveHtml: '<html>logged in</html>',
+      );
+      final loginSource = BookSource.parseListFromJson('''
+        {
+          "bookSourceUrl": "https://auth.test",
+          "bookSourceName": "认证多功能源",
+          "loginUrl": "@js:\\nfunction dynLoginUi() {\\n  return JSON.stringify([\\n    {\\"name\\":\\"账号\\",\\"type\\":\\"text\\"},\\n    {\\"name\\":\\"一键认证\\",\\"type\\":\\"button\\",\\"action\\":\\"doAuth()\\"}\\n  ]);\\n}\\nfunction doAuth() {\\n  var u = result['账号'] || '';\\n  source.setVariable(JSON.stringify({user: u, authed: true}));\\n  java.startBrowser('https://auth.test/web', '认证网页');\\n  java.toast('登录成功:' + u);\\n}",
+          "loginUi": "@js:dynLoginUi()",
+          "exploreUrl": "动态功能::/dyn"
+        }
+      ''').single;
+
+      final uaStore = HostUserAgentStore();
+      final authHttp = _CallbackMockHttpClient((req) async {
+        if (req.url == 'https://auth.test/protected') {
+          return const NetworkResponse(
+            statusCode: 503,
+            finalUrl: 'https://auth.test/protected',
+            headers: <String, String>{'cf-mitigated': 'challenge'},
+            body: '<html><title>Just a moment...</title></html>',
+          );
+        }
+        return NetworkResponse(statusCode: 200, finalUrl: req.url, body: '');
+      });
+      final authExec = LocalRuleExecutor(
+        httpClient: authHttp,
+        webViewBridge: loginBridge,
+        userAgentStore: uaStore,
+      );
+
+      final resolvedUi = await authExec.resolveLoginUi(loginSource);
+      expect(resolvedUi.map((e) => e.name).toList(), <String>['账号', '一键认证']);
+
+      final actionRes = await authExec.executeLoginAction(
+        loginSource,
+        'doAuth()',
+        formValues: const <String, String>{'账号': 'alice'},
+        onVariableChanged: (v) => savedLoginVar = v,
+      );
+      expect(actionRes.toasts, contains('登录成功:alice'));
+      expect(savedLoginVar, isNotNull);
+      expect(jsonDecode(savedLoginVar!), <String, Object?>{'user': 'alice', 'authed': true});
+
+      // 4. Verified host uses headless WebView fallback when static GET hits CF 503
+      uaStore.markVerified(Uri.parse('https://auth.test/protected'), 'FakeWebViewUA/1.0');
+      final fallbackSource = BookSource.parseListFromJson('''
+        {
+          "bookSourceUrl": "https://auth.test",
+          "bookSourceName": "已验证回退源",
+          "ruleContent": {"content": "#verified@text"}
+        }
+      ''').single;
+      final fallbackContent = await authExec.getContent(
+        fallbackSource,
+        const Book(
+          id: 'b1',
+          title: 'Book',
+          author: 'A',
+          mediaType: BookMediaType.text,
+          sourceUrl: 'https://auth.test',
+        ),
+        const BookChapter(
+          id: 'c1',
+          bookId: 'b1',
+          index: 0,
+          title: 'C1',
+          url: 'https://auth.test/protected',
+        ),
+      );
+      expect(fallbackContent, 'ok');
+      expect(loginBridge.lastFetchedUrl, 'https://auth.test/protected');
+
+      // 5. QysgResultMapper preserves numeric/JSON IDs and lastChapter fallback
+      const qSource = BookSource(
+        url: 'https://qysg-id.test',
+        name: 'QYSG ID源',
+        qysgHtml: '<html></html>',
+      );
+      final qBooks = QysgResultMapper.parseBookList(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'name': '纯数字ID书',
+            'author': '作者',
+            'bookUrl': '12345',
+            'lastChapter': '第99章',
+          },
+        ]),
+        qSource,
+      );
+      expect(qBooks.single.bookUrl, '12345');
+      expect(qBooks.single.latestChapter, '第99章');
+    });
+
+    test('decodes virtual data:;base64 URLs, rewrites escaped template literals & async if/else, isolates loginInfo, and preserves opaque QYSG links', () async {
+      // 1. Virtual data:;base64 URL -> hexDecodeToString in init -> $.data Map unwrap
+      final encodedPayload = base64Encode(
+        utf8.encode(
+          jsonEncode(<String, Object?>{
+            'data': <String, Object?>{
+              'name': '光遇聚合实测书',
+              'author': '真实作者',
+              'toc_data': <Map<String, Object?>>[
+                <String, Object?>{'title': '第一章 起风', 'url': 'https://data-virt.test/ch/1'},
+              ],
+              'book_info': <String, Object?>{'intro_text': '聚合详情简介'},
+            },
+          }),
+        ),
+      );
+
+      final guardedHttp = _CallbackMockHttpClient((req) async {
+        if (req.url.startsWith('data:')) {
+          fail('data: URL should be decoded locally without HTTP: ${req.url}');
+        }
+        if (req.url == 'https://data-virt.test/meta') {
+          return const NetworkResponse(
+            statusCode: 200,
+            finalUrl: 'https://data-virt.test/meta',
+            body: 'ok',
+          );
+        }
+        if (req.url == 'https://data-virt.test/ch/1') {
+          return const NetworkResponse(
+            statusCode: 200,
+            finalUrl: 'https://data-virt.test/ch/1',
+            body: '<div id="c">虚链章节正文</div>',
+          );
+        }
+        if (req.url == 'https://js-env.test/a') {
+          return const NetworkResponse(
+            statusCode: 200,
+            finalUrl: 'https://js-env.test/a',
+            body: '<html><div id="ok">OK</div></html>',
+          );
+        }
+        return NetworkResponse(statusCode: 404, finalUrl: req.url, body: '');
+      });
+
+      final virtualSource = BookSource.fromLegadoJson(<String, Object?>{
+        'bookSourceUrl': '光遇聚合',
+        'bookSourceName': '🔅光遇聚合回归',
+        'ruleBookInfo': <String, Object?>{
+          'init': r'<js>JSON.parse(java.hexDecodeToString(result))</js>$.data',
+          'name': 'name',
+          'author': 'author',
+          'intro': r'''@js:
+var info = result.book_info;
+if (info) {
+  '详情:' + info.intro_text
+} else {
+  '暂无'
+}
+''',
+          'tocUrl': r'''<js>'data:;base64,' + java.base64Encode(JSON.stringify(result.toc_data))</js>''',
+        },
+        'ruleToc': <String, Object?>{
+          'chapterList': r'''@js:
+var meta = java.ajax('https://data-virt.test/meta');
+java.put('syncMark', meta);
+var list = JSON.parse(java.hexDecodeToString(result));
+if (list && list.length > 0) {
+  list
+} else {
+  []
+}
+''',
+          'chapterName': 'title',
+          'chapterUrl': 'url',
+        },
+        'ruleContent': <String, Object?>{
+          'title': "@js:java.get('syncMark') + ':' + chapter.title\n",
+          'content': '#c@text',
+        },
+      });
+
+      final exec = LocalRuleExecutor(
+        httpClient: guardedHttp,
+        webViewBridge: _FakeWebViewBridge(
+          headlessHtml: '<html><title>BW</title><body>BrowserBody</body></html>',
+          interactiveHtml: 'BrowserBody',
+        ),
+      );
+
+      final book = await exec.getBookInfo(
+        virtualSource,
+        'data:;base64,$encodedPayload',
+      );
+      expect(book.title, '光遇聚合实测书');
+      expect(book.author, '真实作者');
+      expect(book.intro, '详情:聚合详情简介');
+
+      final chapters = await exec.getChapterList(virtualSource, book);
+      expect(chapters, hasLength(1));
+      expect(chapters.single.title, '第一章 起风');
+
+      final content = await exec.getContent(
+        virtualSource,
+        book,
+        chapters.single,
+      );
+      expect(content, contains('虚链章节正文'));
+
+      // 2. jsLib escaped \${...} template literals + async startBrowserAwait + loginInfo/infoMap separation
+      final multiFnSource = BookSource.fromLegadoJson(<String, Object?>{
+        'bookSourceUrl': 'https://js-env.test',
+        'bookSourceName': '模板与环境变量源',
+        'variable': '{"line":"v1"}',
+        'jsLib': r'''
+function renderCfg() {
+  let host = 'v1.host';
+  return `<script>const url = "\${host}";</script><div>${host}</div>`;
+}
+function browserTitle() {
+  return java.startBrowserAwait('https://js-env.test/a', '标题').body();
+}
+''',
+        'loginUrl': r'''@js:
+function dynUi() {
+  source.putLoginInfo(JSON.stringify({email: 'u@test.com'}));
+  return JSON.stringify([{name: '测试', type: 'button', action: 'checkEnv()'}]);
+}
+function checkEnv() {
+  var html = renderCfg();
+  var b = browserTitle();
+  source.setVariable('{"line":"v2"}');
+  java.toast(html + '|' + infoMap['email'] + '|' + source.bookSourceName + '|' + source.getLoginInfo() + '|' + source.getVariable() + '|' + b);
+}
+''',
+        'loginUi': '@js:dynUi()',
+      });
+
+      String? updatedVar;
+      final ui = await exec.resolveLoginUi(multiFnSource);
+      expect(ui.single.name, '测试');
+
+      final actionRes = await exec.executeLoginAction(
+        multiFnSource,
+        'checkEnv()',
+        onVariableChanged: (String v) => updatedVar = v,
+      );
+      expect(updatedVar, '{"line":"v2"}');
+      expect(
+        actionRes.toasts.single,
+        contains(r'<script>const url = "${host}";</script><div>v1.host</div>'),
+      );
+      expect(
+        actionRes.toasts.single,
+        contains('|u@test.com|模板与环境变量源|{"email":"u@test.com"}|{"line":"v2"}|BrowserBody'),
+      );
+
+      // 3. QysgResultMapper opaque path/JSON preservation & htmlToText <style>/<script> stripping
+      const qSource = BookSource(
+        url: 'https://vip.qingtian618.com#光遇聚合',
+        name: '光遇聚合',
+        qysgHtml: '<html></html>',
+      );
+      final mappedBooks = QysgResultMapper.parseBookList(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'name': '聚合小说',
+            'author': '作者A',
+            'bookUrl': '/detail?book_id=99&from=list',
+            'coverUrl': '//cdn.qingtian618.com/c.jpg',
+          },
+        ]),
+        qSource,
+      );
+      expect(mappedBooks.single.bookUrl, '/detail?book_id=99&from=list');
+      expect(mappedBooks.single.coverUrl, 'https://cdn.qingtian618.com/c.jpg');
+
+      final mappedInfo = QysgResultMapper.parseBookInfo(
+        jsonEncode(<String, Object?>{
+          'name': '聚合小说',
+          'tocUrl': '{"bid":99}',
+          'intro': '@html:<style>.red{color:red}</style><script>bad()</script><p>真实简介</p>',
+        }),
+        qSource,
+        '/detail?book_id=99&from=list',
+      );
+      expect(mappedInfo.tocUrl, '{"bid":99}');
+      expect(mappedInfo.intro, isNot(contains('color:red')));
+      expect(mappedInfo.intro, isNot(contains('bad()')));
+      expect(mappedInfo.intro, contains('真实简介'));
+
+      final mappedChapters = QysgResultMapper.parseChapters(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{'name': '第一章', 'chapterId': '{"bid":99,"cid":1}'},
+        ]),
+        'b-99',
+        baseUrl: 'https://vip.qingtian618.com',
+      );
+      expect(mappedChapters.single.url, '{"bid":99,"cid":1}');
+    });
   });
+}
+
+class _CallbackMockHttpClient implements HttpClientPort {
+  _CallbackMockHttpClient(this._handler);
+
+  final Future<NetworkResponse> Function(NetworkRequest request) _handler;
+
+  @override
+  Future<NetworkResponse> send(NetworkRequest request) => _handler(request);
 }
 
 class _DynamicJsMockClient implements HttpClientPort {
@@ -917,6 +1387,8 @@ class _FakeWebViewBridge implements WebViewBridgePort {
     String title = '浏览器验证',
     Map<String, String> headers = const <String, String>{},
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
+    String? initialHtml,
+    Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
   }) async {
     return InteractiveBrowserResult(
       html: interactiveHtml,
@@ -978,6 +1450,18 @@ class _FakeQysgExecutor implements QysgSourceExecutorPort {
 
   @override
   Future<String?> getLoginUrl(BookSource source) async => null;
+
+  @override
+  Future<dynamic> evalJs(BookSource source, String js) async => null;
+
+  @override
+  Future<QysgActionResult> runAction(
+    BookSource source,
+    String js, {
+    Map<String, String> cacheUpdates = const <String, String>{},
+    Map<String, String>? loginInfo,
+  }) async =>
+      const QysgActionResult();
 
   @override
   Future<void> dispose() async {}
