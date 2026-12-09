@@ -1,4 +1,7 @@
-﻿import 'package:core_domain/core_domain.dart';
+﻿import 'dart:async';
+import 'dart:convert';
+
+import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:core_storage/core_storage.dart';
 import 'package:design_system/design_system.dart';
@@ -16,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/legado_app.dart';
 import 'package:reader_app/app/providers.dart';
+import 'package:reader_app/app/webview/interactive_webview_screen.dart';
 import 'package:rule_engine/rule_engine.dart';
 
 class _MockSourceHttpClient implements HttpClientPort {
@@ -907,6 +911,458 @@ void main() {
       expect(find.text('过盾成功书'), findsAtLeastNWidgets(1));
     },
   );
+
+  testWidgets(
+    'Multi-function tabs/loginUi actions, non-CF 403 non-trigger, CF recovery across BookInfo & Reader, and QYSG detail/TOC/reader',
+    (WidgetTester tester) async {
+      final browserOpenedUrls = <String>[];
+      var cfBookCleared = false;
+      var cfChapterCleared = false;
+      final cookieStore = InMemoryCookieStore();
+
+      final multiSource = BookSource.parseListFromJson('''
+        {
+          "bookSourceUrl": "https://multi.mock.test",
+          "bookSourceName": "多功能分组测试源",
+          "enabled": true,
+          "enabledExplore": true,
+          "loginUrl": "@js:function openWeb() { java.startBrowser('https://multi.mock.test/web-login', '网页登录'); java.toast('已打开登录页'); } function pingBtn() { source.setVariable('{\\"vip\\":\\"1\\"}'); java.toast('按钮执行完成'); }",
+          "loginUi": "[{\\"name\\":\\"通行证\\",\\"type\\":\\"text\\"},{\\"name\\":\\"模式\\",\\"type\\":\\"toggle\\",\\"chars\\":[\\"高速\\",\\"兼容\\"]},{\\"name\\":\\"执行按钮\\",\\"type\\":\\"button\\",\\"action\\":\\"pingBtn()\\"},{\\"name\\":\\"呼出网页\\",\\"type\\":\\"button\\",\\"action\\":\\"openWeb()\\"}]",
+          "exploreUrl": "[{\\"title\\":\\"签到按钮\\",\\"type\\":\\"button\\",\\"action\\":\\"https://multi.mock.test/checkin\\"},{\\"title\\":\\"分组一：玄幻\\",\\"url\\":\\"\\"},{\\"title\\":\\"超长分类标题验证不会导致文字溢出\\n副标\\",\\"url\\":\\"/ok-403\\"},{\\"title\\":\\"分类2\\",\\"url\\":\\"/ok\\"},{\\"title\\":\\"分类3\\",\\"url\\":\\"/ok\\"},{\\"title\\":\\"分类4\\",\\"url\\":\\"/ok\\"},{\\"title\\":\\"分类5\\",\\"url\\":\\"/ok\\"},{\\"title\\":\\"分类6\\",\\"url\\":\\"/ok\\"},{\\"title\\":\\"分类7\\",\\"url\\":\\"/ok\\"},{\\"title\\":\\"分类8\\",\\"url\\":\\"/ok\\"},{\\"title\\":\\"分类9\\",\\"url\\":\\"/ok\\"}]",
+          "ruleExplore": {
+            "bookList": ".book",
+            "name": "a@text",
+            "author": ".author@text",
+            "bookUrl": "a@href"
+          },
+          "ruleBookInfo": {
+            "name": "h1@text",
+            "author": ".author@text",
+            "intro": ".intro@text",
+            "tocUrl": "a.toc@href"
+          },
+          "ruleToc": {
+            "chapterList": ".ch a",
+            "chapterName": "text",
+            "chapterUrl": "href"
+          },
+          "ruleContent": {
+            "content": "#body@text"
+          }
+        }
+      ''').single;
+
+      final httpClient = _CallbackHttpClient((req) async {
+        switch (req.url) {
+          case 'https://multi.mock.test/ok-403':
+            return const NetworkResponse(
+              statusCode: 403,
+              finalUrl: 'https://multi.mock.test/ok-403',
+              headers: <String, String>{'server': 'nginx'},
+              body: '<html><title>403 Forbidden</title><body>Access Denied</body></html>',
+            );
+          case 'https://multi.mock.test/ok':
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://multi.mock.test/ok',
+              body:
+                  '<div class="book"><a href="/book/1">测试过盾小说</a><span class="author">测试作者</span></div>',
+            );
+          case 'https://multi.mock.test/book/1':
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://multi.mock.test/book/1',
+              body:
+                  '<h1>测试过盾小说</h1><span class="author">测试作者</span><p class="intro">全链路详细介绍</p><a class="toc" href="/toc/1">目录</a>',
+            );
+          case 'https://multi.mock.test/toc/1':
+            if (!cfBookCleared) {
+              return const NetworkResponse(
+                statusCode: 403,
+                finalUrl: 'https://multi.mock.test/toc/1',
+                headers: <String, String>{'cf-mitigated': 'challenge'},
+                body: '<html><title>Just a moment...</title></html>',
+              );
+            }
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://multi.mock.test/toc/1',
+              body: '<div class="ch"><a href="/ch/1">第1章 初遇</a></div>',
+            );
+          case 'https://multi.mock.test/ch/1':
+            if (!cfChapterCleared) {
+              return const NetworkResponse(
+                statusCode: 403,
+                finalUrl: 'https://multi.mock.test/ch/1',
+                headers: <String, String>{'cf-mitigated': 'challenge'},
+                body: '<html><title>Just a moment...</title></html>',
+              );
+            }
+            return const NetworkResponse(
+              statusCode: 200,
+              finalUrl: 'https://multi.mock.test/ch/1',
+              body: '<div id="body">这里是完整加载出的小说正文内容。</div>',
+            );
+          default:
+            return NetworkResponse(statusCode: 404, finalUrl: req.url, body: '');
+        }
+      });
+
+      final webBridge = _TestWebViewBridge(
+        onOpenBrowser: (url, title) {
+          browserOpenedUrls.add(url);
+          if (url.contains('/toc/1')) {
+            cfBookCleared = true;
+          }
+          if (url.contains('/ch/1')) {
+            cfChapterCleared = true;
+          }
+          return InteractiveBrowserResult(
+            html: '<html>OK</html>',
+            finalUrl: url,
+            completed: true,
+          );
+        },
+      );
+
+      final qysgExecutor = _E2eMockQysgExecutor();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            cookieStoreProvider.overrideWithValue(cookieStore),
+            httpClientProvider.overrideWithValue(httpClient),
+            webViewBridgeProvider.overrideWithValue(webBridge),
+            qysgExecutorProvider.overrideWithValue(qysgExecutor),
+          ],
+          child: const LegadoApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final appCtx = tester.element(find.byType(LegadoApp));
+      final container = ProviderScope.containerOf(appCtx);
+      await container.read(bookSourceRepositoryProvider).upsertSource(multiSource);
+      await container.read(sourcesProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+
+      // Switch to Discover tab
+      await tester.tap(find.text('发现'));
+      await tester.pumpAndSettle();
+
+      // Non-CF 403 on first tab must NOT trigger WebView verification!
+      expect(browserOpenedUrls, isEmpty);
+      expect(find.text('打开 WebView 验证'), findsNothing);
+      expect(find.text('签到按钮'), findsOneWidget);
+      expect(find.text('全部 (9)'), findsOneWidget);
+
+      // Tap interactive explore action button -> opens webview
+      await tester.tap(find.text('签到按钮'));
+      await tester.pumpAndSettle();
+      expect(browserOpenedUrls, contains('https://multi.mock.test/checkin'));
+
+      // Open 发现页管理 -> tap login button calling JS & opening webview
+      await tester.tap(find.byTooltip('发现页管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('执行按钮'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('按钮执行完成'), findsOneWidget);
+      await tester.tap(find.text('呼出网页'));
+      await tester.pumpAndSettle();
+      expect(
+        browserOpenedUrls,
+        contains('https://multi.mock.test/web-login'),
+      );
+      await tester.tap(find.text('保存并刷新'));
+      await tester.pumpAndSettle();
+
+      // Switch to 分类2 -> gets book -> tap book -> BookInfo handles CF on TOC and recovers!
+      await tester.tap(find.text('分类2'));
+      await tester.pumpAndSettle();
+      expect(find.text('测试过盾小说'), findsAtLeastNWidgets(1));
+
+      await tester.tap(find.text('测试过盾小说').first);
+      await tester.pumpAndSettle();
+      expect(
+        browserOpenedUrls.any((u) => u.contains('/toc/1')),
+        isTrue,
+      );
+      expect(find.text('全链路详细介绍'), findsOneWidget);
+      expect(find.text('目录 (1)'), findsOneWidget);
+
+      // Tap 开始阅读 -> opens ReaderScreen -> auto-verifies CF on chapter & loads body!
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+      expect(
+        browserOpenedUrls.any((u) => u.contains('/ch/1')),
+        isTrue,
+      );
+      expect(find.textContaining('第1章 初遇'), findsAtLeastNWidgets(1));
+      expect(
+        find.textContaining('这里是完整加载出的小说正文内容'),
+        findsAtLeastNWidgets(1),
+      );
+
+      // Navigate back to Discover and verify QYSG full detail/TOC/reader flow
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      const qysgSource = BookSource(
+        url: 'https://qysg.mock.test',
+        name: '轻悦完整测试源',
+        format: BookSourceFormat.qysg,
+        qysgHtml: '<html></html>',
+        enabled: true,
+        enabledExplore: true,
+        searchUrl: 'qysg://search',
+        exploreUrl: 'qysg://explore',
+      );
+      await container.read(bookSourceRepositoryProvider).upsertSource(qysgSource);
+      await container.read(sourcesProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+
+      if (find.text('多功能分组测试源').evaluate().isNotEmpty) {
+        await tester.tap(find.text('多功能分组测试源'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('轻悦完整测试源'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('轻悦完整测试源'), findsAtLeastNWidgets(1));
+
+      expect(find.text('轻悦榜单'), findsOneWidget);
+      expect(find.text('轻悦完整书'), findsAtLeastNWidgets(1));
+      await tester.tap(find.text('轻悦完整书').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('轻悦简介'), findsOneWidget);
+      expect(find.text('目录 (1)'), findsOneWidget);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('第1章 轻悦启程'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('轻悦正文实测内容'), findsAtLeastNWidgets(1));
+    },
+  );
+
+  testWidgets(
+    'QYSG type:1 section headers, select control pill, and dynamic loginUi divider render properly',
+    (WidgetTester tester) async {
+      final recordedActions = <String>[];
+      final qysgSource = BookSource.parseSources(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'bookSourceName': '真实语法轻悦源',
+            'bookSourceUrl': 'https://qysg-syntax.test/',
+            'html': '<html><script>function getfinds(){return "[]";} function find(u,p){return "[]";} function search(k,p){return "[]";} function getloginurl(){return "[]";}</script></html>',
+          },
+        ]),
+      ).single.copyWith(enabled: true, enabledExplore: true);
+
+      final executor = _CallbackQysgExecutor(
+        onGetFinds: (_) async => const <ExploreKind>[
+          ExploreKind(
+            title: '线路',
+            url: '主线',
+            type: 2,
+            kindType: 'select',
+            chars: <String>['主线', '备用'],
+            defaultValue: '主线',
+            action: 'switchLine()',
+          ),
+          ExploreKind(title: '玄幻', url: '', type: 1),
+          ExploreKind(title: '玄幻奇幻', url: '/xuanhuan'),
+          ExploreKind(title: '都市', url: '', type: 1),
+          ExploreKind(title: '都市言情', url: '/dushi'),
+          ExploreKind(title: '仙侠', url: '', type: 1),
+          ExploreKind(title: '仙侠修真', url: '/xianxia'),
+          ExploreKind(title: '科幻', url: '', type: 1),
+          ExploreKind(title: '科幻未来', url: '/kehuan'),
+          ExploreKind(title: '历史', url: '', type: 1),
+          ExploreKind(title: '历史军事', url: '/lishi'),
+          ExploreKind(title: '游戏', url: '', type: 1),
+          ExploreKind(title: '游戏竞技', url: '/youxi'),
+          ExploreKind(title: '悬疑', url: '', type: 1),
+          ExploreKind(title: '悬疑灵异', url: '/xuanyi'),
+        ],
+        onFind: (_, url, {int page = 1}) async => <SearchResultItem>[
+          SearchResultItem(
+            title: '分类书籍($url)',
+            author: '作者',
+            bookUrl: '/detail?id=1',
+            sourceUrl: qysgSource.url,
+          ),
+        ],
+        onGetLoginUrl: (_) async => jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'name': '===下方为备用设置方案===',
+            'type': 'button',
+            'action': '',
+          },
+          <String, Object?>{
+            'name': '一键切换',
+            'type': 'button',
+            'action': 'switchLine()',
+          },
+        ]),
+        onRunAction: (_, js, {Map<String, String> cacheUpdates = const <String, String>{}, Map<String, String>? loginInfo}) async {
+          recordedActions.add('$js:${cacheUpdates.values.join(',')}');
+          return const QysgActionResult(
+            refreshExplore: true,
+            toasts: <String>['已切换'],
+          );
+        },
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            qysgExecutorProvider.overrideWithValue(executor),
+          ],
+          child: const LegadoApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final appCtx = tester.element(find.byType(LegadoApp));
+      final container = ProviderScope.containerOf(appCtx);
+      await container.read(bookSourceRepositoryProvider).upsertSource(qysgSource);
+      await container.read(sourcesProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('发现'));
+      await tester.pumpAndSettle();
+
+      // Primary groups rendered for type:1 empty-URL headers, not treated as WebView buttons
+      expect(find.text('全部 (7)'), findsOneWidget);
+      expect(find.text('玄幻'), findsAtLeastNWidgets(1));
+      expect(find.text('都市'), findsAtLeastNWidgets(1));
+      expect(find.text('线路: 主线'), findsOneWidget);
+
+      // Tap select control pill -> choose 备用 -> invokes runAction
+      await tester.tap(find.text('线路: 主线'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择 线路'), findsOneWidget);
+      await tester.tap(find.text('备用'));
+      await tester.pumpAndSettle();
+      expect(recordedActions, isNotEmpty);
+
+      // Open 发现页管理 -> dynamic QYSG loginUi divider renders & action executes
+      await tester.tap(find.byTooltip('发现页管理'));
+      await tester.pumpAndSettle();
+      expect(find.text('===下方为备用设置方案==='), findsOneWidget);
+      await tester.tap(find.text('一键切换'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('已切换'), findsAtLeastNWidgets(1));
+    },
+  );
+
+  test('InteractiveWebViewScreen.sanitizeWebViewRequestHeaders strips response/forbidden headers', () {
+    final cleaned = InteractiveWebViewScreen.sanitizeWebViewRequestHeaders(
+      <String, String>{
+        'Referer': 'https://www.banzhu11111111.net/',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'X-Requested-With': 'com.android.browser',
+        'cf-mitigated': 'challenge',
+        'cf-ray': '12345abc',
+        'server': 'cloudflare',
+        'content-type': 'text/html; charset=UTF-8',
+        'set-cookie': 'cf_clearance=abc',
+        'cookie': 'a=1',
+        'User-Agent': 'CustomUA/1.0',
+        'X-Cache': 'HIT',
+        'X-Bad-Header': 'bad\r\nvalue',
+        '': 'empty-key',
+      },
+    );
+    expect(cleaned, <String, String>{
+      'Referer': 'https://www.banzhu11111111.net/',
+      'Accept-Language': 'zh-CN,zh;q=0.9',
+      'X-Requested-With': 'com.android.browser',
+    });
+  });
+}
+
+class _E2eMockQysgExecutor implements QysgSourceExecutorPort {
+  @override
+  Future<List<ExploreKind>> getFinds(BookSource source) async =>
+      const <ExploreKind>[
+        ExploreKind(title: '轻悦榜单', url: 'https://qysg.mock.test/top'),
+      ];
+
+  @override
+  Future<List<SearchResultItem>> find(
+    BookSource source,
+    String url, {
+    int page = 1,
+  }) async =>
+      <SearchResultItem>[
+        SearchResultItem(
+          title: '轻悦完整书',
+          author: '轻悦作者',
+          bookUrl: 'https://qysg.mock.test/book/1',
+          sourceUrl: source.url,
+        ),
+      ];
+
+  @override
+  Future<List<SearchResultItem>> search(
+    BookSource source,
+    String keyword, {
+    int page = 1,
+  }) =>
+      find(source, '', page: page);
+
+  @override
+  Future<Book> getBookInfo(BookSource source, String bookUrl) async => Book(
+        id: 'qysg-e2e-1',
+        title: '轻悦完整书',
+        author: '轻悦作者',
+        mediaType: BookMediaType.text,
+        intro: '轻悦简介',
+        bookUrl: bookUrl,
+        tocUrl: bookUrl,
+        sourceUrl: source.url,
+      );
+
+  @override
+  Future<List<BookChapter>> getChapterList(BookSource source, Book book) async =>
+      <BookChapter>[
+        BookChapter(
+          id: 'q-c1',
+          bookId: book.id,
+          index: 0,
+          title: '第1章 轻悦启程',
+          url: 'https://qysg.mock.test/ch/1',
+        ),
+      ];
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter,
+  ) async =>
+      '轻悦正文实测内容';
+
+  @override
+  Future<String?> getLoginUrl(BookSource source) async =>
+      'https://qysg.mock.test/login';
+
+  @override
+  Future<dynamic> evalJs(BookSource source, String js) async => 'ok';
+
+  @override
+  Future<QysgActionResult> runAction(
+    BookSource source,
+    String js, {
+    Map<String, String> cacheUpdates = const <String, String>{},
+    Map<String, String>? loginInfo,
+  }) async =>
+      const QysgActionResult();
+
+  @override
+  Future<void> dispose() async {}
 }
 
 class _CallbackHttpClient implements HttpClientPort {
@@ -948,6 +1404,8 @@ class _TestWebViewBridge implements WebViewBridgePort {
     String title = '浏览器验证',
     Map<String, String> headers = const <String, String>{},
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
+    String? initialHtml,
+    Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
   }) async {
     return onOpenBrowser(url, title);
   }
@@ -1007,6 +1465,105 @@ class _MockQysgExecutor implements QysgSourceExecutorPort {
 
   @override
   Future<String?> getLoginUrl(BookSource source) async => null;
+
+  @override
+  Future<dynamic> evalJs(BookSource source, String js) async => null;
+
+  @override
+  Future<QysgActionResult> runAction(
+    BookSource source,
+    String js, {
+    Map<String, String> cacheUpdates = const <String, String>{},
+    Map<String, String>? loginInfo,
+  }) async =>
+      const QysgActionResult();
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _CallbackQysgExecutor implements QysgSourceExecutorPort {
+  _CallbackQysgExecutor({
+    required this.onGetFinds,
+    required this.onFind,
+    required this.onGetLoginUrl,
+    required this.onRunAction,
+  });
+
+  final Future<List<ExploreKind>> Function(BookSource source) onGetFinds;
+  final Future<List<SearchResultItem>> Function(
+    BookSource source,
+    String url, {
+    int page,
+  }) onFind;
+  final Future<String?> Function(BookSource source) onGetLoginUrl;
+  final Future<QysgActionResult> Function(
+    BookSource source,
+    String js, {
+    Map<String, String> cacheUpdates,
+    Map<String, String>? loginInfo,
+  }) onRunAction;
+
+  @override
+  Future<List<ExploreKind>> getFinds(BookSource source) => onGetFinds(source);
+
+  @override
+  Future<List<SearchResultItem>> find(
+    BookSource source,
+    String url, {
+    int page = 1,
+  }) =>
+      onFind(source, url, page: page);
+
+  @override
+  Future<List<SearchResultItem>> search(
+    BookSource source,
+    String keyword, {
+    int page = 1,
+  }) async =>
+      const <SearchResultItem>[];
+
+  @override
+  Future<Book> getBookInfo(BookSource source, String bookUrl) async => Book(
+        id: 'cb-book',
+        title: '回调测试书',
+        author: '作者',
+        mediaType: BookMediaType.text,
+        bookUrl: bookUrl,
+        sourceUrl: source.url,
+      );
+
+  @override
+  Future<List<BookChapter>> getChapterList(BookSource source, Book book) async =>
+      const <BookChapter>[];
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter,
+  ) async =>
+      '';
+
+  @override
+  Future<String?> getLoginUrl(BookSource source) => onGetLoginUrl(source);
+
+  @override
+  Future<dynamic> evalJs(BookSource source, String js) async => null;
+
+  @override
+  Future<QysgActionResult> runAction(
+    BookSource source,
+    String js, {
+    Map<String, String> cacheUpdates = const <String, String>{},
+    Map<String, String>? loginInfo,
+  }) =>
+      onRunAction(
+        source,
+        js,
+        cacheUpdates: cacheUpdates,
+        loginInfo: loginInfo,
+      );
 
   @override
   Future<void> dispose() async {}

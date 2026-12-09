@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
+import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,6 +36,10 @@ class BookInfoScreen extends StatefulWidget {
     this.onAddToBookshelf,
     this.onRemoveFromBookshelf,
     this.onStartReading,
+    this.onVerifyInWebView,
+    this.initialError,
+    this.initialChallengeUrl,
+    this.initialChallengeHeaders = const <String, String>{},
     this.autoOpenChangeSource = false,
   });
 
@@ -59,6 +64,14 @@ class BookInfoScreen extends StatefulWidget {
     List<BookChapter> chapters, {
     int? chapterIndex,
   })? onStartReading;
+  final Future<bool> Function(
+    String url,
+    String title,
+    Map<String, String> headers,
+  )? onVerifyInWebView;
+  final String? initialError;
+  final String? initialChallengeUrl;
+  final Map<String, String> initialChallengeHeaders;
   final bool autoOpenChangeSource;
 
   @override
@@ -71,7 +84,11 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
   late bool _inBookshelf;
   int _selectedTab = 0; // 0: 简介, 1: 目录
   bool _loadingDetail = false;
+  bool _verifyingWebView = false;
   bool _busyAction = false;
+  String? _errorText;
+  String? _challengeUrl;
+  Map<String, String> _challengeHeaders = const <String, String>{};
 
   @override
   void initState() {
@@ -79,8 +96,20 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
     _book = widget.initialBook;
     _chapters = widget.initialChapters;
     _inBookshelf = widget.isInBookshelf;
-    if (!widget.initialBook.isLocal &&
+    _errorText = widget.initialError;
+    _challengeUrl = widget.initialChallengeUrl;
+    _challengeHeaders = widget.initialChallengeHeaders;
+
+    if (_challengeUrl != null && widget.onVerifyInWebView != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_verifyAndRefresh());
+        }
+      });
+    } else if (!widget.initialBook.isLocal &&
         _chapters.isEmpty &&
+        _errorText == null &&
+        _challengeUrl == null &&
         widget.onRefreshDetail != null) {
       unawaited(_refresh());
     }
@@ -93,12 +122,42 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
     }
   }
 
-  Future<void> _refresh() async {
+  Future<void> _verifyAndRefresh() async {
+    final verifier = widget.onVerifyInWebView;
+    final url = _challengeUrl;
+    if (verifier == null || url == null || _verifyingWebView) {
+      return;
+    }
+    _verifyingWebView = true;
+    try {
+      final verified = await verifier(
+        url,
+        '${_book.title} - 人机验证',
+        _challengeHeaders,
+      );
+      if (verified && mounted) {
+        setState(() {
+          _challengeUrl = null;
+          _errorText = null;
+        });
+        await _refresh(allowAutoVerify: false);
+      }
+    } finally {
+      _verifyingWebView = false;
+    }
+  }
+
+  Future<void> _refresh({bool allowAutoVerify = true}) async {
     final handler = widget.onRefreshDetail;
     if (handler == null || _loadingDetail) {
       return;
     }
-    setState(() => _loadingDetail = true);
+    setState(() {
+      _loadingDetail = true;
+      _errorText = null;
+      _challengeUrl = null;
+      _challengeHeaders = const <String, String>{};
+    });
     try {
       final refreshed = await handler(_book);
       if (!mounted) {
@@ -107,11 +166,27 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
       setState(() {
         _book = refreshed.book;
         _chapters = refreshed.chapters;
+        _errorText = null;
+        _challengeUrl = null;
       });
+    } on AntiBotChallengeException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loadingDetail = false;
+        _challengeUrl = error.challengeUrl;
+        _challengeHeaders = error.headers;
+        _errorText = error.message;
+      });
+      if (allowAutoVerify && widget.onVerifyInWebView != null) {
+        await _verifyAndRefresh();
+      }
     } catch (error) {
       if (!mounted) {
         return;
       }
+      setState(() => _errorText = '刷新详情失败: $error');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
@@ -485,6 +560,46 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
+                    if (_errorText != null) ...<Widget>[
+                      FloatingCard(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              _errorText!,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: <Widget>[
+                                if (_challengeUrl != null &&
+                                    widget.onVerifyInWebView != null)
+                                  MinimalPill(
+                                    label: '打开 WebView 验证',
+                                    icon: Icons.verified_user_outlined,
+                                    selected: true,
+                                    onTap: _verifyingWebView
+                                        ? null
+                                        : () => unawaited(_verifyAndRefresh()),
+                                  ),
+                                MinimalPill(
+                                  label: '重试',
+                                  selected: _challengeUrl == null ||
+                                      widget.onVerifyInWebView == null,
+                                  onTap: _loadingDetail
+                                      ? null
+                                      : () => unawaited(_refresh()),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
                     // Bottom detail tabs (简介 / 目录)
                     FloatingCard(
                       padding: const EdgeInsets.all(14),
@@ -527,7 +642,11 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 16),
                               child: Text(
-                                _loadingDetail ? '正在加载目录...' : '暂无目录数据',
+                                _loadingDetail
+                                    ? '正在加载目录...'
+                                    : (_errorText != null
+                                        ? '目录加载失败，请点击上方重试或完成验证'
+                                        : '暂无目录数据'),
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                             ),

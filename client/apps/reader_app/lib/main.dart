@@ -1,4 +1,6 @@
-﻿import 'package:core_storage/core_storage.dart';
+﻿import 'dart:convert';
+
+import 'package:core_storage/core_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -34,6 +36,24 @@ Future<void> main() async {
   final replaceRules = await replaceRuleRepo.listRules();
   final allBookmarks = await bookmarkRepo.listAllBookmarks();
   final settings = await settingsRepo.load();
+  var initialHostUserAgents = const <String, Object?>{};
+  try {
+    final kvRows = database.raw.select(
+      "SELECT value FROM app_kv WHERE key = 'host_user_agents' LIMIT 1;",
+    );
+    if (kvRows.isNotEmpty) {
+      final raw = kvRows.first['value'] as String?;
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          initialHostUserAgents = <String, Object?>{
+            for (final entry in decoded.entries)
+              if (entry.key is String) entry.key as String: entry.value,
+          };
+        }
+      }
+    }
+  } catch (_) {}
 
   runApp(
     ProviderScope(
@@ -59,6 +79,7 @@ Future<void> main() async {
         initialReplaceRulesProvider.overrideWithValue(replaceRules),
         initialAllBookmarksProvider.overrideWithValue(allBookmarks),
         initialSettingsProvider.overrideWithValue(settings),
+        initialHostUserAgentsProvider.overrideWithValue(initialHostUserAgents),
       ],
       child: const LegadoApp(),
     ),

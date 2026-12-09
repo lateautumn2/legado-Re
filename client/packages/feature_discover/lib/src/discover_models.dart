@@ -33,3 +33,21 @@ class AggregatedSearchBook {
   final DiscoverSearchBook primary;
   final List<DiscoverSearchBook> candidates;
 }
+
+class DiscoverActionFeedback {
+  const DiscoverActionFeedback({
+    this.updatedVariable,
+    this.updatedUiData,
+    this.refreshUi = false,
+    this.refreshExplore = false,
+    this.toasts = const <String>[],
+    this.message,
+  });
+
+  final String? updatedVariable;
+  final Map<String, String>? updatedUiData;
+  final bool refreshUi;
+  final bool refreshExplore;
+  final List<String> toasts;
+  final String? message;
+}

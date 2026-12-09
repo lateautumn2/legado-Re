@@ -9,6 +9,7 @@ environment:
 
 dependencies:
   core_domain: ^0.1.0
+  core_network: ^0.1.0
   design_system: ^0.1.0
   flutter:
     sdk: flutter

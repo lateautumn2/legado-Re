@@ -466,11 +466,38 @@ class _AddressInfoRow extends StatelessWidget {
   }
 }
 
+class ReaderLoginActionFeedback {
+  const ReaderLoginActionFeedback({
+    this.updatedVariable,
+    this.updatedUiData,
+    this.refreshUi = false,
+    this.toasts = const <String>[],
+    this.message,
+  });
+
+  final String? updatedVariable;
+  final Map<String, String>? updatedUiData;
+  final bool refreshUi;
+  final List<String> toasts;
+  final String? message;
+}
+
 Future<void> showReaderSourceLoginUiSheet({
   required BuildContext context,
   required BookSource source,
   required List<RowUiItem> fields,
   required Future<void> Function(String variableJson) onSaveVariables,
+  String? webLoginUrl,
+  Future<bool> Function(
+    String url,
+    String title,
+    Map<String, String> headers,
+  )? onOpenWebUrl,
+  Future<ReaderLoginActionFeedback> Function(
+    String action,
+    Map<String, String> formValues,
+  )? onExecuteAction,
+  Future<List<RowUiItem>> Function()? onRefreshFields,
 }) {
   return showFloatingSheet<void>(
     context: context,
@@ -479,6 +506,10 @@ Future<void> showReaderSourceLoginUiSheet({
       source: source,
       fields: fields,
       onSaveVariables: onSaveVariables,
+      webLoginUrl: webLoginUrl,
+      onOpenWebUrl: onOpenWebUrl,
+      onExecuteAction: onExecuteAction,
+      onRefreshFields: onRefreshFields,
     ),
   );
 }
@@ -488,11 +519,26 @@ class _SourceLoginUiSheetBody extends StatefulWidget {
     required this.source,
     required this.fields,
     required this.onSaveVariables,
+    this.webLoginUrl,
+    this.onOpenWebUrl,
+    this.onExecuteAction,
+    this.onRefreshFields,
   });
 
   final BookSource source;
   final List<RowUiItem> fields;
   final Future<void> Function(String variableJson) onSaveVariables;
+  final String? webLoginUrl;
+  final Future<bool> Function(
+    String url,
+    String title,
+    Map<String, String> headers,
+  )? onOpenWebUrl;
+  final Future<ReaderLoginActionFeedback> Function(
+    String action,
+    Map<String, String> formValues,
+  )? onExecuteAction;
+  final Future<List<RowUiItem>> Function()? onRefreshFields;
 
   @override
   State<_SourceLoginUiSheetBody> createState() =>
@@ -500,29 +546,146 @@ class _SourceLoginUiSheetBody extends StatefulWidget {
 }
 
 class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
-  late final Map<String, String> _existingMap;
-  late final Map<String, TextEditingController> _controllers;
+  final Map<String, String> _existingMap = <String, String>{};
+  final Map<String, TextEditingController> _controllers =
+      <String, TextEditingController>{};
+  final Map<String, String> _selectedChoices = <String, String>{};
+  late List<RowUiItem> _fields;
+  bool _runningAction = false;
+  bool _saving = false;
+  String? _statusText;
 
   @override
   void initState() {
     super.initState();
-    final existingMap = <String, String>{};
-    if (widget.source.variable.trim().startsWith('{')) {
+    _fields = widget.fields;
+    _loadExistingMap(widget.source.variable);
+    _syncControls(_fields);
+  }
+
+  void _loadExistingMap(String raw) {
+    _existingMap.clear();
+    if (raw.trim().startsWith('{')) {
       try {
-        final decoded = jsonDecode(widget.source.variable);
+        final decoded = jsonDecode(raw);
         if (decoded is Map) {
           for (final entry in decoded.entries) {
-            existingMap[entry.key.toString()] = entry.value?.toString() ?? '';
+            _existingMap[entry.key.toString()] =
+                entry.value?.toString() ?? '';
           }
         }
       } catch (_) {}
     }
-    _existingMap = existingMap;
-    _controllers = <String, TextEditingController>{
-      for (final item in widget.fields)
-        if (item.type != 'button')
-          item.name: TextEditingController(text: _existingMap[item.name] ?? ''),
-    };
+  }
+
+  void _syncControls(List<RowUiItem> fields) {
+    for (final item in fields) {
+      final type = item.type.toLowerCase();
+      if (type == 'button') {
+        continue;
+      }
+      final savedVal = _existingMap[item.name];
+      if (type == 'toggle' || type == 'select') {
+        final fallback = item.defaultValue ??
+            (item.chars.isNotEmpty
+                ? item.chars.first
+                : (type == 'toggle' ? '开' : ''));
+        _selectedChoices.putIfAbsent(item.name, () => savedVal ?? fallback);
+      } else {
+        final existing = _controllers[item.name];
+        if (existing == null) {
+          _controllers[item.name] = TextEditingController(
+            text: savedVal ?? item.defaultValue ?? '',
+          );
+        } else if (savedVal != null && existing.text.isEmpty) {
+          existing.text = savedVal;
+        }
+      }
+    }
+  }
+
+  Map<String, String> _collectFormValues() {
+    final values = <String, String>{};
+    for (final entry in _controllers.entries) {
+      values[entry.key] = entry.value.text;
+    }
+    for (final entry in _selectedChoices.entries) {
+      values[entry.key] = entry.value;
+    }
+    return values;
+  }
+
+  Future<void> _handleButtonTap(RowUiItem btn) async {
+    final action = btn.action?.trim() ?? '';
+    if (!action.startsWith('@js') &&
+        !action.startsWith('<js>') &&
+        (action.startsWith('http://') || action.startsWith('https://')) &&
+        widget.onOpenWebUrl != null) {
+      await widget.onOpenWebUrl!(
+        action,
+        '${widget.source.name} · ${btn.name}',
+        const <String, String>{},
+      );
+      return;
+    }
+
+    final executor = widget.onExecuteAction;
+    if (executor == null) {
+      setState(() => _statusText = '已点击「${btn.name}」');
+      return;
+    }
+    setState(() {
+      _runningAction = true;
+      _statusText = null;
+    });
+    try {
+      final feedback = await executor(action, _collectFormValues());
+      if (!mounted) {
+        return;
+      }
+      if (feedback.updatedVariable != null) {
+        _loadExistingMap(feedback.updatedVariable!);
+      }
+      if (feedback.updatedUiData != null) {
+        for (final entry in feedback.updatedUiData!.entries) {
+          if (_controllers.containsKey(entry.key)) {
+            _controllers[entry.key]!.text = entry.value;
+          } else {
+            _selectedChoices[entry.key] = entry.value;
+          }
+        }
+      }
+      List<RowUiItem>? refreshedFields;
+      if (feedback.refreshUi && widget.onRefreshFields != null) {
+        try {
+          refreshedFields = await widget.onRefreshFields!();
+        } catch (_) {}
+      }
+      if (!mounted) {
+        return;
+      }
+      final toast = feedback.toasts.isNotEmpty
+          ? feedback.toasts.last
+          : feedback.message;
+      setState(() {
+        _runningAction = false;
+        if (refreshedFields != null) {
+          _fields = refreshedFields;
+          _syncControls(_fields);
+        }
+        _statusText = (toast != null && toast.trim().isNotEmpty)
+            ? toast.trim()
+            : '已执行「${btn.name}」';
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _runningAction = false;
+        _statusText = '执行「${btn.name}」失败: $error';
+      });
+    }
   }
 
   @override
@@ -536,58 +699,165 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        for (final item in widget.fields)
-          if (item.type != 'button') ...<Widget>[
-            Text(
-              item.name,
-              style: TextStyle(
-                color: tokens.inkSecondary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _controllers[item.name],
-              obscureText: item.type == 'password',
-              decoration: InputDecoration(
-                hintText: '请输入${item.name}',
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+    final buttonItems = _fields
+        .where((item) => item.type.toLowerCase() == 'button')
+        .toList(growable: false);
+    final controlItems = _fields
+        .where((item) => item.type.toLowerCase() != 'button')
+        .toList(growable: false);
+    final hasWebUrl = widget.webLoginUrl != null &&
+        widget.webLoginUrl!.trim().startsWith('http') &&
+        widget.onOpenWebUrl != null;
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 460),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            MinimalPill(
-              label: '取消',
-              onTap: () => Navigator.of(context).pop(),
-            ),
-            const SizedBox(width: 8),
-            MinimalPill(
-              label: '保存登录信息',
-              selected: true,
-              onTap: () async {
-                final nextMap = <String, String>{
-                  ..._existingMap,
-                  for (final entry in _controllers.entries)
-                    entry.key: entry.value.text,
-                };
-                await widget.onSaveVariables(jsonEncode(nextMap));
-                if (mounted) {
-                  Navigator.of(context).pop();
-                }
-              },
+            if (buttonItems.isNotEmpty) ...<Widget>[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: buttonItems
+                    .map(
+                      (btn) => MinimalPill(
+                        label: btn.name,
+                        onTap: (_saving || _runningAction)
+                            ? null
+                            : () => unawaited(_handleButtonTap(btn)),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+              const SizedBox(height: 12),
+            ],
+            for (final item in controlItems) ...<Widget>[
+              Text(
+                item.name,
+                style: TextStyle(
+                  color: tokens.inkSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (item.type.toLowerCase() == 'toggle')
+                Builder(
+                  builder: (context) {
+                    final options = item.chars.isNotEmpty
+                        ? item.chars
+                        : const <String>['开', '关'];
+                    final current =
+                        _selectedChoices[item.name] ?? options.first;
+                    return Align(
+                      alignment: Alignment.centerLeft,
+                      child: MinimalPill(
+                        label: '$current (点击切换)',
+                        selected: true,
+                        onTap: () {
+                          final idx = options.indexOf(current);
+                          final next = options[(idx + 1) % options.length];
+                          setState(() => _selectedChoices[item.name] = next);
+                        },
+                      ),
+                    );
+                  },
+                )
+              else if (item.type.toLowerCase() == 'select')
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    for (final opt in item.chars)
+                      MinimalPill(
+                        label: opt,
+                        selected: _selectedChoices[item.name] == opt,
+                        onTap: () =>
+                            setState(() => _selectedChoices[item.name] = opt),
+                      ),
+                  ],
+                )
+              else
+                TextField(
+                  controller: _controllers[item.name],
+                  obscureText: item.type.toLowerCase() == 'password',
+                  decoration: InputDecoration(
+                    hintText: '请输入${item.name}',
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              const SizedBox(height: 12),
+            ],
+            if (_statusText != null) ...<Widget>[
+              Text(
+                _statusText!,
+                style: TextStyle(
+                  color: tokens.accent,
+                  fontSize: 12.5,
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              children: <Widget>[
+                if (hasWebUrl)
+                  MinimalPill(
+                    label: '网页登录',
+                    icon: Icons.public_outlined,
+                    onTap: (_saving || _runningAction)
+                        ? null
+                        : () => unawaited(
+                              widget.onOpenWebUrl!(
+                                widget.webLoginUrl!.trim(),
+                                '${widget.source.name} 登录',
+                                const <String, String>{},
+                              ),
+                            ),
+                  ),
+                MinimalPill(
+                  label: '取消',
+                  onTap: _saving ? null : () => Navigator.of(context).pop(),
+                ),
+                MinimalPill(
+                  label: _saving ? '保存中...' : '保存登录信息',
+                  selected: true,
+                  onTap: (_saving || _runningAction)
+                      ? null
+                      : () async {
+                          setState(() => _saving = true);
+                          try {
+                            final nextMap = <String, String>{
+                              ..._existingMap,
+                              for (final entry in _controllers.entries)
+                                entry.key: entry.value.text,
+                              for (final entry in _selectedChoices.entries)
+                                entry.key: entry.value,
+                            };
+                            await widget.onSaveVariables(jsonEncode(nextMap));
+                            if (context.mounted) {
+                              Navigator.of(context).pop();
+                            }
+                          } catch (error) {
+                            if (mounted) {
+                              setState(() {
+                                _saving = false;
+                                _statusText = '保存失败: $error';
+                              });
+                            }
+                          }
+                        },
+                ),
+              ],
             ),
           ],
         ),
-      ],
+      ),
     );
   }
 }

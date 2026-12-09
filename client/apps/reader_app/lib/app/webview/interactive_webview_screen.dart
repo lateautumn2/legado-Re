@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
@@ -14,6 +15,8 @@ class InteractiveWebViewScreen extends StatefulWidget {
     this.cookieStore,
     this.userAgentStore,
     this.defaultUserAgent = DioHttpClient.defaultUserAgent,
+    this.initialHtml,
+    this.customJsHandlers,
     this.shouldOverrideUrlLoading,
   });
 
@@ -23,7 +26,48 @@ class InteractiveWebViewScreen extends StatefulWidget {
   final CookieStorePort? cookieStore;
   final HostUserAgentStore? userAgentStore;
   final String defaultUserAgent;
+  final String? initialHtml;
+  final Map<String, FutureOr<dynamic> Function(List<dynamic>)>?
+      customJsHandlers;
   final Future<bool> Function(String url)? shouldOverrideUrlLoading;
+
+  static const Set<String> _safeRequestHeaderNames = <String>{
+    'referer',
+    'accept-language',
+    'authorization',
+    'origin',
+  };
+
+  /// Keeps only safe top-level navigation request headers for Chromium `URLRequest`.
+  /// Strips HTTP response headers (e.g. `cf-*`, `server`, `set-cookie`) and
+  /// forbidden request headers that trigger `net::ERR_INVALID_ARGUMENT`.
+  static Map<String, String> sanitizeWebViewRequestHeaders(
+    Map<String, String> raw,
+  ) {
+    if (raw.isEmpty) {
+      return const <String, String>{};
+    }
+    final sanitized = <String, String>{};
+    for (final entry in raw.entries) {
+      final key = entry.key.trim();
+      final val = entry.value.trim();
+      if (key.isEmpty ||
+          val.isEmpty ||
+          _hasHeaderControlChars(key) ||
+          _hasHeaderControlChars(val)) {
+        continue;
+      }
+      final lower = key.toLowerCase();
+      if (_safeRequestHeaderNames.contains(lower) ||
+          (lower.startsWith('x-') && !lower.startsWith('x-cache'))) {
+        sanitized[key] = val;
+      }
+    }
+    return sanitized;
+  }
+
+  static bool _hasHeaderControlChars(String s) =>
+      s.contains('\r') || s.contains('\n') || s.contains('\u0000');
 
   @override
   State<InteractiveWebViewScreen> createState() =>
@@ -34,10 +78,58 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
   InAppWebViewController? _controller;
   double _progress = 0.0;
   late String _currentUrl = DioHttpClient.normalizeUrlScheme(widget.url);
+  late final String? _inlineHtml =
+      _decodeInlineHtml(widget.url, widget.initialHtml);
   bool _finishing = false;
   bool _initialLoadStarted = false;
 
+  static String? _decodeInlineHtml(String url, String? initialHtml) {
+    if (initialHtml != null && initialHtml.isNotEmpty) {
+      return initialHtml;
+    }
+    final trimmed = url.trim();
+    if (!trimmed.toLowerCase().startsWith('data:text/html')) {
+      return null;
+    }
+    final comma = trimmed.indexOf(',');
+    if (comma < 0) {
+      return null;
+    }
+    final meta = trimmed.substring(5, comma).toLowerCase();
+    final payload = trimmed.substring(comma + 1);
+    if (meta.contains(';base64')) {
+      try {
+        final compact = payload.replaceAll(RegExp(r'\s+'), '');
+        final normalized = base64.normalize(
+          compact.replaceAll('-', '+').replaceAll('_', '/'),
+        );
+        return utf8.decode(base64Decode(normalized), allowMalformed: true);
+      } catch (_) {
+        return payload;
+      }
+    }
+    try {
+      return Uri.decodeComponent(payload);
+    } catch (_) {
+      return payload;
+    }
+  }
+
   Future<void> _seedCookiesAndLoad(InAppWebViewController controller) async {
+    final inline = _inlineHtml;
+    if (inline != null) {
+      if (!mounted) {
+        return;
+      }
+      await controller.loadData(
+        data: inline,
+        mimeType: 'text/html',
+        encoding: 'utf-8',
+        baseUrl: WebUri('https://localhost/'),
+      );
+      return;
+    }
+
     final targetUri = Uri.tryParse(_currentUrl);
     final store = widget.cookieStore;
     if (targetUri != null && store != null) {
@@ -45,7 +137,19 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       if (stored.isNotEmpty) {
         final cookieManager = CookieManager.instance();
         final webUri = WebUri(_currentUrl);
+        final existing = <String, String>{};
+        try {
+          for (final c in await cookieManager.getCookies(url: webUri)) {
+            final v = c.value?.toString() ?? '';
+            if (c.name.isNotEmpty && v.isNotEmpty) {
+              existing[c.name] = v;
+            }
+          }
+        } catch (_) {}
         for (final entry in stored.entries) {
+          if (existing[entry.key] == entry.value) {
+            continue;
+          }
           await cookieManager.setCookie(
             url: webUri,
             name: entry.key,
@@ -59,9 +163,8 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       return;
     }
 
-    final reqHeaders = <String, String>{
-      ...widget.headers,
-    };
+    final reqHeaders =
+        InteractiveWebViewScreen.sanitizeWebViewRequestHeaders(widget.headers);
     await controller.loadUrl(
       urlRequest: URLRequest(
         url: WebUri(_currentUrl),
@@ -70,62 +173,195 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
     );
   }
 
+  static List<String> _syncUrlCandidates(Iterable<String> rawUrls) {
+    final out = <String>{};
+    for (final raw in rawUrls) {
+      final normalized = DioHttpClient.normalizeUrlScheme(raw);
+      final parsed = Uri.tryParse(normalized);
+      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+        continue;
+      }
+      out.add(normalized);
+      out.add('${parsed.scheme}://${parsed.host}');
+      final host = parsed.host.toLowerCase();
+      if (!HostUserAgentStore.isIpOrLocalhost(host)) {
+        final parts = host.split('.');
+        if (parts.length >= 3) {
+          final parent = '${parts[parts.length - 2]}.${parts.last}';
+          out.add('${parsed.scheme}://$parent');
+        }
+      }
+    }
+    return out.toList(growable: false);
+  }
+
   Future<InteractiveBrowserResult> _collectState({
     required bool markCompleted,
   }) async {
     final controller = _controller;
+    if (_inlineHtml != null) {
+      if (!markCompleted) {
+        return InteractiveBrowserResult(
+          html: '',
+          finalUrl: widget.url,
+          userAgent: widget.defaultUserAgent,
+          completed: false,
+        );
+      }
+      var inlineResultHtml = '';
+      var ua = widget.defaultUserAgent;
+      if (controller != null) {
+        try {
+          inlineResultHtml =
+              (await controller.getHtml().timeout(const Duration(seconds: 3))) ??
+                  '';
+        } catch (_) {}
+        try {
+          final rawUa = await controller
+              .evaluateJavascript(source: 'navigator.userAgent')
+              .timeout(const Duration(seconds: 3));
+          if (rawUa is String && rawUa.trim().isNotEmpty) {
+            ua = rawUa.trim();
+          }
+        } catch (_) {}
+      }
+      return InteractiveBrowserResult(
+        html: inlineResultHtml,
+        finalUrl: widget.url,
+        userAgent: ua,
+        completed: true,
+      );
+    }
+
     var finalUrl = _currentUrl;
     var html = '';
     var ua = widget.defaultUserAgent;
+    var documentCookies = const <String, String>{};
 
     if (controller != null) {
       try {
-        final uri = await controller.getUrl();
+        final uri = await controller.getUrl().timeout(const Duration(seconds: 3));
         if (uri != null && uri.toString().isNotEmpty) {
           finalUrl = uri.toString();
         }
       } catch (_) {}
       try {
-        html = (await controller.getHtml()) ?? '';
+        html = (await controller.getHtml().timeout(const Duration(seconds: 3))) ?? '';
       } catch (_) {}
       try {
-        final rawUa = await controller.evaluateJavascript(
-          source: 'navigator.userAgent',
-        );
+        final rawUa = await controller
+            .evaluateJavascript(source: 'navigator.userAgent')
+            .timeout(const Duration(seconds: 3));
         if (rawUa is String && rawUa.trim().isNotEmpty) {
-          ua = rawUa.replaceAll('; wv', '').trim();
+          ua = rawUa.trim();
+        }
+      } catch (_) {}
+      try {
+        final rawDocCookie = await controller
+            .evaluateJavascript(source: 'document.cookie')
+            .timeout(const Duration(seconds: 3));
+        if (rawDocCookie is String && rawDocCookie.trim().isNotEmpty) {
+          final parsedDoc = <String, String>{};
+          for (final part in rawDocCookie.split(';')) {
+            final eq = part.indexOf('=');
+            if (eq > 0) {
+              final k = part.substring(0, eq).trim();
+              final v = part.substring(eq + 1).trim();
+              if (k.isNotEmpty) {
+                parsedDoc[k] = v;
+              }
+            }
+          }
+          documentCookies = parsedDoc;
         }
       } catch (_) {}
     }
 
-    final collectedCookies = <String, String>{};
+    final collectedCookies = <String, String>{...documentCookies};
     final cookieManager = CookieManager.instance();
-    final urlsToSync = <String>{_currentUrl, finalUrl, widget.url};
-    for (final rawUrl in urlsToSync) {
-      final normalized = DioHttpClient.normalizeUrlScheme(rawUrl);
+    try {
+      await cookieManager
+          .flush()
+          .timeout(const Duration(milliseconds: 150), onTimeout: () {});
+    } catch (_) {}
+
+    final urlsToSync = _syncUrlCandidates(<String>[_currentUrl, finalUrl, widget.url]);
+    final byHostToSave = <String, Map<String, String>>{};
+    String? primaryScheme;
+
+    for (final normalized in urlsToSync) {
       final parsed = Uri.tryParse(normalized);
       if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
         continue;
       }
+      primaryScheme ??= parsed.scheme;
+      final hostLower = parsed.host.toLowerCase();
       try {
         final cookies = await cookieManager.getCookies(url: WebUri(normalized));
-        final hostMap = <String, String>{};
+        final hostMap = byHostToSave.putIfAbsent(
+          hostLower,
+          () => <String, String>{},
+        );
         for (final c in cookies) {
           final value = c.value?.toString() ?? '';
-          if (c.name.isNotEmpty && value.isNotEmpty) {
-            hostMap[c.name] = value;
-            collectedCookies[c.name] = value;
+          if (c.name.isEmpty || value.isEmpty) {
+            continue;
+          }
+          hostMap[c.name] = value;
+          collectedCookies[c.name] = value;
+          final cDomain = (c.domain ?? '')
+              .trim()
+              .toLowerCase()
+              .replaceFirst(RegExp(r'^\.+'), '');
+          if (cDomain.isNotEmpty &&
+              cDomain != hostLower &&
+              (hostLower == cDomain || hostLower.endsWith('.$cDomain'))) {
+            byHostToSave.putIfAbsent(
+              cDomain,
+              () => <String, String>{},
+            )[c.name] = value;
           }
         }
-        if (hostMap.isNotEmpty) {
-          await widget.cookieStore?.saveCookies(parsed, hostMap);
-        }
-        widget.userAgentStore?.setForUri(parsed, ua);
       } catch (_) {}
+    }
+
+    if (documentCookies.isNotEmpty) {
+      final primaryParsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(finalUrl)) ??
+          Uri.tryParse(DioHttpClient.normalizeUrlScheme(_currentUrl));
+      if (primaryParsed != null && primaryParsed.host.isNotEmpty) {
+        final hostMap = byHostToSave.putIfAbsent(
+          primaryParsed.host.toLowerCase(),
+          () => <String, String>{},
+        );
+        for (final entry in documentCookies.entries) {
+          hostMap.putIfAbsent(entry.key, () => entry.value);
+        }
+      }
+    }
+
+    for (final entry in byHostToSave.entries) {
+      if (entry.value.isNotEmpty) {
+        await widget.cookieStore?.saveCookies(
+          Uri(scheme: primaryScheme ?? 'https', host: entry.key),
+          entry.value,
+        );
+      }
     }
 
     final resolvedCompleted =
         markCompleted || collectedCookies.containsKey('cf_clearance');
+
+    for (final normalized in urlsToSync) {
+      final parsed = Uri.tryParse(normalized);
+      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+        continue;
+      }
+      if (resolvedCompleted) {
+        widget.userAgentStore?.markVerified(parsed, ua);
+      } else {
+        widget.userAgentStore?.setForUri(parsed, ua);
+      }
+    }
 
     return InteractiveBrowserResult(
       html: html,
@@ -141,9 +377,20 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       return;
     }
     _finishing = true;
-    final result = await _collectState(markCompleted: markCompleted);
+    InteractiveBrowserResult result;
+    try {
+      result = await _collectState(markCompleted: markCompleted);
+    } catch (_) {
+      result = InteractiveBrowserResult(
+        finalUrl: _currentUrl,
+        userAgent: widget.defaultUserAgent,
+        completed: markCompleted,
+      );
+    }
     if (mounted) {
       Navigator.of(context).pop(result);
+    } else {
+      _finishing = false;
     }
   }
 
@@ -179,7 +426,7 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
                     ?.copyWith(fontWeight: FontWeight.w600),
               ),
               Text(
-                _currentUrl,
+                _inlineHtml != null ? '应用内配置页面' : _currentUrl,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -199,8 +446,10 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: MinimalPill(
-                label: '完成验证',
-                icon: Icons.verified_user_outlined,
+                label: _inlineHtml != null ? '保存设置' : '完成验证',
+                icon: _inlineHtml != null
+                    ? Icons.check_rounded
+                    : Icons.verified_user_outlined,
                 selected: true,
                 onTap: () => unawaited(_finish(markCompleted: true)),
               ),
@@ -233,6 +482,22 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
           ),
           onWebViewCreated: (controller) {
             _controller = controller;
+            controller.addJavaScriptHandler(
+              handlerName: 'back',
+              callback: (_) {
+                unawaited(_finish(markCompleted: true));
+                return true;
+              },
+            );
+            final customHandlers = widget.customJsHandlers;
+            if (customHandlers != null) {
+              for (final entry in customHandlers.entries) {
+                controller.addJavaScriptHandler(
+                  handlerName: entry.key,
+                  callback: entry.value,
+                );
+              }
+            }
             if (!_initialLoadStarted) {
               _initialLoadStarted = true;
               unawaited(_seedCookiesAndLoad(controller));

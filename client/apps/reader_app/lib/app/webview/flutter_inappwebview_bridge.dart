@@ -56,7 +56,19 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     }
     final manager = CookieManager.instance();
     final webUri = WebUri(url);
+    final existing = <String, String>{};
+    try {
+      for (final c in await manager.getCookies(url: webUri)) {
+        final v = c.value?.toString() ?? '';
+        if (c.name.isNotEmpty && v.isNotEmpty) {
+          existing[c.name] = v;
+        }
+      }
+    } catch (_) {}
     for (final entry in stored.entries) {
+      if (existing[entry.key] == entry.value) {
+        continue;
+      }
       try {
         await manager.setCookie(
           url: webUri,
@@ -67,33 +79,80 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     }
   }
 
-  Future<Map<String, String>> _extractAndSaveCookies(
-    List<String> urls,
-    String ua,
-  ) async {
-    final result = <String, String>{};
-    final manager = CookieManager.instance();
+  static List<String> _expandUrlsForCookies(Iterable<String> urls) {
+    final out = <String>{};
     for (final rawUrl in urls) {
       final normalized = DioHttpClient.normalizeUrlScheme(rawUrl);
       final parsed = Uri.tryParse(normalized);
       if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
         continue;
       }
+      out.add(normalized);
+      out.add('${parsed.scheme}://${parsed.host}');
+      final host = parsed.host.toLowerCase();
+      if (!HostUserAgentStore.isIpOrLocalhost(host)) {
+        final parts = host.split('.');
+        if (parts.length >= 3) {
+          out.add('${parsed.scheme}://${parts[parts.length - 2]}.${parts.last}');
+        }
+      }
+    }
+    return out.toList(growable: false);
+  }
+
+  Future<Map<String, String>> _extractAndSaveCookies(
+    List<String> urls,
+    String ua,
+  ) async {
+    final result = <String, String>{};
+    final manager = CookieManager.instance();
+    try {
+      await manager
+          .flush()
+          .timeout(const Duration(milliseconds: 150), onTimeout: () {});
+    } catch (_) {}
+
+    final byHost = <String, Map<String, String>>{};
+    String? scheme;
+    final expanded = _expandUrlsForCookies(urls);
+
+    for (final normalized in expanded) {
+      final parsed = Uri.tryParse(normalized);
+      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+        continue;
+      }
+      scheme ??= parsed.scheme;
+      final hostLower = parsed.host.toLowerCase();
       try {
         final cookies = await manager.getCookies(url: WebUri(normalized));
-        final hostMap = <String, String>{};
+        final hostMap = byHost.putIfAbsent(hostLower, () => <String, String>{});
         for (final c in cookies) {
           final val = c.value?.toString() ?? '';
           if (c.name.isNotEmpty && val.isNotEmpty) {
             hostMap[c.name] = val;
             result[c.name] = val;
+            final cDomain = (c.domain ?? '')
+                .trim()
+                .toLowerCase()
+                .replaceFirst(RegExp(r'^\.+'), '');
+            if (cDomain.isNotEmpty &&
+                cDomain != hostLower &&
+                (hostLower == cDomain || hostLower.endsWith('.$cDomain'))) {
+              byHost.putIfAbsent(cDomain, () => <String, String>{})[c.name] = val;
+            }
           }
-        }
-        if (hostMap.isNotEmpty) {
-          await cookieStore?.saveCookies(parsed, hostMap);
         }
         userAgentStore?.setForUri(parsed, ua);
       } catch (_) {}
+    }
+
+    for (final entry in byHost.entries) {
+      if (entry.value.isNotEmpty) {
+        await cookieStore?.saveCookies(
+          Uri(scheme: scheme ?? 'https', host: entry.key),
+          entry.value,
+        );
+      }
     }
     return result;
   }
@@ -111,10 +170,24 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     final normalizedUrl = DioHttpClient.normalizeUrlScheme(url);
+    final parsedUri = Uri.tryParse(normalizedUrl);
     final defaultUa = await getDefaultUserAgent();
-    final requestUa = headers['User-Agent'] ??
-        headers['user-agent'] ??
-        defaultUa;
+    String? headerUa;
+    for (final entry in headers.entries) {
+      if (entry.key.trim().toLowerCase() == 'user-agent') {
+        headerUa = entry.value;
+        break;
+      }
+    }
+    final sanitizedHeaders =
+        InteractiveWebViewScreen.sanitizeWebViewRequestHeaders(headers);
+    final storedUa =
+        parsedUri != null ? userAgentStore?.getForUri(parsedUri) : null;
+    final requestUa = (storedUa != null && storedUa.isNotEmpty)
+        ? storedUa
+        : ((headerUa != null && headerUa.trim().isNotEmpty)
+            ? headerUa.trim()
+            : defaultUa);
     await _seedCookiesForUrl(normalizedUrl);
 
     final loadCompleter = Completer<void>();
@@ -134,7 +207,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           ? null
           : URLRequest(
               url: WebUri(normalizedUrl),
-              headers: headers.isEmpty ? null : headers,
+              headers: sanitizedHeaders.isEmpty ? null : sanitizedHeaders,
             ),
       initialData: (html != null && html.trim().isNotEmpty)
           ? InAppWebViewInitialData(
@@ -273,6 +346,8 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     required String url,
     String title = '浏览器验证',
     Map<String, String> headers = const <String, String>{},
+    String? initialHtml,
+    Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
   }) {
     final completer = Completer<InteractiveBrowserResult>();
@@ -283,7 +358,14 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         return;
       }
       try {
-        final ua = await getDefaultUserAgent();
+        final normalized = DioHttpClient.normalizeUrlScheme(url);
+        final parsed = Uri.tryParse(normalized);
+        final storedUa = (parsed != null && parsed.host.isNotEmpty)
+            ? userAgentStore?.getForUri(parsed)
+            : null;
+        final ua = (storedUa != null && storedUa.isNotEmpty)
+            ? storedUa
+            : await getDefaultUserAgent();
         final res = await nav.push<InteractiveBrowserResult>(
           MaterialPageRoute<InteractiveBrowserResult>(
             builder: (_) => InteractiveWebViewScreen(
@@ -293,6 +375,8 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
               cookieStore: cookieStore,
               userAgentStore: userAgentStore,
               defaultUserAgent: ua,
+              initialHtml: initialHtml,
+              customJsHandlers: customJsHandlers,
               shouldOverrideUrlLoading: shouldOverrideUrlLoading,
             ),
           ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:core_domain/core_domain.dart';
@@ -37,8 +38,35 @@ final Provider<SettingsRepository> settingsRepositoryProvider =
 final Provider<CookieStorePort> cookieStoreProvider =
     Provider<CookieStorePort>((ref) => InMemoryCookieStore());
 
+final Provider<Map<String, Object?>> initialHostUserAgentsProvider =
+    Provider<Map<String, Object?>>((ref) => const <String, Object?>{});
+
 final Provider<HostUserAgentStore> hostUserAgentStoreProvider =
-    Provider<HostUserAgentStore>((ref) => HostUserAgentStore());
+    Provider<HostUserAgentStore>((ref) {
+  final db = ref.watch(databaseProvider);
+  final initialData = ref.watch(initialHostUserAgentsProvider);
+  final store = HostUserAgentStore(
+    onChanged: db == null
+        ? null
+        : (Map<String, Object?> data) {
+            try {
+              final stmt = db.raw.prepare('''
+                INSERT INTO app_kv (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+              ''');
+              try {
+                stmt.execute(<Object?>['host_user_agents', jsonEncode(data)]);
+              } finally {
+                stmt.close();
+              }
+            } catch (_) {}
+          },
+  );
+  if (initialData.isNotEmpty) {
+    store.loadFromJson(initialData);
+  }
+  return store;
+});
 
 final Provider<WebViewBridgePort> webViewBridgeProvider =
     Provider<WebViewBridgePort>((ref) {
@@ -77,10 +105,12 @@ final Provider<HttpClientPort> httpClientProvider = Provider<HttpClientPort>(
 
 final Provider<QysgSourceExecutorPort> qysgExecutorProvider =
     Provider<QysgSourceExecutorPort>((ref) {
+  final db = ref.watch(databaseProvider);
   final executor = QysgWebViewExecutor(
     httpClient: ref.watch(httpClientProvider),
     cookieStore: ref.watch(cookieStoreProvider),
     webViewBridge: ref.watch(webViewBridgeProvider),
+    userAgentStore: ref.watch(hostUserAgentStoreProvider),
     navigatorKey: rootNavigatorKey,
     onAddBookUrl: (bookUrl) async {
       final added = await ref.read(onlineBookServiceProvider).addBookByUrl(
@@ -93,6 +123,35 @@ final Provider<QysgSourceExecutorPort> qysgExecutorProvider =
       await repo.setSourceVariable(sourceUrl, variable);
       await ref.read(sourcesProvider.notifier).refresh();
     },
+    onLoadSourceCache: db == null
+        ? null
+        : (sourceUrl) {
+            try {
+              final rows = db.raw.select(
+                'SELECT value FROM app_kv WHERE key = ? LIMIT 1;',
+                <Object?>['qysg_cache:$sourceUrl'],
+              );
+              if (rows.isNotEmpty) {
+                return rows.first['value'] as String?;
+              }
+            } catch (_) {}
+            return null;
+          },
+    onSaveSourceCache: db == null
+        ? null
+        : (sourceUrl, serialized) async {
+            try {
+              final stmt = db.raw.prepare('''
+                INSERT INTO app_kv (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+              ''');
+              try {
+                stmt.execute(<Object?>['qysg_cache:$sourceUrl', serialized]);
+              } finally {
+                stmt.close();
+              }
+            } catch (_) {}
+          },
   );
   ref.onDispose(() => unawaited(executor.dispose()));
   return executor;
@@ -141,6 +200,7 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
   final cookieStore = ref.watch(cookieStoreProvider);
   final webViewBridge = ref.watch(webViewBridgeProvider);
   final qysgExecutor = ref.watch(qysgExecutorProvider);
+  final userAgentStore = ref.watch(hostUserAgentStoreProvider);
 
   return SourceExecutorRouter(
     localExecutor: LocalRuleExecutor(
@@ -148,6 +208,7 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
       cookieStore: cookieStore,
       webViewBridge: webViewBridge,
       qysgExecutor: qysgExecutor,
+      userAgentStore: userAgentStore,
     ),
     remoteExecutor: endpoint.isEmpty
         ? null
@@ -168,6 +229,7 @@ final Provider<OnlineBookService> onlineBookServiceProvider =
     cookieStore: ref.watch(cookieStoreProvider),
     webViewBridge: ref.watch(webViewBridgeProvider),
     qysgExecutor: ref.watch(qysgExecutorProvider),
+    userAgentStore: ref.watch(hostUserAgentStoreProvider),
   );
 });
 

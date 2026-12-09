@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:core_domain/core_domain.dart';
+import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_ai/feature_ai.dart';
 import 'package:feature_bookshelf/feature_bookshelf.dart';
@@ -410,6 +411,62 @@ class _DiscoverTab extends ConsumerWidget {
       onOpenSources: () => unawaited(context.push('/sources')),
       onOpenSearch: () => unawaited(context.push('/search')),
       onResolveExploreKinds: (source) => service.resolveExploreKinds(source),
+      onResolveLoginUi: (source) => service.resolveLoginUi(source),
+      onResolveLoginWebUrl: (source) => service.resolveLoginWebUrl(source),
+      onExecuteLoginAction: (source, action, formValues) async {
+        final res = await service.executeLoginAction(
+          source,
+          action,
+          formValues: formValues,
+          onVariableChanged: (variable) {
+            unawaited(
+              ref
+                  .read(sourcesProvider.notifier)
+                  .saveSourceVariable(source, variable),
+            );
+          },
+        );
+        if (res.updatedVariable != null) {
+          await ref
+              .read(sourcesProvider.notifier)
+              .saveSourceVariable(source, res.updatedVariable!);
+        }
+        return DiscoverActionFeedback(
+          updatedVariable: res.updatedVariable,
+          updatedUiData: res.updatedUiData,
+          refreshUi: res.refreshUi,
+          refreshExplore: res.refreshExplore,
+          toasts: res.toasts,
+          message: res.value?.toString(),
+        );
+      },
+      onExecuteExploreAction: (source, kind, formValues) async {
+        final res = await service.executeExploreAction(
+          source,
+          kind,
+          formValues: formValues,
+          onVariableChanged: (variable) {
+            unawaited(
+              ref
+                  .read(sourcesProvider.notifier)
+                  .saveSourceVariable(source, variable),
+            );
+          },
+        );
+        if (res.updatedVariable != null) {
+          await ref
+              .read(sourcesProvider.notifier)
+              .saveSourceVariable(source, res.updatedVariable!);
+        }
+        return DiscoverActionFeedback(
+          updatedVariable: res.updatedVariable,
+          updatedUiData: res.updatedUiData,
+          refreshUi: res.refreshUi,
+          refreshExplore: res.refreshExplore,
+          toasts: res.toasts,
+          message: res.value?.toString(),
+        );
+      },
       onSaveSourceVariable: (source, newVar) =>
           ref.read(sourcesProvider.notifier).saveSourceVariable(source, newVar),
       onExplore: (source, url, page) =>
@@ -573,6 +630,9 @@ class _BookInfoRoute extends ConsumerStatefulWidget {
 class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
   Book? _initialBook;
   List<BookChapter> _initialChapters = const <BookChapter>[];
+  String? _initialError;
+  String? _initialChallengeUrl;
+  Map<String, String> _initialChallengeHeaders = const <String, String>{};
   bool _ready = false;
 
   @override
@@ -580,6 +640,34 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
     super.initState();
     unawaited(_prepare());
   }
+
+  String _fallbackOnlineBookId(String sourceUrl, String bookUrl) {
+    final input = '$sourceUrl|$bookUrl';
+    var hash = 0x811C9DC5;
+    for (final unit in input.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0x7FFFFFFF;
+    }
+    return 'net-${hash.toRadixString(16)}';
+  }
+
+  Book _fallbackBookFromItem(DiscoverSearchBook item) => Book(
+        id: _fallbackOnlineBookId(item.sourceUrl, item.bookUrl),
+        title: item.title,
+        author: item.author,
+        mediaType: BookMediaType.text,
+        coverUrl: item.coverUrl,
+        originUrl: item.bookUrl,
+        originName: item.sourceName,
+        latestChapterTitle: item.latestChapter,
+        lastReadAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+        isLocal: false,
+        intro: item.intro,
+        kind: item.kind,
+        bookUrl: item.bookUrl,
+        sourceUrl: item.sourceUrl,
+        tocUrl: item.bookUrl,
+      );
 
   Future<void> _prepare() async {
     final shelfBooks = ref.read(booksProvider);
@@ -597,15 +685,42 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         }
       }
       if (book == null) {
-        final fetched = await onlineService.fetchBookDetailsAndChapters(item);
-        if (!mounted) {
-          return;
+        try {
+          final fetched = await onlineService.fetchBookDetailsAndChapters(item);
+          if (!mounted) {
+            return;
+          }
+          setState(() {
+            _initialBook = fetched.book;
+            _initialChapters = fetched.chapters;
+            _initialError = null;
+            _initialChallengeUrl = null;
+            _initialChallengeHeaders = const <String, String>{};
+            _ready = true;
+          });
+        } on AntiBotChallengeException catch (error) {
+          if (!mounted) {
+            return;
+          }
+          setState(() {
+            _initialBook = _fallbackBookFromItem(item);
+            _initialChapters = const <BookChapter>[];
+            _initialError = error.message;
+            _initialChallengeUrl = error.challengeUrl;
+            _initialChallengeHeaders = error.headers;
+            _ready = true;
+          });
+        } catch (error) {
+          if (!mounted) {
+            return;
+          }
+          setState(() {
+            _initialBook = _fallbackBookFromItem(item);
+            _initialChapters = const <BookChapter>[];
+            _initialError = '详情或目录加载失败: $error';
+            _ready = true;
+          });
         }
-        setState(() {
-          _initialBook = fetched.book;
-          _initialChapters = fetched.chapters;
-          _ready = true;
-        });
         return;
       }
     }
@@ -660,8 +775,19 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       userGroups: userGroups,
       initialCandidates: widget.args.candidates,
       autoOpenChangeSource: widget.args.autoOpenChangeSource,
+      initialError: _initialError,
+      initialChallengeUrl: _initialChallengeUrl,
+      initialChallengeHeaders: _initialChallengeHeaders,
+      onVerifyInWebView: (url, title, headers) async {
+        final res = await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+              url: url,
+              title: title,
+              headers: headers,
+            );
+        return res.completed;
+      },
       onRefreshDetail: (current) async {
-        final refreshed = await onlineService.refreshBookToc(current);
+        final refreshed = await onlineService.refreshBookDetailAndToc(current);
         if (shelfBooks.any((b) => b.id == refreshed.book.id)) {
           ref.read(booksProvider.notifier).addImportedBook(refreshed.book);
         }
@@ -968,6 +1094,10 @@ class _ReaderRoute extends ConsumerStatefulWidget {
 class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
   List<BookChapter> _chapters = const <BookChapter>[];
   bool _loadedChapters = false;
+  bool _verifyingChallenge = false;
+  String? _loadError;
+  String? _challengeUrl;
+  Map<String, String> _challengeHeaders = const <String, String>{};
   late final ReadRecordsNotifier _readRecordsNotifier;
   Book? _activeBook;
   int _sessionStartMs = 0;
@@ -992,7 +1122,7 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
     super.dispose();
   }
 
-  Future<void> _loadMetadata() async {
+  Future<void> _loadMetadata({bool allowAutoVerify = true}) async {
     final books = ref.read(booksProvider);
     final book = _findBook(books, widget.bookId);
     if (book == null) {
@@ -1002,17 +1132,66 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       return;
     }
     _activeBook = book;
-    final onlineService = ref.read(onlineBookServiceProvider);
-    final chapters = await onlineService.ensureChaptersLoaded(book);
-    await ref.read(bookmarksMapProvider.notifier).loadForBook(book.id);
-    await ref.read(highlightsMapProvider.notifier).loadForBook(book.id);
-    if (!mounted) {
-      return;
+    if (mounted) {
+      setState(() {
+        _loadedChapters = false;
+        _loadError = null;
+      });
     }
-    setState(() {
-      _chapters = chapters;
-      _loadedChapters = true;
-    });
+    final onlineService = ref.read(onlineBookServiceProvider);
+    try {
+      final chapters = await onlineService.ensureChaptersLoaded(book);
+      await ref.read(bookmarksMapProvider.notifier).loadForBook(book.id);
+      await ref.read(highlightsMapProvider.notifier).loadForBook(book.id);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _chapters = chapters;
+        _loadError = null;
+        _challengeUrl = null;
+        _challengeHeaders = const <String, String>{};
+        _loadedChapters = true;
+      });
+    } on AntiBotChallengeException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      if (allowAutoVerify && !_verifyingChallenge) {
+        _verifyingChallenge = true;
+        try {
+          final res =
+              await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+                    url: error.challengeUrl,
+                    title: '${book.title} - 人机验证',
+                    headers: error.headers,
+                  );
+          if (res.completed && mounted) {
+            await _loadMetadata(allowAutoVerify: false);
+            return;
+          }
+        } finally {
+          _verifyingChallenge = false;
+        }
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loadError = error.message;
+        _challengeUrl = error.challengeUrl;
+        _challengeHeaders = error.headers;
+        _loadedChapters = true;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loadError = '加载书籍目录失败: $error';
+        _loadedChapters = true;
+      });
+    }
   }
 
   void _openChangeSourceSheet(BuildContext context, Book currentBook) {
@@ -1151,6 +1330,62 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       );
     }
 
+    if (_loadError != null && _chapters.isEmpty) {
+      return Scaffold(
+        backgroundColor: context.tokens.canvasBg,
+        appBar: AppBar(title: Text(book.title)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: FloatingCard(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    _loadError!,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      if (_challengeUrl != null)
+                        MinimalPill(
+                          label: '打开 WebView 验证',
+                          icon: Icons.verified_user_outlined,
+                          selected: true,
+                          onTap: () async {
+                            final url = _challengeUrl!;
+                            final res = await ref
+                                .read(webViewBridgeProvider)
+                                .openInteractiveBrowser(
+                                  url: url,
+                                  title: '${book.title} - 人机验证',
+                                  headers: _challengeHeaders,
+                                );
+                            if (res.completed && mounted) {
+                              await _loadMetadata(allowAutoVerify: false);
+                            }
+                          },
+                        ),
+                      MinimalPill(
+                        label: '重试加载目录',
+                        selected: _challengeUrl == null,
+                        onTap: () => unawaited(_loadMetadata()),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return ReaderScreen(
       book: book,
       chapters: _chapters,
@@ -1207,6 +1442,42 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
               title: title,
               headers: headers,
             );
+      },
+      onVerifyInWebView: (url, title, headers) async {
+        final res = await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+              url: url,
+              title: title,
+              headers: headers,
+            );
+        return res.completed;
+      },
+      onResolveLoginUi: (source) => onlineService.resolveLoginUi(source),
+      onResolveLoginWebUrl: (source) => onlineService.resolveLoginWebUrl(source),
+      onExecuteLoginAction: (source, action, formValues) async {
+        final res = await onlineService.executeLoginAction(
+          source,
+          action,
+          formValues: formValues,
+          onVariableChanged: (variable) {
+            unawaited(
+              ref
+                  .read(sourcesProvider.notifier)
+                  .saveSourceVariable(source, variable),
+            );
+          },
+        );
+        if (res.updatedVariable != null) {
+          await ref
+              .read(sourcesProvider.notifier)
+              .saveSourceVariable(source, res.updatedVariable!);
+        }
+        return ReaderLoginActionFeedback(
+          updatedVariable: res.updatedVariable,
+          updatedUiData: res.updatedUiData,
+          refreshUi: res.refreshUi,
+          toasts: res.toasts,
+          message: res.value?.toString(),
+        );
       },
       dictRules: DictRulesScreen.builtinDicts,
       onProgressChanged: ({

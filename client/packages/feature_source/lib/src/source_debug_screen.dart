@@ -35,11 +35,16 @@ class _BookSourceDebugScreenState extends State<BookSourceDebugScreen> {
     String initial = '我的';
     if (widget.source.searchUrl == null ||
         widget.source.searchUrl!.trim().isEmpty) {
+      var foundUrl = false;
       for (final kind in kinds) {
         if (kind.hasUrl) {
           initial = '${kind.title}::${kind.url}';
+          foundUrl = true;
           break;
         }
+      }
+      if (!foundUrl && (widget.source.isQysg || widget.source.hasJsExplore)) {
+        initial = '';
       }
     }
     _inputController = TextEditingController(text: initial);

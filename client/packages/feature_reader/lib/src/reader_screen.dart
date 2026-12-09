@@ -2,6 +2,7 @@
 import 'dart:math' as math;
 
 import 'package:core_domain/core_domain.dart';
+import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_reader/src/chinese_converter.dart';
 import 'package:feature_reader/src/reader_overlays.dart';
@@ -63,6 +64,10 @@ class ReaderScreen extends StatefulWidget {
     this.onAddReplaceRule,
     this.onSaveSourceVariable,
     this.onOpenBrowserUrl,
+    this.onVerifyInWebView,
+    this.onResolveLoginUi,
+    this.onResolveLoginWebUrl,
+    this.onExecuteLoginAction,
     this.dictRules = defaultDictRules,
     this.aiSheetBuilder,
     this.ttsOverlayBuilder,
@@ -114,6 +119,18 @@ class ReaderScreen extends StatefulWidget {
     String title,
     Map<String, String> headers,
   })? onOpenBrowserUrl;
+  final Future<bool> Function(
+    String url,
+    String title,
+    Map<String, String> headers,
+  )? onVerifyInWebView;
+  final Future<List<RowUiItem>> Function(BookSource source)? onResolveLoginUi;
+  final Future<String?> Function(BookSource source)? onResolveLoginWebUrl;
+  final Future<ReaderLoginActionFeedback> Function(
+    BookSource source,
+    String action,
+    Map<String, String> formValues,
+  )? onExecuteLoginAction;
   final List<({String name, String urlTemplate})> dictRules;
   final Widget Function(BuildContext context, ReaderAiContext aiContext)?
       aiSheetBuilder;
@@ -136,8 +153,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   bool _loadingChapter = true;
   bool _refreshingChapter = false;
+  bool _verifyingWebView = false;
   bool _isScreenLocked = false;
   bool _isModalSheetOpen = false;
+  String? _challengeUrl;
+  Map<String, String> _challengeHeaders = const <String, String>{};
 
   late int _chapterIndex;
   late int _pageIndex;
@@ -363,6 +383,30 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return index.clamp(0, widget.chapters.length - 1);
   }
 
+  Future<bool> _verifyChallengeInWebView({
+    required String url,
+    required String title,
+    Map<String, String> headers = const <String, String>{},
+  }) async {
+    final verifier = widget.onVerifyInWebView;
+    if (verifier == null || _verifyingWebView) {
+      return false;
+    }
+    _verifyingWebView = true;
+    try {
+      final verified = await verifier(url, title, headers);
+      if (verified && mounted) {
+        setState(() {
+          _challengeUrl = null;
+          _challengeHeaders = const <String, String>{};
+        });
+      }
+      return verified;
+    } finally {
+      _verifyingWebView = false;
+    }
+  }
+
   Future<void> _loadChapter(
     int index, {
     int initialPageIndex = 0,
@@ -370,11 +414,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
     int? explicitDirection,
     bool preserveRatio = false,
     ReadingHighlight? highlightToLocate,
+    bool forceRefresh = false,
+    bool allowAutoVerify = true,
   }) async {
     final token = ++_loadToken;
     if (widget.chapters.isEmpty) {
       setState(() {
         _loadingChapter = false;
+        _challengeUrl = null;
         _chapterIndex = 0;
         _chapterTitle = widget.book.currentChapterTitle.isEmpty
             ? '正文'
@@ -404,9 +451,43 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
     String content;
     try {
-      content = await widget.loadChapterContent(chapter, forceRefresh: false);
-    } catch (_) {
-      content = '章节加载失败，请重试。';
+      content = await widget.loadChapterContent(
+        chapter,
+        forceRefresh: forceRefresh,
+      );
+      if (mounted && token == _loadToken) {
+        _challengeUrl = null;
+        _challengeHeaders = const <String, String>{};
+      }
+    } on AntiBotChallengeException catch (error) {
+      if (!mounted || token != _loadToken) {
+        return;
+      }
+      _challengeUrl = error.challengeUrl;
+      _challengeHeaders = error.headers;
+      if (allowAutoVerify && widget.onVerifyInWebView != null) {
+        final verified = await _verifyChallengeInWebView(
+          url: error.challengeUrl,
+          title: '${widget.book.title} - 人机验证',
+          headers: error.headers,
+        );
+        if (verified && mounted && token == _loadToken) {
+          await _loadChapter(
+            safeIndex,
+            initialPageIndex: initialPageIndex,
+            jumpToLastPage: jumpToLastPage,
+            explicitDirection: explicitDirection,
+            preserveRatio: preserveRatio,
+            highlightToLocate: highlightToLocate,
+            forceRefresh: true,
+            allowAutoVerify: false,
+          );
+          return;
+        }
+      }
+      content = '站点触发人机验证，请点击下方「打开 WebView 验证」完成后重试。';
+    } catch (error) {
+      content = '章节加载失败：$error\n可点击顶部或下方「重试」重新获取。';
     }
 
     if (!mounted || token != _loadToken) {
@@ -481,7 +562,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _emitProgress();
   }
 
-  Future<void> _refreshCurrentChapter() async {
+  Future<void> _refreshCurrentChapter({bool allowAutoVerify = true}) async {
     if (_refreshingChapter || widget.chapters.isEmpty) {
       return;
     }
@@ -504,6 +585,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       final oldPage = _pageIndex;
       setState(() {
         _refreshingChapter = false;
+        _challengeUrl = null;
+        _challengeHeaders = const <String, String>{};
         _chapterIndex = targetIndex;
         _chapterTitle = chapter.title;
         _chapterContent = fresh;
@@ -529,6 +612,27 @@ class _ReaderScreenState extends State<ReaderScreen> {
       });
       _emitProgress();
       _showToast('已刷新当前章节');
+    } on AntiBotChallengeException catch (error) {
+      if (!mounted || token != _loadToken) {
+        return;
+      }
+      setState(() {
+        _refreshingChapter = false;
+        _challengeUrl = error.challengeUrl;
+        _challengeHeaders = error.headers;
+      });
+      if (allowAutoVerify && widget.onVerifyInWebView != null) {
+        final verified = await _verifyChallengeInWebView(
+          url: error.challengeUrl,
+          title: '${widget.book.title} - 人机验证',
+          headers: error.headers,
+        );
+        if (verified && mounted && token == _loadToken) {
+          await _refreshCurrentChapter(allowAutoVerify: false);
+          return;
+        }
+      }
+      _showToast('站点触发人机验证，请完成验证后重试');
     } catch (_) {
       if (!mounted) {
         return;
@@ -806,7 +910,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  void _handleSourceLogin() {
+  Future<void> _handleSourceLogin() async {
     if (widget.book.isLocal) {
       _showToast('本地书籍无需书源登录');
       return;
@@ -816,37 +920,114 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _showToast('未找到当前书源配置');
       return;
     }
-    final loginUrl = source.loginUrl?.trim() ?? '';
-    if (loginUrl.startsWith('http://') || loginUrl.startsWith('https://')) {
-      if (widget.onOpenBrowserUrl != null) {
-        unawaited(
-          widget.onOpenBrowserUrl!(
-            loginUrl,
-            title: '${source.name} 登录',
-            headers: widget.sourceHeaders,
-          ),
-        );
-      } else {
-        _showToast('当前环境不支持内置浏览器登录');
-      }
+
+    var loginFields = BookSource.parseLoginUi(source.loginUi);
+    if (widget.onResolveLoginUi != null) {
+      try {
+        loginFields = await widget.onResolveLoginUi!(source);
+      } catch (_) {}
+    }
+
+    String? webLoginUrl =
+        source.hasWebLoginUrl ? source.loginUrl!.trim() : null;
+    if (widget.onResolveLoginWebUrl != null) {
+      try {
+        final resolvedUrl = await widget.onResolveLoginWebUrl!(source);
+        if (resolvedUrl != null && resolvedUrl.trim().isNotEmpty) {
+          webLoginUrl = resolvedUrl.trim();
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) {
       return;
     }
 
-    final loginFields = BookSource.parseLoginUi(source.loginUi);
+    Future<bool> openWeb(
+      String targetUrl,
+      String title,
+      Map<String, String> headers,
+    ) async {
+      final mergedHeaders = headers.isNotEmpty ? headers : widget.sourceHeaders;
+      if (widget.onVerifyInWebView != null) {
+        final verified = await _verifyChallengeInWebView(
+          url: targetUrl,
+          title: title,
+          headers: mergedHeaders,
+        );
+        if (verified && mounted) {
+          unawaited(_refreshCurrentChapter(allowAutoVerify: false));
+        }
+        return verified;
+      }
+      if (widget.onOpenBrowserUrl != null) {
+        await widget.onOpenBrowserUrl!(
+          targetUrl,
+          title: title,
+          headers: mergedHeaders,
+        );
+        return true;
+      }
+      _showToast('当前环境不支持内置浏览器登录');
+      return false;
+    }
+
     if (loginFields.isNotEmpty) {
-      unawaited(
-        _runModalSheet(
-          () => showReaderSourceLoginUiSheet(
-            context: context,
-            source: source,
-            fields: loginFields,
-            onSaveVariables: (jsonStr) async {
-              await widget.onSaveSourceVariable?.call(source.url, jsonStr);
-              _showToast('已保存书源登录参数');
-            },
-          ),
+      await _runModalSheet(
+        () => showReaderSourceLoginUiSheet(
+          context: context,
+          source: source,
+          fields: loginFields,
+          webLoginUrl: webLoginUrl,
+          onOpenWebUrl: openWeb,
+          onExecuteAction: widget.onExecuteLoginAction == null
+              ? null
+              : (action, formValues) async {
+                  final res = await widget.onExecuteLoginAction!(
+                    source,
+                    action,
+                    formValues,
+                  );
+                  if (res.updatedVariable != null && mounted) {
+                    unawaited(_refreshCurrentChapter(allowAutoVerify: false));
+                  }
+                  return res;
+                },
+          onRefreshFields: widget.onResolveLoginUi == null
+              ? null
+              : () => widget.onResolveLoginUi!(source),
+          onSaveVariables: (jsonStr) async {
+            await widget.onSaveSourceVariable?.call(source.url, jsonStr);
+            _showToast('已保存书源登录参数');
+            if (mounted) {
+              unawaited(_refreshCurrentChapter(allowAutoVerify: false));
+            }
+          },
         ),
       );
+      return;
+    }
+
+    if (webLoginUrl != null && webLoginUrl.isNotEmpty) {
+      await openWeb(webLoginUrl, '${source.name} 登录', widget.sourceHeaders);
+      return;
+    }
+
+    if (source.loginJs != null && widget.onExecuteLoginAction != null) {
+      try {
+        final res = await widget.onExecuteLoginAction!(
+          source,
+          'login()',
+          const <String, String>{},
+        );
+        final msg = res.toasts.isNotEmpty ? res.toasts.last : res.message;
+        _showToast(msg != null && msg.trim().isNotEmpty ? msg : '已执行登录脚本');
+        if (res.updatedVariable != null && mounted) {
+          unawaited(_refreshCurrentChapter(allowAutoVerify: false));
+        }
+      } catch (error) {
+        _showToast('登录脚本执行失败: $error');
+      }
       return;
     }
 
@@ -1622,6 +1803,59 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     onOpenTypography: _openTypographySheet,
                     onOpenAi: _openAiSheet,
                     onOpenSettings: _openSettingsSheet,
+                  ),
+                ),
+              if (_challengeUrl != null && !_isScreenLocked)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: (_showOverlay ? 148.0 : 24.0) + bottomSafeInset,
+                  child: FloatingCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          '当前章节需完成人机验证',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        if (widget.onVerifyInWebView != null)
+                          MinimalPill(
+                            label: '打开 WebView 验证',
+                            icon: Icons.verified_user_outlined,
+                            selected: true,
+                            onTap: _verifyingWebView
+                                ? null
+                                : () async {
+                                    final url = _challengeUrl;
+                                    if (url == null) {
+                                      return;
+                                    }
+                                    final ok = await _verifyChallengeInWebView(
+                                      url: url,
+                                      title: '${widget.book.title} - 人机验证',
+                                      headers: _challengeHeaders,
+                                    );
+                                    if (ok && mounted) {
+                                      await _refreshCurrentChapter(
+                                        allowAutoVerify: false,
+                                      );
+                                    }
+                                  },
+                          ),
+                        MinimalPill(
+                          label: '重试',
+                          onTap: _refreshingChapter
+                              ? null
+                              : () => unawaited(_refreshCurrentChapter()),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               if (_isScreenLocked)

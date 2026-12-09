@@ -17,6 +17,7 @@ class OnlineBookService {
     CookieStorePort? cookieStore,
     WebViewBridgePort? webViewBridge,
     QysgSourceExecutorPort? qysgExecutor,
+    HostUserAgentStore? userAgentStore,
     ReplaceRuleEngine replaceEngine = const ReplaceRuleEngine(),
   })  : _bookRepo = bookRepo,
         _chapterRepo = chapterRepo,
@@ -27,6 +28,7 @@ class OnlineBookService {
         _cookieStore = cookieStore,
         _webViewBridge = webViewBridge,
         _qysgExecutor = qysgExecutor,
+        _userAgentStore = userAgentStore,
         _replaceEngine = replaceEngine;
 
   final BookRepository _bookRepo;
@@ -38,6 +40,7 @@ class OnlineBookService {
   final CookieStorePort? _cookieStore;
   final WebViewBridgePort? _webViewBridge;
   final QysgSourceExecutorPort? _qysgExecutor;
+  final HostUserAgentStore? _userAgentStore;
   final ReplaceRuleEngine _replaceEngine;
 
   static const List<ReplaceRule> _defaultCleanupRules = <ReplaceRule>[
@@ -175,36 +178,65 @@ class OnlineBookService {
     );
 
     var chapters = const <BookChapter>[];
+    Object? infoError;
+    Object? tocError;
     if (source != null) {
-      if (source.ruleBookInfo != null) {
+      if (source.isQysg || source.ruleBookInfo != null) {
         try {
           final infoResult = await _router.getBookInfo(source, item.bookUrl);
           final info = infoResult.data;
           book = info.copyWith(
-            title: info.title == '未命名书籍' ? item.title : info.title,
-            author: info.author == '未知作者' ? item.author : info.author,
-            coverUrl: info.coverUrl ?? item.coverUrl,
+            id: book.id,
+            title: info.title == '未命名书籍' || info.title.trim().isEmpty
+                ? item.title
+                : info.title,
+            author: info.author == '未知作者' || info.author.trim().isEmpty
+                ? item.author
+                : info.author,
+            coverUrl: (info.coverUrl != null && info.coverUrl!.trim().isNotEmpty)
+                ? info.coverUrl
+                : item.coverUrl,
             latestChapterTitle: info.latestChapterTitle.isEmpty
                 ? item.latestChapter
                 : info.latestChapterTitle,
             intro: info.intro.isEmpty ? item.intro : info.intro,
             kind: info.kind.isEmpty ? item.kind : info.kind,
+            bookUrl: info.bookUrl.isEmpty ? item.bookUrl : info.bookUrl,
+            sourceUrl: info.sourceUrl.isEmpty ? item.sourceUrl : info.sourceUrl,
+            originUrl: info.originUrl.isEmpty ? item.bookUrl : info.originUrl,
+            originName:
+                info.originName.isEmpty ? item.sourceName : info.originName,
+            tocUrl: info.tocUrl.isEmpty ? book.tocUrl : info.tocUrl,
           );
-        } catch (_) {
-          // Fallback to search item metadata.
+        } on AntiBotChallengeException {
+          rethrow;
+        } catch (error) {
+          infoError = error;
         }
       }
 
-      if (source.ruleToc != null) {
+      if (source.isQysg || source.ruleToc != null) {
         try {
-          final tocResult = await _router.getChapterList(source, book);
+          final tocBook = book.tocUrl.isNotEmpty
+              ? book
+              : book.copyWith(tocUrl: item.bookUrl);
+          final tocResult = await _router.getChapterList(source, tocBook);
           chapters = tocResult.data
               .map((ch) => ch.copyWith(bookId: book.id))
               .toList(growable: false);
-        } catch (_) {
-          // Chapter list can be refreshed later.
+        } on AntiBotChallengeException {
+          rethrow;
+        } catch (error) {
+          tocError = error;
         }
       }
+    }
+
+    if (chapters.isEmpty && tocError != null) {
+      Error.throwWithStackTrace(tocError, StackTrace.current);
+    }
+    if (chapters.isEmpty && infoError != null) {
+      Error.throwWithStackTrace(infoError, StackTrace.current);
     }
 
     if (chapters.isNotEmpty) {
@@ -229,17 +261,32 @@ class OnlineBookService {
     }
   }
 
+  static String _registrableDomain(String host) {
+    final lower = host.trim().toLowerCase();
+    if (lower.isEmpty || HostUserAgentStore.isIpOrLocalhost(lower)) {
+      return lower;
+    }
+    final parts = lower.split('.');
+    if (parts.length >= 2) {
+      return '${parts[parts.length - 2]}.${parts.last}';
+    }
+    return lower;
+  }
+
   Future<Book> addBookByUrl(String url) async {
     final sources = await _sourceRepo.listSources();
-    final targetHost = Uri.tryParse(url)?.host ?? '';
+    final targetHost = (Uri.tryParse(url)?.host ?? '').toLowerCase();
+    final targetRoot = _registrableDomain(targetHost);
     BookSource? matched;
     for (final s in sources) {
       if (!s.enabled) {
         continue;
       }
-      final sHost = Uri.tryParse(s.url)?.host ?? '';
+      final sHost = (Uri.tryParse(s.url)?.host ?? '').toLowerCase();
+      final sRoot = _registrableDomain(sHost);
       if (url.startsWith(s.url) ||
-          (targetHost.isNotEmpty && targetHost == sHost)) {
+          (targetHost.isNotEmpty && targetHost == sHost) ||
+          (targetRoot.isNotEmpty && sRoot.isNotEmpty && targetRoot == sRoot)) {
         matched = s;
         break;
       }
@@ -249,8 +296,11 @@ class OnlineBookService {
     }
 
     var book = await _router.getBookInfo(matched, url).then((r) => r.data);
+    if (book.tocUrl.isEmpty) {
+      book = book.copyWith(tocUrl: url);
+    }
     var chapters = const <BookChapter>[];
-    if (matched.ruleToc != null) {
+    if (matched.isQysg || matched.ruleToc != null) {
       final tocRes = await _router.getChapterList(matched, book);
       chapters = tocRes.data
           .map((ch) => ch.copyWith(bookId: book.id))
@@ -267,6 +317,81 @@ class OnlineBookService {
     return book;
   }
 
+  Future<({Book book, List<BookChapter> chapters})> refreshBookDetailAndToc(
+    Book book,
+  ) async {
+    if (book.isLocal) {
+      final existing = await _chapterRepo.listChapters(book.id);
+      return (book: book, chapters: existing);
+    }
+
+    final source = await _findSourceByUrlOrName(
+      sourceUrl: book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl,
+      sourceName: book.originName,
+    );
+    if (source == null) {
+      final existing = await _chapterRepo.listChapters(book.id);
+      return (book: book, chapters: existing);
+    }
+
+    var updatedBook = book;
+    final detailUrl = book.bookUrl.isNotEmpty ? book.bookUrl : book.originUrl;
+    if ((source.isQysg || source.ruleBookInfo != null) &&
+        detailUrl.isNotEmpty) {
+      try {
+        final infoRes = await _router.getBookInfo(source, detailUrl);
+        final info = infoRes.data;
+        updatedBook = updatedBook.copyWith(
+          title: info.title == '未命名书籍' || info.title.trim().isEmpty
+              ? updatedBook.title
+              : info.title,
+          author: info.author == '未知作者' || info.author.trim().isEmpty
+              ? updatedBook.author
+              : info.author,
+          coverUrl: (info.coverUrl != null && info.coverUrl!.trim().isNotEmpty)
+              ? info.coverUrl
+              : updatedBook.coverUrl,
+          intro: info.intro.isEmpty ? updatedBook.intro : info.intro,
+          kind: info.kind.isEmpty ? updatedBook.kind : info.kind,
+          tocUrl: info.tocUrl.isEmpty ? updatedBook.tocUrl : info.tocUrl,
+          latestChapterTitle: info.latestChapterTitle.isEmpty
+              ? updatedBook.latestChapterTitle
+              : info.latestChapterTitle,
+        );
+      } on AntiBotChallengeException {
+        rethrow;
+      } catch (_) {
+        // Keep existing detail metadata if detail rule fails while TOC works.
+      }
+    }
+
+    var chapters = await _chapterRepo.listChapters(updatedBook.id);
+    if (source.isQysg || source.ruleToc != null) {
+      final effectiveTocBook = updatedBook.tocUrl.isNotEmpty
+          ? updatedBook
+          : updatedBook.copyWith(
+              tocUrl: detailUrl,
+            );
+      final tocRes = await _router.getChapterList(source, effectiveTocBook);
+      final parsed = tocRes.data
+          .map((ch) => ch.copyWith(bookId: updatedBook.id))
+          .toList(growable: false);
+      if (parsed.isNotEmpty) {
+        chapters = parsed;
+        updatedBook = updatedBook.copyWith(
+          totalChapters: chapters.length,
+          latestChapterTitle: chapters.last.title,
+          currentChapterTitle: updatedBook.currentChapterTitle.isEmpty
+              ? chapters.first.title
+              : updatedBook.currentChapterTitle,
+        );
+        await _chapterRepo.replaceChapters(updatedBook.id, chapters);
+      }
+    }
+    await _bookRepo.upsertBook(updatedBook);
+    return (book: updatedBook, chapters: chapters);
+  }
+
   Future<({Book book, List<BookChapter> chapters})> refreshBookToc(
     Book book,
   ) async {
@@ -279,12 +404,17 @@ class OnlineBookService {
       sourceUrl: book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl,
       sourceName: book.originName,
     );
-    if (source == null || source.ruleToc == null) {
+    if (source == null || (!source.isQysg && source.ruleToc == null)) {
       final existing = await _chapterRepo.listChapters(book.id);
       return (book: book, chapters: existing);
     }
 
-    final result = await _router.getChapterList(source, book);
+    final effectiveBook = book.tocUrl.isNotEmpty
+        ? book
+        : book.copyWith(
+            tocUrl: book.bookUrl.isNotEmpty ? book.bookUrl : book.originUrl,
+          );
+    final result = await _router.getChapterList(source, effectiveBook);
     final chapters = result.data
         .map((ch) => ch.copyWith(bookId: book.id))
         .toList(growable: false);
@@ -389,7 +519,8 @@ class OnlineBookService {
     if (forceRefresh && result.data.trim().isEmpty) {
       throw StateError('刷新失败，书源返回空正文。');
     }
-    final rawText = result.data.trim().isEmpty ? '本章正文为空。' : result.data;
+    final hasBody = result.data.trim().isNotEmpty;
+    final rawText = hasBody ? result.data : '本章正文为空。';
     final processed = applyReplaceRules
         ? _replaceEngine.apply(
             rawText,
@@ -399,7 +530,9 @@ class OnlineBookService {
           )
         : rawText;
 
-    await _chapterRepo.saveChapterContent(book.id, chapter.index, rawText);
+    if (hasBody) {
+      await _chapterRepo.saveChapterContent(book.id, chapter.index, rawText);
+    }
     return processed;
   }
 
@@ -409,6 +542,63 @@ class OnlineBookService {
       return local.resolveExploreKinds(source);
     }
     return BookSource.parseExploreKinds(source.exploreUrl);
+  }
+
+  Future<List<RowUiItem>> resolveLoginUi(BookSource source) async {
+    final local = _router.localExecutor;
+    if (local is LocalRuleExecutor) {
+      return local.resolveLoginUi(source);
+    }
+    return BookSource.parseLoginUi(source.loginUi);
+  }
+
+  Future<String?> resolveLoginWebUrl(BookSource source) async {
+    if (source.isQysg && _qysgExecutor != null) {
+      final url = await _qysgExecutor.getLoginUrl(source);
+      if (url != null && url.trim().isNotEmpty) {
+        return url.trim();
+      }
+    }
+    if (source.hasWebLoginUrl) {
+      return source.loginUrl!.trim();
+    }
+    return null;
+  }
+
+  Future<LoginScriptExecutionResult> executeLoginAction(
+    BookSource source,
+    String action, {
+    Map<String, String> formValues = const <String, String>{},
+    void Function(String variable)? onVariableChanged,
+  }) async {
+    final local = _router.localExecutor;
+    if (local is LocalRuleExecutor) {
+      return local.executeLoginAction(
+        source,
+        action,
+        formValues: formValues,
+        onVariableChanged: onVariableChanged,
+      );
+    }
+    return const LoginScriptExecutionResult();
+  }
+
+  Future<LoginScriptExecutionResult> executeExploreAction(
+    BookSource source,
+    ExploreKind kind, {
+    Map<String, String> formValues = const <String, String>{},
+    void Function(String variable)? onVariableChanged,
+  }) async {
+    final local = _router.localExecutor;
+    if (local is LocalRuleExecutor) {
+      return local.executeExploreAction(
+        source,
+        kind,
+        formValues: formValues,
+        onVariableChanged: onVariableChanged,
+      );
+    }
+    return const LoginScriptExecutionResult();
   }
 
   Future<bool> validateBookSource(
@@ -444,6 +634,7 @@ class OnlineBookService {
       cookieStore: _cookieStore,
       webViewBridge: _webViewBridge,
       qysgExecutor: _qysgExecutor,
+      userAgentStore: _userAgentStore,
     );
     await debugger.debug(source, queryOrUrl, onEvent: onEvent);
   }

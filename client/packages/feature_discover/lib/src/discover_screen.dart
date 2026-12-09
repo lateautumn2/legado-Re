@@ -14,6 +14,10 @@ class DiscoverScreen extends StatefulWidget {
     required this.onOpenSources,
     this.onOpenSearch,
     this.onResolveExploreKinds,
+    this.onResolveLoginUi,
+    this.onResolveLoginWebUrl,
+    this.onExecuteLoginAction,
+    this.onExecuteExploreAction,
     this.onSaveSourceVariable,
     this.onExplore,
     this.onVerifyInWebView,
@@ -25,6 +29,18 @@ class DiscoverScreen extends StatefulWidget {
   final VoidCallback? onOpenSearch;
   final Future<List<ExploreKind>> Function(BookSource source)?
       onResolveExploreKinds;
+  final Future<List<RowUiItem>> Function(BookSource source)? onResolveLoginUi;
+  final Future<String?> Function(BookSource source)? onResolveLoginWebUrl;
+  final Future<DiscoverActionFeedback> Function(
+    BookSource source,
+    String action,
+    Map<String, String> formValues,
+  )? onExecuteLoginAction;
+  final Future<DiscoverActionFeedback> Function(
+    BookSource source,
+    ExploreKind kind,
+    Map<String, String> formValues,
+  )? onExecuteExploreAction;
   final Future<void> Function(BookSource source, String newVariable)?
       onSaveSourceVariable;
   final Future<List<DiscoverSearchBook>> Function(
@@ -58,6 +74,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   int _selectedPrimaryIdx = 0;
   int _selectedKindIdx = 0;
   int _page = 1;
+  int _requestGeneration = 0;
   bool _loading = false;
   bool _resolvingKinds = false;
   bool _verifyingWebView = false;
@@ -88,14 +105,32 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   }
 
   String _sourceKey(BookSource source) =>
-      '${source.url}|${source.variable}|${source.exploreUrl}';
+      '${source.url}|${source.variable}|${source.exploreUrl}|${source.loginUi}|${(source.qysgHtml ?? '').hashCode}';
 
-  ({List<String> banners, List<_ExplorePrimaryGroup> groups}) _partitionKinds(
-    BookSource? source,
-  ) {
+  String _cleanTabLabel(String raw) =>
+      raw.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+
+  String _resolveHttpUrl(BookSource source, String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    final baseUri = Uri.tryParse(source.url.trim());
+    if (baseUri != null && baseUri.hasScheme && trimmed.isNotEmpty) {
+      return baseUri.resolve(trimmed).toString();
+    }
+    return trimmed;
+  }
+
+  ({
+    List<String> banners,
+    List<ExploreKind> actions,
+    List<_ExplorePrimaryGroup> groups,
+  }) _partitionKinds(BookSource? source) {
     if (source == null) {
       return (
         banners: const <String>[],
+        actions: const <ExploreKind>[],
         groups: const <_ExplorePrimaryGroup>[],
       );
     }
@@ -103,21 +138,45 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     final key = _sourceKey(source);
     final raw = (cached != null && cached.key == key)
         ? cached.kinds
-        : (source.hasJsExplore
+        : ((source.hasJsExplore || source.isQysg)
             ? const <ExploreKind>[]
             : BookSource.parseExploreKinds(source.exploreUrl));
     if (raw.isEmpty) {
       return (
         banners: const <String>[],
+        actions: const <ExploreKind>[],
         groups: const <_ExplorePrimaryGroup>[],
       );
     }
-    final hasHeaders = raw.any((k) => !k.hasUrl);
+
+    final actions = <ExploreKind>[];
+    final browseItems = <ExploreKind>[];
+    for (final item in raw) {
+      if (item.isSpacer) {
+        continue;
+      }
+      if (item.isInteractiveControl || item.isWebView) {
+        actions.add(item);
+      } else {
+        browseItems.add(item);
+      }
+    }
+
+    if (browseItems.isEmpty) {
+      return (
+        banners: const <String>[],
+        actions: actions,
+        groups: const <_ExplorePrimaryGroup>[],
+      );
+    }
+
+    final hasHeaders = browseItems.any((k) => !k.hasUrl);
     if (!hasHeaders) {
       return (
         banners: const <String>[],
+        actions: actions,
         groups: <_ExplorePrimaryGroup>[
-          _ExplorePrimaryGroup(title: '', children: raw),
+          _ExplorePrimaryGroup(title: '', children: browseItems),
         ],
       );
     }
@@ -134,11 +193,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         return;
       }
       if (clean != '书库' && banners.length < 2) {
-        banners.add(title.trim());
+        banners.add(_cleanTabLabel(title));
       }
     }
 
-    for (final item in raw) {
+    for (final item in browseItems) {
       if (!item.hasUrl) {
         if (currentChildren.isNotEmpty) {
           groups.add(
@@ -151,7 +210,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           recordBanner(currentTitle);
         }
         seenHeader = true;
-        currentTitle = item.title;
+        final cleaned = _cleanTabLabel(item.title);
+        currentTitle = cleaned.isEmpty ? '分组' : cleaned;
         currentChildren = <ExploreKind>[];
       } else {
         currentChildren.add(item);
@@ -167,7 +227,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     } else if (seenHeader) {
       recordBanner(currentTitle);
     }
-    return (banners: banners, groups: groups);
+    return (banners: banners, actions: actions, groups: groups);
   }
 
   List<_ExplorePrimaryGroup> _buildGroups(BookSource? source) =>
@@ -204,22 +264,26 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
   }
 
-  Future<void> _loadInitialIfReady() async {
+  Future<void> _loadInitialIfReady({bool allowAutoVerify = true}) async {
     final source = _selectedSource;
     if (source == null) {
       return;
     }
+    final gen = ++_requestGeneration;
     final cacheKey = _sourceKey(source);
     final cached = _kindsCache[source.url];
     if (cached == null || cached.key != cacheKey) {
-      if (source.hasJsExplore && widget.onResolveExploreKinds != null) {
+      if ((source.hasJsExplore || source.isQysg) &&
+          widget.onResolveExploreKinds != null) {
         setState(() {
           _resolvingKinds = true;
           _errorText = null;
+          _challengeUrl = null;
+          _challengeHeaders = const <String, String>{};
         });
         try {
           final resolved = await widget.onResolveExploreKinds!(source);
-          if (!mounted) {
+          if (!mounted || gen != _requestGeneration) {
             return;
           }
           setState(() {
@@ -229,7 +293,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             _selectedKindIdx = 0;
           });
         } on AntiBotChallengeException catch (error) {
-          if (!mounted) {
+          if (!mounted || gen != _requestGeneration) {
             return;
           }
           setState(() {
@@ -238,15 +302,17 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             _challengeHeaders = error.headers;
             _errorText = error.message;
           });
-          await _openChallengeWebView(
-            url: error.challengeUrl,
-            title: '${source.name} - 人机验证',
-            headers: error.headers,
-            retryInitialIfVerified: true,
-          );
+          if (allowAutoVerify && widget.onVerifyInWebView != null) {
+            await _openChallengeWebView(
+              url: error.challengeUrl,
+              title: '${source.name} - 人机验证',
+              headers: error.headers,
+              retryInitialIfVerified: true,
+            );
+          }
           return;
         } catch (error) {
-          if (!mounted) {
+          if (!mounted || gen != _requestGeneration) {
             return;
           }
           setState(() {
@@ -267,11 +333,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       }
     }
 
+    if (!mounted || gen != _requestGeneration) {
+      return;
+    }
     _lastLoadedKey = cacheKey;
     final groups = _buildGroups(source);
     final kind = _currentKind(groups);
     if (kind != null && kind.hasUrl) {
-      await _loadExplore(reset: true);
+      await _loadExplore(reset: true, allowAutoVerify: allowAutoVerify);
     }
   }
 
@@ -291,19 +360,16 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
 
     if (kind.isWebView && widget.onVerifyInWebView != null) {
-      final rawUrl = kind.url!.trim();
-      final resolvedUrl = rawUrl.startsWith('http://') ||
-              rawUrl.startsWith('https://')
-          ? rawUrl
-          : '${source.url.replaceFirst(RegExp(r'/+$'), '')}/${rawUrl.replaceFirst(RegExp(r'^/+'), '')}';
+      final resolvedUrl = _resolveHttpUrl(source, kind.url!);
       await _openChallengeWebView(
         url: resolvedUrl,
-        title: kind.title,
+        title: _cleanTabLabel(kind.title),
         headers: const <String, String>{},
       );
       return;
     }
 
+    final gen = ++_requestGeneration;
     final nextPage = reset ? 1 : _page + 1;
     setState(() {
       _loading = true;
@@ -317,7 +383,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
 
     try {
       final fetched = await handler(source, kind.url!, nextPage);
-      if (!mounted) {
+      if (!mounted || gen != _requestGeneration) {
         return;
       }
       setState(() {
@@ -327,7 +393,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         _loading = false;
       });
     } on AntiBotChallengeException catch (error) {
-      if (!mounted) {
+      if (!mounted || gen != _requestGeneration) {
         return;
       }
       setState(() {
@@ -342,12 +408,12 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           title: '${source.name} - 人机验证',
           headers: error.headers,
         );
-        if (verified && mounted) {
+        if (verified && mounted && gen == _requestGeneration) {
           await _loadExplore(reset: reset, allowAutoVerify: false);
         }
       }
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || gen != _requestGeneration) {
         return;
       }
       setState(() {
@@ -355,6 +421,221 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         _errorText = '发现加载失败: $error';
       });
     }
+  }
+
+  Map<String, String> _decodeVariableStrings(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('{')) {
+      return <String, String>{};
+    }
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        return <String, String>{
+          for (final entry in decoded.entries)
+            if (entry.key != null && entry.value != null)
+              entry.key.toString(): entry.value.toString(),
+        };
+      }
+    } catch (_) {}
+    return <String, String>{};
+  }
+
+  String _formatActionLabel(ExploreKind actionKind) {
+    final cleanTitle = _cleanTabLabel(actionKind.title);
+    final base = cleanTitle.isEmpty ? '操作' : cleanTitle;
+    if (actionKind.isSelectControl ||
+        actionKind.isToggleControl ||
+        actionKind.isTextControl) {
+      final rawDef = actionKind.defaultValue?.trim() ?? '';
+      if (rawDef.isNotEmpty) {
+        var displayVal = rawDef;
+        if (rawDef.startsWith('http://') || rawDef.startsWith('https://')) {
+          displayVal = Uri.tryParse(rawDef)?.host ?? rawDef;
+        }
+        if (displayVal.length > 16) {
+          displayVal = '${displayVal.substring(0, 15)}…';
+        }
+        return '$base: $displayVal';
+      }
+    }
+    return base;
+  }
+
+  Future<void> _dispatchExploreAction(
+    BookSource source,
+    ExploreKind actionKind,
+    Map<String, String> formValues,
+  ) async {
+    if (widget.onExecuteExploreAction != null) {
+      try {
+        final feedback = await widget.onExecuteExploreAction!(
+          source,
+          actionKind,
+          formValues,
+        );
+        if (!mounted) {
+          return;
+        }
+        final toast = feedback.toasts.isNotEmpty
+            ? feedback.toasts.last
+            : feedback.message;
+        if (toast != null && toast.trim().isNotEmpty) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(toast.trim()),
+            ),
+          );
+        }
+        if (feedback.refreshExplore || feedback.updatedVariable != null) {
+          _kindsCache.remove(source.url);
+          _lastLoadedKey = null;
+          await _loadInitialIfReady();
+        }
+      } catch (error) {
+        if (!mounted) {
+          return;
+        }
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('执行操作失败: $error'),
+          ),
+        );
+      }
+      return;
+    }
+
+    if (actionKind.isInteractiveControl) {
+      _openDiscoverConfigSheet(source);
+    }
+  }
+
+  Future<void> _runExploreAction(
+    BookSource source,
+    ExploreKind actionKind,
+  ) async {
+    if (actionKind.isSelectControl && actionKind.chars.isNotEmpty) {
+      final titleText = _cleanTabLabel(actionKind.title);
+      final chosen = await showFloatingSheet<String>(
+        context: context,
+        title: titleText.isEmpty ? '选择选项' : '选择 $titleText',
+        builder: (sheetContext) => ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 380),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final opt in actionKind.chars)
+                  MinimalPill(
+                    label: opt,
+                    selected: opt == actionKind.defaultValue,
+                    onTap: () => Navigator.of(sheetContext).pop(opt),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (chosen == null || !mounted) {
+        return;
+      }
+      final form = _decodeVariableStrings(source.variable);
+      form[actionKind.title] = chosen;
+      await _dispatchExploreAction(source, actionKind, form);
+      return;
+    }
+
+    if (actionKind.isTextControl) {
+      final controller = TextEditingController(
+        text: actionKind.defaultValue ?? '',
+      );
+      final titleText = _cleanTabLabel(actionKind.title);
+      String? submitted;
+      try {
+        submitted = await showFloatingSheet<String>(
+          context: context,
+          title: titleText.isEmpty ? '输入内容' : titleText,
+          builder: (sheetContext) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: actionKind.viewName?.replaceAll("'", '') ??
+                      '输入$titleText',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onSubmitted: (val) =>
+                    Navigator.of(sheetContext).pop(val.trim()),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: MinimalPill(
+                  label: '应用',
+                  selected: true,
+                  onTap: () => Navigator.of(sheetContext)
+                      .pop(controller.text.trim()),
+                ),
+              ),
+            ],
+          ),
+        );
+      } finally {
+        controller.dispose();
+      }
+      if (submitted == null || !mounted) {
+        return;
+      }
+      final form = _decodeVariableStrings(source.variable);
+      form[actionKind.title] = submitted;
+      await _dispatchExploreAction(source, actionKind, form);
+      return;
+    }
+
+    if (actionKind.isToggleControl && actionKind.chars.isNotEmpty) {
+      final idx = actionKind.chars.indexOf(actionKind.defaultValue ?? '');
+      final next = actionKind.chars[(idx + 1) % actionKind.chars.length];
+      final form = _decodeVariableStrings(source.variable);
+      form[actionKind.title] = next;
+      await _dispatchExploreAction(source, actionKind, form);
+      return;
+    }
+
+    final rawAction = (actionKind.action ?? actionKind.url ?? '').trim();
+    if (!source.isQysg && actionKind.isWebView && actionKind.hasUrl) {
+      final resolved = _resolveHttpUrl(source, actionKind.url!);
+      await _openChallengeWebView(
+        url: resolved,
+        title: _cleanTabLabel(actionKind.title),
+        retryInitialIfVerified: true,
+      );
+      return;
+    }
+
+    if (!actionKind.hasJs &&
+        !source.isQysg &&
+        (rawAction.startsWith('http://') || rawAction.startsWith('https://')) &&
+        widget.onVerifyInWebView != null) {
+      await _openChallengeWebView(
+        url: rawAction,
+        title: _cleanTabLabel(actionKind.title),
+        retryInitialIfVerified: true,
+      );
+      return;
+    }
+
+    await _dispatchExploreAction(
+      source,
+      actionKind,
+      _decodeVariableStrings(source.variable),
+    );
   }
 
   Future<bool> _openChallengeWebView({
@@ -371,10 +652,17 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       final verified = await verifier(url, title, headers);
       if (verified && mounted) {
-        setState(() => _errorText = null);
+        setState(() {
+          _errorText = null;
+          _challengeUrl = null;
+        });
         if (retryInitialIfVerified) {
+          final current = _selectedSource;
+          if (current != null) {
+            _kindsCache.remove(current.url);
+          }
           _lastLoadedKey = null;
-          await _loadInitialIfReady();
+          await _loadInitialIfReady(allowAutoVerify: false);
         }
       }
       return verified;
@@ -443,6 +731,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     final selected = _selectedSource;
     final partitioned = _partitionKinds(selected);
     final banners = partitioned.banners;
+    final actions = partitioned.actions;
     final groups = partitioned.groups;
     final activePrimaryIdx =
         groups.isEmpty ? 0 : _selectedPrimaryIdx.clamp(0, groups.length - 1);
@@ -451,6 +740,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         : groups[activePrimaryIdx].children;
     final showPrimaryBar =
         groups.length > 1 || (groups.length == 1 && groups.first.title.isNotEmpty);
+    final activeKindIdx = secondaryKinds.isEmpty
+        ? 0
+        : _selectedKindIdx.clamp(0, secondaryKinds.length - 1);
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom +
         AdaptiveShell.floatingDockReserveHeight +
@@ -554,51 +846,124 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                       ),
                 ),
               ],
+              if (actions.isNotEmpty && selected != null) ...<Widget>[
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 38,
+                  child: ListView.separated(
+                    key: ValueKey<String>('actions-${selected.url}'),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: actions.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final actionKind = actions[index];
+                      final IconData icon;
+                      if (actionKind.isWebView) {
+                        icon = Icons.public_outlined;
+                      } else if (actionKind.isSelectControl) {
+                        icon = Icons.tune_rounded;
+                      } else if (actionKind.isTextControl) {
+                        icon = Icons.edit_outlined;
+                      } else {
+                        icon = Icons.touch_app_outlined;
+                      }
+                      return MinimalPill(
+                        label: _formatActionLabel(actionKind),
+                        icon: icon,
+                        selected: actionKind.isSelectControl &&
+                            (actionKind.defaultValue?.trim().isNotEmpty ??
+                                false),
+                        onTap: () => unawaited(
+                          _runExploreAction(selected, actionKind),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
               if (showPrimaryBar) ...<Widget>[
                 const SizedBox(height: 10),
                 SizedBox(
-                  height: 34,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: groups.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) => MinimalPill(
-                      label: groups[index].title,
-                      selected: activePrimaryIdx == index,
-                      onTap: () {
-                        setState(() {
-                          _selectedPrimaryIdx = index;
-                          _selectedKindIdx = 0;
-                        });
-                        unawaited(_loadExplore(reset: true));
-                      },
-                    ),
+                  height: 38,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ListView.separated(
+                          key: ValueKey<String>('primary-${selected?.url}'),
+                          scrollDirection: Axis.horizontal,
+                          itemCount: groups.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, index) {
+                            final label = _cleanTabLabel(groups[index].title);
+                            return MinimalPill(
+                              label: label.isEmpty ? '分组' : label,
+                              selected: activePrimaryIdx == index,
+                              onTap: () {
+                                setState(() {
+                                  _selectedPrimaryIdx = index;
+                                  _selectedKindIdx = 0;
+                                });
+                                unawaited(_loadExplore(reset: true));
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                      if (groups.length > 6) ...<Widget>[
+                        const SizedBox(width: 8),
+                        MinimalPill(
+                          label: '全部 (${groups.length})',
+                          icon: Icons.grid_view_rounded,
+                          onTap: () => _openGroupPickerSheet(
+                            groups,
+                            activePrimaryIdx,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],
               if (secondaryKinds.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 8),
                 SizedBox(
-                  height: 32,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: secondaryKinds.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final kind = secondaryKinds[index];
-                      final activeKindIdx = _selectedKindIdx.clamp(
-                        0,
-                        secondaryKinds.length - 1,
-                      );
-                      return MinimalPill(
-                        label: kind.title,
-                        selected: activeKindIdx == index,
-                        onTap: () {
-                          setState(() => _selectedKindIdx = index);
-                          unawaited(_loadExplore(reset: true));
-                        },
-                      );
-                    },
+                  height: 38,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ListView.separated(
+                          key: ValueKey<String>(
+                            'secondary-${selected?.url}-$activePrimaryIdx',
+                          ),
+                          scrollDirection: Axis.horizontal,
+                          itemCount: secondaryKinds.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, index) {
+                            final kind = secondaryKinds[index];
+                            final label = _cleanTabLabel(kind.title);
+                            return MinimalPill(
+                              label: label.isEmpty ? '分类' : label,
+                              selected: activeKindIdx == index,
+                              onTap: () {
+                                setState(() => _selectedKindIdx = index);
+                                unawaited(_loadExplore(reset: true));
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                      if (secondaryKinds.length > 8) ...<Widget>[
+                        const SizedBox(width: 8),
+                        MinimalPill(
+                          label: '全部 (${secondaryKinds.length})',
+                          icon: Icons.grid_view_rounded,
+                          onTap: () => _openKindPickerSheet(
+                            secondaryKinds,
+                            activeKindIdx,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],
@@ -643,8 +1008,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                       ),
                     ),
                   )
-                else if (selected.hasJsExplore &&
+                else if ((selected.hasJsExplore || selected.isQysg) &&
                     groups.isEmpty &&
+                    actions.isEmpty &&
                     !_resolvingKinds &&
                     _errorText == null)
                   SliverPadding(
@@ -723,10 +1089,18 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                         headers: _challengeHeaders,
                                       );
                                       if (ok && mounted) {
-                                        await _loadExplore(
-                                          reset: true,
-                                          allowAutoVerify: false,
-                                        );
+                                        if (groups.isEmpty) {
+                                          _kindsCache.remove(selected.url);
+                                          _lastLoadedKey = null;
+                                          await _loadInitialIfReady(
+                                            allowAutoVerify: false,
+                                          );
+                                        } else {
+                                          await _loadExplore(
+                                            reset: true,
+                                            allowAutoVerify: false,
+                                          );
+                                        }
                                       }
                                     },
                                   ),
@@ -734,7 +1108,17 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                   label: '重试',
                                   selected: _challengeUrl == null ||
                                       widget.onVerifyInWebView == null,
-                                  onTap: () => _loadExplore(reset: true),
+                                  onTap: () async {
+                                    if (groups.isEmpty) {
+                                      _kindsCache.remove(selected.url);
+                                      _lastLoadedKey = null;
+                                      await _loadInitialIfReady(
+                                        allowAutoVerify: true,
+                                      );
+                                    } else {
+                                      await _loadExplore(reset: true);
+                                    }
+                                  },
                                 ),
                                 if (sources.length > 1)
                                   MinimalPill(
@@ -804,25 +1188,149 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
+  void _openGroupPickerSheet(
+    List<_ExplorePrimaryGroup> groups,
+    int activeIdx,
+  ) {
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '全部分组 (${groups.length})',
+        builder: (sheetContext) => ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 380),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (var i = 0; i < groups.length; i++)
+                  MinimalPill(
+                    label: _cleanTabLabel(groups[i].title).isEmpty
+                        ? '分组'
+                        : _cleanTabLabel(groups[i].title),
+                    selected: i == activeIdx,
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      setState(() {
+                        _selectedPrimaryIdx = i;
+                        _selectedKindIdx = 0;
+                      });
+                      unawaited(_loadExplore(reset: true));
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openKindPickerSheet(
+    List<ExploreKind> kinds,
+    int activeIdx,
+  ) {
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '全部分类 (${kinds.length})',
+        builder: (sheetContext) => ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 380),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (var i = 0; i < kinds.length; i++)
+                  MinimalPill(
+                    label: _cleanTabLabel(kinds[i].title).isEmpty
+                        ? '分类'
+                        : _cleanTabLabel(kinds[i].title),
+                    selected: i == activeIdx,
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      setState(() => _selectedKindIdx = i);
+                      unawaited(_loadExplore(reset: true));
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openDiscoverConfigSheet(BookSource source) {
-    final rowItems = BookSource.parseLoginUi(source.loginUi);
+    final initialItems = BookSource.parseLoginUi(source.loginUi);
     unawaited(
       showFloatingSheet<void>(
         context: context,
         title: '发现页管理',
         builder: (sheetContext) => _DiscoverVariableSheetBody(
           source: source,
-          rowItems: rowItems,
+          initialItems: initialItems,
+          onResolveLoginUi: widget.onResolveLoginUi == null
+              ? null
+              : () => widget.onResolveLoginUi!(source),
+          onResolveLoginWebUrl: widget.onResolveLoginWebUrl == null
+              ? null
+              : () => widget.onResolveLoginWebUrl!(source),
+          onExecuteLoginAction: widget.onExecuteLoginAction == null
+              ? null
+              : (action, formValues) =>
+                  widget.onExecuteLoginAction!(source, action, formValues),
+          onOpenWebUrl: widget.onVerifyInWebView == null
+              ? null
+              : (String targetUrl, String title) async {
+                  Navigator.of(sheetContext).pop();
+                  final resolved = _resolveHttpUrl(source, targetUrl);
+                  if (!resolved.startsWith('http://') &&
+                      !resolved.startsWith('https://')) {
+                    return;
+                  }
+                  final ok = await _openChallengeWebView(
+                    url: resolved,
+                    title: title,
+                    headers: _challengeHeaders,
+                  );
+                  if (ok && mounted) {
+                    _kindsCache.remove(source.url);
+                    _lastLoadedKey = null;
+                    await _loadInitialIfReady(allowAutoVerify: false);
+                  }
+                },
           onOpenWebView: widget.onVerifyInWebView == null
               ? null
               : () async {
+                  String? dynamicUrl;
+                  if (widget.onResolveLoginWebUrl != null) {
+                    try {
+                      dynamicUrl = await widget.onResolveLoginWebUrl!(source);
+                    } catch (_) {}
+                  }
+                  if (!sheetContext.mounted) {
+                    return;
+                  }
                   Navigator.of(sheetContext).pop();
-                  final target = (source.loginUrl != null &&
-                          source.loginUrl!.trim().startsWith('http'))
-                      ? source.loginUrl!.trim()
-                      : (_challengeUrl ?? source.url);
+                  final trimmedDyn = dynamicUrl?.trim() ?? '';
+                  final target = (!trimmedDyn.startsWith('[') &&
+                          (trimmedDyn.startsWith('http://') ||
+                              trimmedDyn.startsWith('https://')))
+                      ? trimmedDyn
+                      : (source.hasWebLoginUrl
+                          ? source.loginUrl!.trim()
+                          : (_challengeUrl ?? source.url));
                   if (!target.startsWith('http://') &&
                       !target.startsWith('https://')) {
+                    if (mounted) {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        const SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          content: Text('该书源使用内置弹窗界面，请直接点击上方功能按钮'),
+                        ),
+                      );
+                    }
                     return;
                   }
                   final ok = await _openChallengeWebView(
@@ -833,9 +1341,17 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   if (ok && mounted) {
                     _kindsCache.remove(source.url);
                     _lastLoadedKey = null;
-                    await _loadInitialIfReady();
+                    await _loadInitialIfReady(allowAutoVerify: false);
                   }
                 },
+          onAfterActionReload: () {
+            if (!mounted) {
+              return;
+            }
+            _kindsCache.remove(source.url);
+            _lastLoadedKey = null;
+            unawaited(_loadInitialIfReady());
+          },
           onSaveVariable: (newVar) async {
             await widget.onSaveSourceVariable!(source, newVar);
             if (!mounted) {
@@ -941,15 +1457,28 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
 class _DiscoverVariableSheetBody extends StatefulWidget {
   const _DiscoverVariableSheetBody({
     required this.source,
-    required this.rowItems,
+    required this.initialItems,
     required this.onSaveVariable,
+    this.onResolveLoginUi,
+    this.onResolveLoginWebUrl,
+    this.onExecuteLoginAction,
+    this.onOpenWebUrl,
     this.onOpenWebView,
+    this.onAfterActionReload,
   });
 
   final BookSource source;
-  final List<RowUiItem> rowItems;
+  final List<RowUiItem> initialItems;
   final Future<void> Function(String newVariable) onSaveVariable;
+  final Future<List<RowUiItem>> Function()? onResolveLoginUi;
+  final Future<String?> Function()? onResolveLoginWebUrl;
+  final Future<DiscoverActionFeedback> Function(
+    String action,
+    Map<String, String> formValues,
+  )? onExecuteLoginAction;
+  final Future<void> Function(String url, String title)? onOpenWebUrl;
   final Future<void> Function()? onOpenWebView;
+  final VoidCallback? onAfterActionReload;
 
   @override
   State<_DiscoverVariableSheetBody> createState() =>
@@ -960,6 +1489,10 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
   late final TextEditingController _rawController;
   final Map<String, TextEditingController> _fieldControllers =
       <String, TextEditingController>{};
+  final Map<String, String> _selectedChoices = <String, String>{};
+  late List<RowUiItem> _items;
+  bool _loadingUi = false;
+  bool _runningAction = false;
   bool _saving = false;
   String? _statusText;
 
@@ -967,13 +1500,65 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
   void initState() {
     super.initState();
     _rawController = TextEditingController(text: widget.source.variable);
-    final parsed = _decodeVariableMap(widget.source.variable);
-    for (final item in widget.rowItems) {
-      if (item.type.toLowerCase() != 'button') {
-        _fieldControllers[item.name] = TextEditingController(
-          text: parsed[item.name]?.toString() ?? '',
-        );
+    _items = widget.initialItems;
+    _syncControlsFromItems(_items);
+    if (widget.onResolveLoginUi != null &&
+        (widget.source.hasJsLoginUi || widget.source.isQysg)) {
+      unawaited(_loadDynamicLoginUi());
+    }
+  }
+
+  void _syncControlsFromItems(List<RowUiItem> items) {
+    final parsed = _decodeVariableMap(_rawController.text);
+    for (final item in items) {
+      final type = item.type.toLowerCase();
+      if (type == 'button') {
+        continue;
       }
+      final savedVal = parsed[item.name]?.toString();
+      if (type == 'toggle' || type == 'select') {
+        final fallback = item.defaultValue ??
+            (item.chars.isNotEmpty
+                ? item.chars.first
+                : (type == 'toggle' ? '开' : ''));
+        _selectedChoices.putIfAbsent(item.name, () => savedVal ?? fallback);
+      } else {
+        final existingController = _fieldControllers[item.name];
+        if (existingController == null) {
+          _fieldControllers[item.name] = TextEditingController(
+            text: savedVal ?? item.defaultValue ?? '',
+          );
+        } else if (savedVal != null && existingController.text.isEmpty) {
+          existingController.text = savedVal;
+        }
+      }
+    }
+  }
+
+  Future<void> _loadDynamicLoginUi() async {
+    final resolver = widget.onResolveLoginUi;
+    if (resolver == null) {
+      return;
+    }
+    setState(() => _loadingUi = true);
+    try {
+      final resolved = await resolver();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _items = resolved;
+        _syncControlsFromItems(resolved);
+        _loadingUi = false;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loadingUi = false;
+        _statusText = '动态登录 UI 解析失败: $error';
+      });
     }
   }
 
@@ -997,6 +1582,92 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
     return <String, Object?>{};
   }
 
+  Map<String, String> _collectFormValues() {
+    final values = <String, String>{};
+    for (final entry in _fieldControllers.entries) {
+      values[entry.key] = entry.value.text;
+    }
+    for (final entry in _selectedChoices.entries) {
+      values[entry.key] = entry.value;
+    }
+    return values;
+  }
+
+  void _applyUpdatedUiData(Map<String, String> updatedUiData) {
+    for (final entry in updatedUiData.entries) {
+      if (_fieldControllers.containsKey(entry.key)) {
+        _fieldControllers[entry.key]!.text = entry.value;
+      } else {
+        _selectedChoices[entry.key] = entry.value;
+      }
+    }
+  }
+
+  Future<void> _handleButtonTap(RowUiItem btn) async {
+    final trimmedAction = btn.action?.trim() ?? '';
+    if (!trimmedAction.startsWith('@js') &&
+        !trimmedAction.startsWith('<js>') &&
+        (trimmedAction.startsWith('http://') ||
+            trimmedAction.startsWith('https://')) &&
+        widget.onOpenWebUrl != null) {
+      await widget.onOpenWebUrl!(
+        trimmedAction,
+        '${widget.source.name} · ${btn.name}',
+      );
+      return;
+    }
+
+    final executor = widget.onExecuteLoginAction;
+    if (executor == null) {
+      setState(() {
+        _statusText = trimmedAction.isEmpty
+            ? '已选择动作「${btn.name}」'
+            : '已触发「${btn.name}」';
+      });
+      return;
+    }
+
+    setState(() {
+      _runningAction = true;
+      _statusText = null;
+    });
+    try {
+      final feedback = await executor(trimmedAction, _collectFormValues());
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _runningAction = false;
+        if (feedback.updatedUiData != null) {
+          _applyUpdatedUiData(feedback.updatedUiData!);
+        }
+        if (feedback.updatedVariable != null) {
+          _rawController.text = feedback.updatedVariable!;
+        }
+        final toast = feedback.toasts.isNotEmpty
+            ? feedback.toasts.last
+            : feedback.message;
+        _statusText = (toast != null && toast.trim().isNotEmpty)
+            ? toast.trim()
+            : '已执行「${btn.name}」';
+      });
+      if (feedback.refreshUi) {
+        await _loadDynamicLoginUi();
+      }
+      if (feedback.refreshExplore || feedback.updatedVariable != null) {
+        widget.onAfterActionReload?.call();
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _runningAction = false;
+        _statusText = '执行「${btn.name}」失败: $error';
+      });
+    }
+  }
+
   @override
   void dispose() {
     _rawController.dispose();
@@ -1014,7 +1685,7 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
     try {
       var nextValue = '';
       if (!clear) {
-        if (_fieldControllers.isNotEmpty) {
+        if (_fieldControllers.isNotEmpty || _selectedChoices.isNotEmpty) {
           final merged = _decodeVariableMap(_rawController.text);
           for (final entry in _fieldControllers.entries) {
             final value = entry.value.text;
@@ -1022,6 +1693,13 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
               merged.remove(entry.key);
             } else {
               merged[entry.key] = value;
+            }
+          }
+          for (final entry in _selectedChoices.entries) {
+            if (entry.value.isEmpty) {
+              merged.remove(entry.key);
+            } else {
+              merged[entry.key] = entry.value;
             }
           }
           nextValue = merged.isEmpty ? '' : jsonEncode(merged);
@@ -1046,12 +1724,122 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final buttonItems = widget.rowItems
-        .where((item) => item.type.toLowerCase() == 'button')
-        .toList(growable: false);
-    final inputItems = widget.rowItems
-        .where((item) => item.type.toLowerCase() != 'button')
-        .toList(growable: false);
+    final hasNonButtonControl =
+        _items.any((item) => item.type.toLowerCase() != 'button');
+
+    final orderedChildren = <Widget>[];
+    final pendingButtons = <RowUiItem>[];
+
+    void flushButtons() {
+      if (pendingButtons.isEmpty) {
+        return;
+      }
+      final snapshot = List<RowUiItem>.from(pendingButtons);
+      pendingButtons.clear();
+      orderedChildren.add(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: snapshot
+              .map(
+                (btn) => MinimalPill(
+                  label: btn.name,
+                  onTap: (_saving || _runningAction)
+                      ? null
+                      : () => unawaited(_handleButtonTap(btn)),
+                ),
+              )
+              .toList(growable: false),
+        ),
+      );
+      orderedChildren.add(const SizedBox(height: 12));
+    }
+
+    for (final item in _items) {
+      final itemType = item.type.toLowerCase();
+      if (itemType == 'button') {
+        final act = item.action?.trim() ?? '';
+        if (act.isEmpty &&
+            (item.name.contains('===') ||
+                item.name.contains('---') ||
+                item.name.contains('───'))) {
+          flushButtons();
+          orderedChildren.add(
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Center(
+                child: Text(
+                  item.name,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: tokens.inkMuted,
+                      ),
+                ),
+              ),
+            ),
+          );
+          continue;
+        }
+        pendingButtons.add(item);
+        continue;
+      }
+
+      flushButtons();
+      orderedChildren.add(
+        Text(
+          item.name,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: tokens.inkPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+        ),
+      );
+      orderedChildren.add(const SizedBox(height: 6));
+      if (itemType == 'toggle') {
+        final options =
+            item.chars.isNotEmpty ? item.chars : const <String>['开', '关'];
+        final current = _selectedChoices[item.name] ?? options.first;
+        orderedChildren.add(
+          MinimalPill(
+            label: '$current (点击切换)',
+            selected: true,
+            onTap: () {
+              final idx = options.indexOf(current);
+              final next = options[(idx + 1) % options.length];
+              setState(() => _selectedChoices[item.name] = next);
+            },
+          ),
+        );
+      } else if (itemType == 'select') {
+        orderedChildren.add(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final opt in item.chars)
+                MinimalPill(
+                  label: opt,
+                  selected: _selectedChoices[item.name] == opt,
+                  onTap: () => setState(() => _selectedChoices[item.name] = opt),
+                ),
+            ],
+          ),
+        );
+      } else {
+        orderedChildren.add(
+          TextField(
+            controller: _fieldControllers[item.name],
+            obscureText: itemType == 'password',
+            decoration: InputDecoration(
+              hintText: '输入 ${item.name}',
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        );
+      }
+      orderedChildren.add(const SizedBox(height: 10));
+    }
+    flushButtons();
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 460),
@@ -1064,50 +1852,13 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
               '书源「${widget.source.name}」变量配置 (source.getVariable / setVariable)',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            if (_loadingUi) ...<Widget>[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(minHeight: 2),
+            ],
             const SizedBox(height: 12),
-            if (buttonItems.isNotEmpty) ...<Widget>[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: buttonItems
-                    .map(
-                      (btn) => MinimalPill(
-                        label: btn.name,
-                        onTap: () {
-                          final trimmedAction = btn.action?.trim() ?? '';
-                          setState(() {
-                            _statusText = trimmedAction.isEmpty
-                                ? '已选择动作「${btn.name}」'
-                                : '已触发「${btn.name}」(${trimmedAction.length > 48 ? '${trimmedAction.substring(0, 48)}...' : trimmedAction})';
-                          });
-                        },
-                      ),
-                    )
-                    .toList(growable: false),
-              ),
-              const SizedBox(height: 12),
-            ],
-            for (final item in inputItems) ...<Widget>[
-              Text(
-                item.name,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: tokens.inkPrimary,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _fieldControllers[item.name],
-                obscureText: item.type.toLowerCase() == 'password',
-                decoration: InputDecoration(
-                  hintText: '输入 ${item.name}',
-                  isDense: true,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (inputItems.isEmpty) ...<Widget>[
+            ...orderedChildren,
+            if (!hasNonButtonControl) ...<Widget>[
               TextField(
                 controller: _rawController,
                 minLines: 2,
@@ -1129,24 +1880,29 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
               ),
               const SizedBox(height: 10),
             ],
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
               children: <Widget>[
                 if (widget.onOpenWebView != null)
                   MinimalPill(
                     label: '网页 / 人机验证',
                     icon: Icons.verified_user_outlined,
-                    onTap: _saving ? null : () => unawaited(widget.onOpenWebView!()),
+                    onTap: (_saving || _runningAction)
+                        ? null
+                        : () => unawaited(widget.onOpenWebView!()),
                   ),
-                const Spacer(),
                 MinimalPill(
                   label: '清空变量',
-                  onTap: _saving ? null : () => _save(clear: true),
+                  onTap: (_saving || _runningAction)
+                      ? null
+                      : () => _save(clear: true),
                 ),
-                const SizedBox(width: 8),
                 MinimalPill(
                   label: _saving ? '保存中...' : '保存并刷新',
                   selected: true,
-                  onTap: _saving ? null : () => _save(),
+                  onTap: (_saving || _runningAction) ? null : () => _save(),
                 ),
               ],
             ),
