@@ -106,8 +106,27 @@ class SqliteChapterRepository implements ChapterRepository {
   }
 
   @override
-  Future<void> replaceChapters(String bookId, List<BookChapter> chapters) async {
+  Future<void> replaceChapters(
+    String bookId,
+    List<BookChapter> chapters, {
+    bool preserveCachedContent = false,
+  }) async {
     _database.runInTransaction(() {
+      final retain = preserveCachedContent && chapters.isNotEmpty;
+      final unique = retain ? uniqueChapterUrls(chapters) : const <String>{};
+      if (retain) {
+        // Keep large bodies inside SQLite, not in a Dart map. DDL and the
+        // replacement are part of the same transaction, including rollback.
+        _database.raw.execute(
+          'CREATE TEMP TABLE toc_cache (url TEXT PRIMARY KEY, content TEXT NOT NULL);',
+        );
+        _database.raw.execute('''
+          INSERT INTO toc_cache
+          SELECT url, MAX(content) FROM book_chapters
+          WHERE book_id = ? AND is_volume = 0
+          GROUP BY url HAVING COUNT(*) = 1 AND MAX(content) IS NOT NULL;
+        ''', [bookId]);
+      }
       final deleteStmt = _database.raw.prepare(
         'DELETE FROM book_chapters WHERE book_id = ?;',
       );
@@ -121,10 +140,13 @@ class SqliteChapterRepository implements ChapterRepository {
         return;
       }
 
+      final body = retain
+          ? 'COALESCE(?, (SELECT content FROM toc_cache WHERE url = ?))'
+          : '?';
       final insertStmt = _database.raw.prepare('''
         INSERT INTO book_chapters (
           id, book_id, chapter_index, title, url, start_offset, end_offset, is_volume, content
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, $body);
       ''');
       try {
         for (final chapter in chapters) {
@@ -138,11 +160,13 @@ class SqliteChapterRepository implements ChapterRepository {
             chapter.endOffset,
             chapter.isVolume ? 1 : 0,
             chapter.content,
+            if (retain) !chapter.isVolume && unique.contains(chapter.url) ? chapter.url : null,
           ]);
         }
       } finally {
         insertStmt.close();
       }
+      if (retain) _database.raw.execute('DROP TABLE temp.toc_cache;');
     });
   }
 

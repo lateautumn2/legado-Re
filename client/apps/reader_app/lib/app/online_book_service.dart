@@ -385,7 +385,7 @@ class OnlineBookService {
               ? chapters.first.title
               : updatedBook.currentChapterTitle,
         );
-        await _chapterRepo.replaceChapters(updatedBook.id, chapters);
+        await _chapterRepo.replaceChapters(updatedBook.id, chapters, preserveCachedContent: true);
       }
     }
     await _bookRepo.upsertBook(updatedBook);
@@ -427,7 +427,7 @@ class OnlineBookService {
             ? chapters.first.title
             : book.currentChapterTitle,
       );
-      await _chapterRepo.replaceChapters(book.id, chapters);
+      await _chapterRepo.replaceChapters(book.id, chapters, preserveCachedContent: true);
       await _bookRepo.upsertBook(updatedBook);
     }
     return (book: updatedBook, chapters: chapters);
@@ -509,18 +509,14 @@ class OnlineBookService {
       sourceName: book.originName,
     );
     if (source == null) {
-      if (forceRefresh) {
-        throw StateError('未找到对应书源 (${book.originName})，无法加载章节内容。');
-      }
-      return '未找到对应书源 (${book.originName})，无法加载章节内容。';
+      throw StateError('未找到对应书源 (${book.originName})，无法加载章节内容。');
     }
 
     final result = await _router.getContent(source, book, chapter);
-    if (forceRefresh && result.data.trim().isEmpty) {
-      throw StateError('刷新失败，书源返回空正文。');
+    final rawText = result.data;
+    if (rawText.trim().isEmpty) {
+      throw StateError('书源返回空正文。');
     }
-    final hasBody = result.data.trim().isNotEmpty;
-    final rawText = hasBody ? result.data : '本章正文为空。';
     final processed = applyReplaceRules
         ? _replaceEngine.apply(
             rawText,
@@ -530,9 +526,7 @@ class OnlineBookService {
           )
         : rawText;
 
-    if (hasBody) {
-      await _chapterRepo.saveChapterContent(book.id, chapter.index, rawText);
-    }
+    await _chapterRepo.saveChapterContent(book.id, chapter.index, rawText);
     return processed;
   }
 

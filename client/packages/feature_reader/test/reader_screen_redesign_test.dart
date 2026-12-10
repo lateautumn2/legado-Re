@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
+import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_reader/feature_reader.dart';
 import 'package:flutter/services.dart';
@@ -48,6 +49,91 @@ void main() {
     totalChapters: 2,
     isLocal: true,
   );
+
+  for (final challenge in [false, true]) {
+    testWidgets('Failed chapter does not save progress; retry restores page (challenge: $challenge)', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final saved = <(int, int)>[];
+      final attempts = <(int, bool)>[];
+      var verifications = 0;
+      await tester.pumpWidget(MaterialApp(
+        home: ReaderScreen(
+          book: onlineBook.copyWith(currentChapterIndex: 1, currentPageIndex: 3),
+          chapters: sampleChapters,
+          readerSettings: const ReaderSettings(),
+          themePreset: ThemePreset.paperLight,
+          accentPreset: AccentPreset.slateTeal,
+          onUpdateReaderSettings: (_) {},
+          onSelectThemePreset: (_) {},
+          onProgressChanged: ({required chapterIndex, required chapterTitle, required pageIndex, required progress}) {
+            saved.add((chapterIndex, pageIndex));
+          },
+          onVerifyInWebView: (_, __, ___) async => ++verifications > 1,
+          loadChapterContent: (chapter, {forceRefresh = false}) async {
+            attempts.add((chapter.index, forceRefresh));
+            if (attempts.length == 1) {
+              if (challenge) {
+                throw const AntiBotChallengeException('verification needed', challengeUrl: 'https://example.invalid/');
+              }
+              throw StateError('offline');
+            }
+            return List.filled(140, 'A long paragraph with enough words to fill many pages.').join('\n');
+          },
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(saved, isEmpty);
+      expect(verifications, challenge ? 1 : 0);
+      await tester.tap(find.text(challenge ? '打开 WebView 验证' : '重试'));
+      await tester.pumpAndSettle();
+      expect(attempts, [(1, false), (1, true)]);
+      expect(saved.last, (1, 3));
+      await tester.tapAt(const Offset(370, 420));
+      await tester.pumpAndSettle();
+      expect(saved.last, (1, 4));
+    });
+  }
+
+  testWidgets('Failed next chapter leaves last readable chapter saved', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final saved = <(int, int)>[];
+    final attempts = <int>[];
+    await tester.pumpWidget(MaterialApp(
+      home: ReaderScreen(
+        book: onlineBook,
+        chapters: sampleChapters,
+        readerSettings: const ReaderSettings(),
+        themePreset: ThemePreset.paperLight,
+        accentPreset: AccentPreset.slateTeal,
+        onUpdateReaderSettings: (_) {},
+        onSelectThemePreset: (_) {},
+        onProgressChanged: ({required chapterIndex, required chapterTitle, required pageIndex, required progress}) {
+          saved.add((chapterIndex, pageIndex));
+        },
+        loadChapterContent: (chapter, {forceRefresh = false}) async {
+          attempts.add(chapter.index);
+          if (chapter.index == 1 && !forceRefresh) throw StateError('offline');
+          return 'Single page';
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(saved, [(0, 0)]);
+    await tester.tapAt(const Offset(370, 420));
+    await tester.pumpAndSettle();
+    expect(attempts, [0, 1]);
+    expect(saved, [(0, 0)]);
+    await tester.tap(find.text('\u91cd\u8bd5'));
+    await tester.pumpAndSettle();
+    expect(attempts, [0, 1, 1]);
+    expect(saved, [(0, 0), (1, 0)]);
+  });
 
   group('ReaderScreen Redesign (R1-R7)', () {
     testWidgets('R1 Head has strictly 3 icon-only buttons, refresh handles success & failure, local disables change-source',

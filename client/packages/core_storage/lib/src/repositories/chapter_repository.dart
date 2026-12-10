@@ -1,12 +1,27 @@
 import 'package:core_domain/core_domain.dart';
 
+/// A source may reuse chapter URLs. Ambiguous or empty keys cannot identify a body.
+Set<String> uniqueChapterUrls(List<BookChapter> chapters) {
+  final seen = <String>{};
+  final duplicate = <String>{};
+  for (final ch in chapters) {
+    if (ch.isVolume || ch.url.trim().isEmpty) continue;
+    if (!seen.add(ch.url)) duplicate.add(ch.url);
+  }
+  return seen..removeAll(duplicate);
+}
+
 abstract interface class ChapterRepository {
   Future<List<BookChapter>> listChapters(String bookId);
   Future<BookChapter?> getChapter(String bookId, int index);
   Future<String?> getChapterContent(String bookId, int index);
   Future<void> saveChapterContent(String bookId, int index, String content);
   Future<void> clearChapterContent(String bookId, int index);
-  Future<void> replaceChapters(String bookId, List<BookChapter> chapters);
+  Future<void> replaceChapters(
+    String bookId,
+    List<BookChapter> chapters, {
+    bool preserveCachedContent = false,
+  });
   Future<int> countCachedOnlineChapters();
   Future<int> clearCachedOnlineChapters();
   Future<int> clearCachedChaptersForBook(String bookId);
@@ -81,8 +96,28 @@ class InMemoryChapterRepository implements ChapterRepository {
   }
 
   @override
-  Future<void> replaceChapters(String bookId, List<BookChapter> chapters) async {
-    _chaptersByBook[bookId] = List<BookChapter>.from(chapters);
+  Future<void> replaceChapters(
+    String bookId,
+    List<BookChapter> chapters, {
+    bool preserveCachedContent = false,
+  }) async {
+    if (!preserveCachedContent) {
+      _chaptersByBook[bookId] = List<BookChapter>.from(chapters);
+      return;
+    }
+    final old = _chaptersByBook[bookId] ?? const <BookChapter>[];
+    final existing = <String, String?>{};
+    for (final ch in old.where((ch) => !ch.isVolume)) {
+      existing[ch.url] = existing.containsKey(ch.url) ? null : ch.content;
+    }
+    final unique = uniqueChapterUrls(chapters);
+    _chaptersByBook[bookId] = [
+      for (final ch in chapters)
+        if (ch.content == null && !ch.isVolume && unique.contains(ch.url))
+          ch.copyWith(content: existing[ch.url])
+        else
+          ch,
+    ];
   }
 
   @override

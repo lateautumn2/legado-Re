@@ -156,6 +156,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _verifyingWebView = false;
   bool _isScreenLocked = false;
   bool _isModalSheetOpen = false;
+  String? _loadError;
+  Future<void> Function(bool allowAutoVerify)? _retryFailedLoad;
   String? _challengeUrl;
   Map<String, String> _challengeHeaders = const <String, String>{};
 
@@ -318,6 +320,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _autoTurnTimer = Timer.periodic(Duration(seconds: seconds), (_) {
       if (!mounted ||
           _loadingChapter ||
+          _loadError != null ||
           _refreshingChapter ||
           _showOverlay ||
           _isScreenLocked ||
@@ -393,9 +396,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
       return false;
     }
     _verifyingWebView = true;
+    final token = _loadToken;
     try {
       final verified = await verifier(url, title, headers);
-      if (verified && mounted) {
+      if (!mounted || token != _loadToken) return false;
+      if (verified) {
         setState(() {
           _challengeUrl = null;
           _challengeHeaders = const <String, String>{};
@@ -418,6 +423,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
     bool allowAutoVerify = true,
   }) async {
     final token = ++_loadToken;
+    _loadError = null;
+    _retryFailedLoad = null;
+    _challengeUrl = null;
+    _challengeHeaders = const <String, String>{};
     if (widget.chapters.isEmpty) {
       setState(() {
         _loadingChapter = false;
@@ -448,6 +457,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _activeSelection = null;
       _clearSelectionNonce++;
     });
+
+    void fail(String message) {
+      if (!mounted || token != _loadToken) return;
+      setState(() {
+        _loadingChapter = false;
+        _loadError = '${chapter.title}\n$message';
+        _retryFailedLoad = (allowVerify) => _loadChapter(
+          safeIndex,
+          initialPageIndex: initialPageIndex,
+          jumpToLastPage: jumpToLastPage,
+          explicitDirection: explicitDirection,
+          preserveRatio: preserveRatio,
+          highlightToLocate: highlightToLocate,
+          forceRefresh: true,
+          allowAutoVerify: allowVerify,
+        );
+      });
+    }
 
     String content;
     try {
@@ -485,9 +512,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
           return;
         }
       }
-      content = '站点触发人机验证，请点击下方「打开 WebView 验证」完成后重试。';
+      fail('站点触发人机验证，请点击下方「打开 WebView 验证」完成后重试。');
+      return;
     } catch (error) {
-      content = '章节加载失败：$error\n可点击顶部或下方「重试」重新获取。';
+      fail('章节加载失败：$error\n可点击顶部或下方「重试」重新获取。');
+      return;
     }
 
     if (!mounted || token != _loadToken) {
@@ -563,7 +592,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   Future<void> _refreshCurrentChapter({bool allowAutoVerify = true}) async {
-    if (_refreshingChapter || widget.chapters.isEmpty) {
+    final retry = _retryFailedLoad;
+    if (retry != null) {
+      await retry(allowAutoVerify);
+      return;
+    }
+    if (_loadingChapter || _refreshingChapter || widget.chapters.isEmpty) {
       return;
     }
     final chapter = _currentChapter;
@@ -697,7 +731,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _ensurePaginated(Size viewportSize) {
-    if (_loadingChapter) {
+    if (_loadingChapter || _loadError != null) {
       return;
     }
     final sizeChanged = _lastViewportSize == null ||
@@ -721,7 +755,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _nextPage(double viewportWidth) {
-    if (_loadingChapter || _pages.isEmpty || _isScreenLocked) {
+    if (_loadingChapter || _loadError != null || _pages.isEmpty || _isScreenLocked) {
       return;
     }
     final step = _pageStep(viewportWidth);
@@ -746,7 +780,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _previousPage(double viewportWidth) {
-    if (_loadingChapter || _pages.isEmpty || _isScreenLocked) {
+    if (_loadingChapter || _loadError != null || _pages.isEmpty || _isScreenLocked) {
       return;
     }
     final step = _pageStep(viewportWidth);
@@ -787,6 +821,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _emitProgress() {
+    if (_loadingChapter || _loadError != null || widget.chapters.isEmpty) return;
     widget.onProgressChanged?.call(
       chapterIndex: _chapterIndex,
       chapterTitle: _chapterTitle,
@@ -1552,6 +1587,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
           return Stack(
             children: <Widget>[
+              if (_loadError == null)
               MinimalReaderCanvas(
                 pages: _pages,
                 currentPageIndex: _pageIndex,
@@ -1676,7 +1712,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ),
                   ),
                 ),
-              if (_showOverlay && !_isScreenLocked)
+              if ((_showOverlay || _loadError != null) && !_isScreenLocked)
                 Positioned(
                   top: 0,
                   left: 0,
@@ -1805,7 +1841,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     onOpenSettings: _openSettingsSheet,
                   ),
                 ),
-              if (_challengeUrl != null && !_isScreenLocked)
+              if ((_loadError != null || _challengeUrl != null) && !_isScreenLocked)
                 Positioned(
                   left: 16,
                   right: 16,
@@ -1821,10 +1857,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
                         Text(
-                          '当前章节需完成人机验证',
+                          _loadError ?? '当前章节需完成人机验证',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
-                        if (widget.onVerifyInWebView != null)
+                        if (_challengeUrl != null && widget.onVerifyInWebView != null)
                           MinimalPill(
                             label: '打开 WebView 验证',
                             icon: Icons.verified_user_outlined,
@@ -1832,6 +1868,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             onTap: _verifyingWebView
                                 ? null
                                 : () async {
+                                    final token = _loadToken;
                                     final url = _challengeUrl;
                                     if (url == null) {
                                       return;
@@ -1841,7 +1878,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       title: '${widget.book.title} - 人机验证',
                                       headers: _challengeHeaders,
                                     );
-                                    if (ok && mounted) {
+                                    if (ok && mounted && token == _loadToken) {
                                       await _refreshCurrentChapter(
                                         allowAutoVerify: false,
                                       );

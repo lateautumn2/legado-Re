@@ -54,6 +54,33 @@ void main() {
       db.dispose();
     });
 
+    for (final sqlite in [false, true]) {
+      test('TOC refresh preserves only unambiguous matching bodies (sqlite=$sqlite)', () async {
+        const id = 'toc-test';
+        await bookRepo.upsertBook(const Book(id: id, title: 'Book', author: 'Author', mediaType: BookMediaType.text));
+        final ChapterRepository repo = sqlite ? chapterRepo : InMemoryChapterRepository();
+        List<BookChapter> toc(List<String> urls) => [
+          for (var i = 0; i < urls.length; i++)
+            BookChapter(id: '$id:$i', bookId: id, index: i, title: 'Chapter $i', url: urls[i]),
+        ];
+        Future<List<String?>> bodies(int count) async => [
+          for (var i = 0; i < count; i++) await repo.getChapterContent(id, i),
+        ];
+        final original = toc(['a', 'b', 'remove', 'dup', 'dup', '', 'now-twice']);
+        await repo.replaceChapters(id, original);
+        for (var i = 0; i < original.length; i++) {
+          await repo.saveChapterContent(id, i, 'body $i');
+        }
+        await repo.replaceChapters(id, original, preserveCachedContent: true);
+        expect(await bodies(7), ['body 0', 'body 1', 'body 2', null, null, null, 'body 6']);
+        final next = toc(['new', 'b', 'a', 'now-twice', 'now-twice']);
+        await repo.replaceChapters(id, next, preserveCachedContent: true);
+        expect(await bodies(5), [null, 'body 1', 'body 0', null, null]);
+        expect((await repo.listChapters(id)).map((c) => c.url), next.map((c) => c.url));
+        await repo.replaceChapters(id, next);
+        expect(await bodies(5), everyElement(isNull));
+      });
+    }
     test('Book, Chapter, and Bookmark CRUD with reading position and cascade delete',
         () async {
       const book = Book(
