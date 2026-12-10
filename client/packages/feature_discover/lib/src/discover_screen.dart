@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:core_domain/core_domain.dart';
@@ -84,7 +84,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   Map<String, String> _challengeHeaders = const <String, String>{};
   final Map<String, ({String key, List<ExploreKind> kinds})> _kindsCache =
       <String, ({String key, List<ExploreKind> kinds})>{};
-  String? _lastLoadedKey;
+  String? _activeSourceKey;
   List<DiscoverSearchBook> _books = const <DiscoverSearchBook>[];
 
   List<BookSource> get _exploreSources => widget.sources
@@ -255,22 +255,32 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   @override
   void didUpdateWidget(covariant DiscoverScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.sources != widget.sources) {
-      final selected = _selectedSource;
-      final currentKey = selected == null ? null : _sourceKey(selected);
-      if (selected != null && currentKey != _lastLoadedKey && !_loading) {
-        unawaited(_loadInitialIfReady());
-      }
+    final source = _selectedSource;
+    if ((source == null ? null : _sourceKey(source)) != _activeSourceKey) {
+      unawaited(_loadInitialIfReady());
     }
   }
 
   Future<void> _loadInitialIfReady({bool allowAutoVerify = true}) async {
     final source = _selectedSource;
-    if (source == null) {
-      return;
-    }
     final gen = ++_requestGeneration;
-    final cacheKey = _sourceKey(source);
+    final cacheKey = source == null ? null : _sourceKey(source);
+    setState(() {
+      if (_activeSourceKey != cacheKey) {
+        _selectedPrimaryIdx = 0;
+        _selectedKindIdx = 0;
+      }
+      _activeSourceKey = cacheKey;
+      _books = const <DiscoverSearchBook>[];
+      _page = 1;
+      _hasMore = false;
+      _loading = false;
+      _resolvingKinds = false;
+      _errorText = null;
+      _challengeUrl = null;
+      _challengeHeaders = const <String, String>{};
+    });
+    if (source == null || cacheKey == null) return;
     final cached = _kindsCache[source.url];
     if (cached == null || cached.key != cacheKey) {
       if ((source.hasJsExplore || source.isQysg) &&
@@ -336,7 +346,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     if (!mounted || gen != _requestGeneration) {
       return;
     }
-    _lastLoadedKey = cacheKey;
     final groups = _buildGroups(source);
     final kind = _currentKind(groups);
     if (kind != null && kind.hasUrl) {
@@ -355,6 +364,18 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
     final groups = _buildGroups(source);
     final kind = _currentKind(groups);
+    final gen = ++_requestGeneration;
+    if (reset) {
+      setState(() {
+        _page = 1;
+        _hasMore = false;
+        _books = const <DiscoverSearchBook>[];
+        _loading = false;
+        _errorText = null;
+        _challengeUrl = null;
+        _challengeHeaders = const <String, String>{};
+      });
+    }
     if (kind == null || !kind.hasUrl) {
       return;
     }
@@ -369,7 +390,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       return;
     }
 
-    final gen = ++_requestGeneration;
     final nextPage = reset ? 1 : _page + 1;
     setState(() {
       _loading = true;
@@ -490,7 +510,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         }
         if (feedback.refreshExplore || feedback.updatedVariable != null) {
           _kindsCache.remove(source.url);
-          _lastLoadedKey = null;
           await _loadInitialIfReady();
         }
       } catch (error) {
@@ -648,10 +667,12 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     if (verifier == null || _verifyingWebView) {
       return false;
     }
+    final gen = _requestGeneration;
     _verifyingWebView = true;
     try {
       final verified = await verifier(url, title, headers);
-      if (verified && mounted) {
+      if (!mounted || gen != _requestGeneration) return false;
+      if (verified) {
         setState(() {
           _errorText = null;
           _challengeUrl = null;
@@ -661,7 +682,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           if (current != null) {
             _kindsCache.remove(current.url);
           }
-          _lastLoadedKey = null;
           await _loadInitialIfReady(allowAutoVerify: false);
         }
       }
@@ -805,7 +825,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                           ? null
                           : () {
                               _kindsCache.remove(selected.url);
-                              _lastLoadedKey = null;
                               unawaited(_loadInitialIfReady());
                             },
                       icon: Icon(
@@ -1091,7 +1110,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                       if (ok && mounted) {
                                         if (groups.isEmpty) {
                                           _kindsCache.remove(selected.url);
-                                          _lastLoadedKey = null;
                                           await _loadInitialIfReady(
                                             allowAutoVerify: false,
                                           );
@@ -1111,7 +1129,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                   onTap: () async {
                                     if (groups.isEmpty) {
                                       _kindsCache.remove(selected.url);
-                                      _lastLoadedKey = null;
                                       await _loadInitialIfReady(
                                         allowAutoVerify: true,
                                       );
@@ -1296,7 +1313,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   );
                   if (ok && mounted) {
                     _kindsCache.remove(source.url);
-                    _lastLoadedKey = null;
                     await _loadInitialIfReady(allowAutoVerify: false);
                   }
                 },
@@ -1340,7 +1356,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   );
                   if (ok && mounted) {
                     _kindsCache.remove(source.url);
-                    _lastLoadedKey = null;
                     await _loadInitialIfReady(allowAutoVerify: false);
                   }
                 },
@@ -1349,7 +1364,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               return;
             }
             _kindsCache.remove(source.url);
-            _lastLoadedKey = null;
             unawaited(_loadInitialIfReady());
           },
           onSaveVariable: (newVar) async {
@@ -1358,7 +1372,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               return;
             }
             _kindsCache.remove(source.url);
-            _lastLoadedKey = null;
             unawaited(_loadInitialIfReady());
           },
         ),
