@@ -28,10 +28,11 @@ class SimulationCurlGeometry {
     final p = progress.clamp(0.0, 1.0);
     final sinP = math.sin(p * math.pi);
     final foldX = direction >= 0 ? w * (1.0 - p) : w * p;
-    final skew =
-        ((touchYRatio - 0.5) * 0.22 * (1.0 - p) * sinP).clamp(-w * 0.14, w * 0.14);
-    final topX = (foldX - skew).clamp(0.0, w);
-    final botX = (foldX + skew).clamp(0.0, w);
+    final touch = touchYRatio.clamp(0.0, 1.0);
+    // Tilt in page-width units, keeping the crease near the finger's height.
+    final slope = (touch - 0.5) * w * 0.62 * sinP;
+    final topX = (foldX - slope * touch).clamp(0.0, w);
+    final botX = (foldX + slope * (1.0 - touch)).clamp(0.0, w);
     final flapWidth = (w * 0.26 * sinP).clamp(0.0, w * 0.32);
     final shadowWidth = (36.0 * (0.35 + 0.65 * sinP)).clamp(12.0, 44.0);
     return SimulationCurlGeometry(
@@ -81,11 +82,10 @@ class SimulationCurlClipper extends CustomClipper<Path> {
 
   @override
   Path getClip(Size size) {
-    if (progress <= 0.001) {
-      return Path()..addRect(Offset.zero & size);
-    }
-    if (progress >= 0.999) {
-      return Path();
+    if (progress <= 0.0 || progress >= 1.0) {
+      // Forward clips the outgoing sheet; backward reveals the incoming one.
+      final showTop = direction >= 0 ? progress <= 0.0 : progress >= 1.0;
+      return showTop ? (Path()..addRect(Offset.zero & size)) : Path();
     }
     final geom = SimulationCurlGeometry.compute(
       size: size,
@@ -132,6 +132,13 @@ class SimulationCurlPainter extends CustomPainter {
       touchYRatio: touchYRatio,
     );
     final h = size.height;
+    final shadowStrength = math.sin(p * math.pi);
+    final castColor = curlTokens.shadowCast.withValues(
+      alpha: curlTokens.shadowCast.a * shadowStrength,
+    );
+    final innerColor = curlTokens.shadowInner.withValues(
+      alpha: curlTokens.shadowInner.a * shadowStrength,
+    );
 
     // 1. Cast shadow onto the underlying target page (Layer 1) to the right of crease.
     final castPath = Path()
@@ -150,8 +157,8 @@ class SimulationCurlPainter extends CustomPainter {
       final castPaint = Paint()
         ..shader = LinearGradient(
           colors: <Color>[
-            curlTokens.shadowCast,
-            curlTokens.shadowCast.withValues(alpha: 0.0),
+            castColor,
+            castColor.withValues(alpha: 0.0),
           ],
         ).createShader(castRect);
       canvas.drawPath(castPath, castPaint);
@@ -173,8 +180,8 @@ class SimulationCurlPainter extends CustomPainter {
         final innerPaint = Paint()
           ..shader = LinearGradient(
             colors: <Color>[
-              curlTokens.shadowInner.withValues(alpha: 0.0),
-              curlTokens.shadowInner,
+              innerColor.withValues(alpha: 0.0),
+              innerColor,
             ],
           ).createShader(innerRect);
         canvas.drawPath(innerPath, innerPaint);

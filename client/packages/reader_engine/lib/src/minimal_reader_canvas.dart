@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -11,6 +11,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:reader_engine/src/layout_contract.dart';
 import 'package:reader_engine/src/page_curl_painter.dart';
 import 'package:reader_engine/src/text_paginator.dart';
+
+// Flutter can report an accepted drag's PointerCancelEvent as onEnd.
+class _CancelablePageDrag extends HorizontalDragGestureRecognizer {
+  VoidCallback? onPointerCanceled;
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerCancelEvent) onPointerCanceled?.call();
+    super.handleEvent(event);
+  }
+}
 
 class ReaderSelectionInfo {
   const ReaderSelectionInfo({
@@ -313,6 +324,18 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     final pageIdentityChanged =
         widget.chapterIndex != oldWidget.chapterIndex ||
             widget.currentPageIndex != oldWidget.currentPageIndex;
+
+    final dragInvalidated = pageIdentityChanged ||
+        (widget.isLocked && !oldWidget.isLocked) ||
+        (widget.isLoadingChapter && !oldWidget.isLoadingChapter) ||
+        widget.settings.pageTurnMode != oldWidget.settings.pageTurnMode;
+    if (dragInvalidated && (_isDraggingTurn || _dragSettling)) {
+      _dragController.stop();
+      _isDraggingTurn = false;
+      _dragSettling = false;
+      _dragDirection = 0;
+      _dragProgress = 0.0;
+    }
 
     if (pageIdentityChanged) {
       _paragraphKeyPool.clear();
@@ -904,8 +927,14 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     });
   }
 
-  Future<void> _handleHorizontalDragEnd(DragEndDetails details) async {
-    if (!_isDraggingTurn) {
+  Future<void> _handleHorizontalDragEnd(DragEndDetails details) =>
+      _settleHorizontalDrag(details.primaryVelocity ?? 0.0);
+
+  Future<void> _settleHorizontalDrag(
+    double velocity, {
+    bool canceled = false,
+  }) async {
+    if (!_isDraggingTurn || _dragSettling) {
       return;
     }
     if (_dragDirection == 0) {
@@ -913,12 +942,15 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       return;
     }
 
-    final velocity = details.primaryVelocity ?? 0.0;
-    final shouldTurn = (_dragDirection == 1 &&
-            (_dragProgress >= 0.25 || velocity < -220.0)) ||
-        (_dragDirection == -1 && (_dragProgress >= 0.25 || velocity > 220.0));
-
     final mode = widget.settings.pageTurnMode;
+    final forwardSpeed = -_dragDirection * velocity;
+    final width = math.max(1.0, _viewportWidth);
+    final momentum = forwardSpeed.clamp(-1800.0, 1800.0) * 0.10 / width;
+    final shouldTurn = !canceled &&
+        (mode == PageTurnMode.simulation
+            ? _dragProgress >= 0.04 &&
+                _dragProgress + momentum.clamp(-0.15, 0.15) >= 0.25
+            : _dragProgress >= 0.25 || forwardSpeed > 220.0);
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final direction = _dragDirection;
     final safePages = _safePages(
@@ -936,16 +968,23 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     if (shouldTurn) {
       if (!reduceMotion && _dragProgress < 0.99) {
         _dragSettling = true;
-        _dragController.duration = mode == PageTurnMode.simulation
-            ? const Duration(milliseconds: 310)
+        final speedBonus = forwardSpeed.clamp(0.0, 1600.0) / 24;
+        final duration = mode == PageTurnMode.simulation
+            ? Duration(
+                milliseconds:
+                    (140 + (1.0 - _dragProgress) * 145 - speedBonus).round(),
+              )
             : const Duration(milliseconds: 240);
         try {
           _dragController.value = _dragProgress;
           await _dragController.animateTo(
             1.0,
+            duration: duration,
             curve: Curves.easeOutCubic,
-          );
-        } catch (_) {}
+          ).orCancel;
+        } on TickerCanceled {
+          return;
+        }
       }
       if (!mounted) {
         return;
@@ -974,13 +1013,22 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     } else {
       if (!reduceMotion && _dragProgress > 0.01) {
         _dragSettling = true;
-        _dragController.duration = const Duration(milliseconds: 220);
+        final duration = mode == PageTurnMode.simulation
+            ? Duration(
+                milliseconds: (115 + 180 * _dragProgress).clamp(115, 230).round(),
+              )
+            : const Duration(milliseconds: 220);
         try {
+          // The controller is idle during the drag; seed it before rebounding.
+          _dragController.value = _dragProgress;
           await _dragController.animateBack(
             0.0,
+            duration: duration,
             curve: Curves.easeOutCubic,
-          );
-        } catch (_) {}
+          ).orCancel;
+        } on TickerCanceled {
+          return;
+        }
       }
       if (!mounted) {
         return;
@@ -995,15 +1043,9 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   }
 
   void _handleHorizontalDragCancel() {
-    if (!_isDraggingTurn) {
-      return;
+    if (_isDraggingTurn && !_dragSettling) {
+      unawaited(_settleHorizontalDrag(0.0, canceled: true));
     }
-    setState(() {
-      _isDraggingTurn = false;
-      _dragSettling = false;
-      _dragDirection = 0;
-      _dragProgress = 0.0;
-    });
   }
 
   @override
@@ -1088,16 +1130,16 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                 },
               ),
               if (!isScrollMode)
-                HorizontalDragGestureRecognizer:
-                    GestureRecognizerFactoryWithHandlers<
-                        HorizontalDragGestureRecognizer>(
-                  () => HorizontalDragGestureRecognizer(),
+                _CancelablePageDrag:
+                    GestureRecognizerFactoryWithHandlers<_CancelablePageDrag>(
+                  _CancelablePageDrag.new,
                   (instance) {
                     instance.onStart = _handleHorizontalDragStart;
                     instance.onUpdate = _handleHorizontalDragUpdate;
                     instance.onEnd = (details) =>
                         unawaited(_handleHorizontalDragEnd(details));
                     instance.onCancel = _handleHorizontalDragCancel;
+                    instance.onPointerCanceled = _handleHorizontalDragCancel;
                   },
                 ),
             },
@@ -1391,7 +1433,9 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     if (_isDraggingTurn || _dragSettling || _waitingCrossChapterPlaceholder) {
       final dir = _dragDirection >= 0 ? 1 : -1;
       final step = useTwoColumns ? 2 : 1;
-      final targetIndex = clampedIndex + dir * step;
+      final targetIndex = dir < 0 && clampedIndex > 0
+          ? math.max(0, clampedIndex - step)
+          : clampedIndex + dir * step;
       final Widget targetView;
       if (targetIndex >= 0 && targetIndex < safePages.length) {
         final targetSecond = (useTwoColumns && targetIndex + 1 < safePages.length)

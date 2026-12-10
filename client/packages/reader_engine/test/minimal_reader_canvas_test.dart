@@ -221,6 +221,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(nextCount, 0);
 
+      // A system-canceled gesture should return continuously from the current
+      // fold, even after crossing the normal page turn threshold.
+      final gesture = await tester.startGesture(const Offset(350, 360));
+      await gesture.moveBy(const Offset(-25, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-135, -10));
+      await tester.pump();
+      final curl = find.byWidgetPredicate(
+        (widget) => widget is ClipPath && widget.clipper is SimulationCurlClipper,
+      );
+      double progress() =>
+          (tester.widget<ClipPath>(curl).clipper! as SimulationCurlClipper).progress;
+      final beforeCancel = progress();
+      expect(beforeCancel, greaterThan(0.25));
+      await gesture.cancel();
+      await tester.pump();
+      expect(progress(), closeTo(beforeCancel, 0.001));
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(progress(), allOf(greaterThan(0), lessThan(beforeCancel)));
+      await tester.pumpAndSettle();
+      expect(curl, findsNothing);
+      expect(nextCount, 0);
+
       // Drag > 25% of width -> completes turn
       await tester.timedDragFrom(
         const Offset(350, 360),
