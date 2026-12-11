@@ -19,16 +19,31 @@
 
 ## GitHub Actions
 
-[Reading Re mobile builds](../.github/workflows/reading-re-mobile.yml) 读取提交中的锁文件并验证版本规则。按提交在 `main`、`refactor/flutter` 上 push，或向这两个分支提 PR，会执行 **Android ARM64 调试 APK** 与 **iOS 真机 ARM64 无签名构建**。iOS 无签名构建仅作编译验收，不能安装。可在 Actions 中手动触发。非标签运行不需要正式签名，也不上传发布安装包。
+[Reading Re mobile builds](../.github/workflows/reading-re-mobile.yml) 读取提交中的锁文件并校验版本：
 
-同一提交通过检查后创建与版本匹配的 tag，并确认推送的是 [阅读 Re 仓库](https://github.com/lateautumn2/legado-Re)。推送标签会校验该提交的 `pubspec`；对应平台签名配置完整且构建通过时，在该次 Actions run 的 **Artifacts** 中获得：
+- 向 `main` 或 `refactor/flutter` 推送、向这两个分支提 PR，或者在 Actions 中选择 `main` 手动运行：编译 **Android ARM64 调试 APK** 和 **iOS 真机 ARM64 无签名应用**。不需要正式签名，不上传正式包、不创建 Release。无签名 iOS 应用不能安装。
+- 推送符合格式的 tag：核对 tag 与 `pubspec` 对应，使用仓库签名配置打包。两平台签名构建均成功后，工作流将两个文件一起发布到 [GitHub Releases](https://github.com/lateautumn2/legado-Re/releases)。各平台的构建产物也可在该次运行的 **Artifacts** 中查看。
+
+发布前，确认将要打 tag 的提交包含正确的版本号，以及本次的版本说明（如有）。完成分支检查后，再给这个提交打 tag，并确认推送的是 [阅读 Re 仓库](https://github.com/lateautumn2/legado-Re)。
 
 | 平台 | Artifact 名 | 文件 | 安装范围 |
 | --- | --- | --- | --- |
 | Android `arm64-v8a` | `Reading-Re-<tag>-android-arm64` | `Reading-Re-<tag>-android-arm64.apk` | ARM64 Android 设备；不含其他 ABI |
 | iOS 真机 ARM64 | `Reading-Re-<tag>-ios-arm64` | `Reading-Re-<tag>-ios-arm64.ipa` | 由描述文件允许的设备或对应分发渠道决定 |
 
-工作流不会自动创建 GitHub Release、上传到 App Store 或修改既有 tag。缺少签名配置时，相应平台的标签构建不会发布安装产物。
+工作流只为已存在且指向本次构建提交的 tag 创建 Release，不创建或移动 tag，也不会覆盖已有 Release 的签名文件。某一平台缺少签名或构建失败时，不会发布本次 Release。工作流不上传 App Store Connect。
+
+如果 tag 已经推送、但尚未发布 Release，可在现有运行重跑失败的任务。也可以用已认证的 GitHub CLI 手动按该 tag 运行（不需要额外输入）：
+
+~~~sh
+gh workflow run reading-re-mobile.yml --repo lateautumn2/legado-Re --ref 3.26.121101
+~~~
+
+将示例版本替换为已推送的 tag。选择分支运行只做编译检查，不能替代 tag 的签名发布。已发布版本需要重新打包时，使用新的版本号和 tag。
+
+## 版本说明
+
+将 [模板](../release-notes/TEMPLATE.md) 复制为 `release-notes/<tag>.md`（[填写示例](../release-notes/EXAMPLE.md)），写清版本号、主要改动和适用的安装／升级说明，例如 `release-notes/3.26.121101.md`。工作流从 tag 指向的提交读取这份 Markdown 作为 Release 正文；未提供或文件为空时，由 GitHub 自动生成说明。模板与示例本身不会变成版本说明。
 
 ## Android 独立签名
 

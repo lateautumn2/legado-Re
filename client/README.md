@@ -1,6 +1,6 @@
 # 阅读 Re Flutter 客户端
 
-这里是阅读 Re 的 Flutter 工作区；仓库根部的 `app/` 与 `modules/` 保留原生 Android 上游代码，供参考，不是阅读 Re 的构建入口。Android 是主发布平台；工作区同时包含 iOS 和 Windows runner，目前未提供 Linux/macOS 应用 runner。
+这里是阅读 Re 的 Flutter 工作区及构建入口。Android 是主发布平台；工作区同时包含 iOS 和 Windows runner，目前未提供 Linux/macOS 应用 runner。原生阅读 R 的代码与历史资料请前往 [上游](https://github.com/refgd/legado)。
 
 ## 模块
 
