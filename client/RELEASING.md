@@ -22,7 +22,7 @@
 [Reading Re mobile builds](../.github/workflows/reading-re-mobile.yml) 读取提交中的锁文件并校验版本：
 
 - 在 Actions 中选择 `main` 手动运行，或向 `main` / `refactor/flutter` 提 PR：构建 Android ARM64 调试 APK 和 iOS ARM64 未签名 IPA，验证版本但不创建 Release。手动运行可在 Artifacts 下载产物。
-- 推送符合格式的 tag（或在 Actions 手动选择这个 tag）：校验 tag 与 `pubspec` 一致，生成 iOS ARM64 未签名 IPA 并发布到 [GitHub Releases](https://github.com/lateautumn2/legado-Re/releases)。若配置了独立 Android 签名且 Android 构建成功，该 Release 还会包含签名 APK；未配置时，Android 调试包只在 Actions 的 Artifacts 提供。
+- 推送符合格式的 tag（或在 Actions 手动选择这个 tag）：校验 tag 与 `pubspec` 一致，将成功构建的 iOS ARM64 未签名 IPA 和 Android ARM64 签名 APK 发布到 [GitHub Releases](https://github.com/lateautumn2/legado-Re/releases)。任一平台失败不阻挡另一平台发布，重跑后只补传缺失的安装包。未配置 Android 签名时，调试包只在 Actions 的 Artifacts 提供。
 
 发布前，确认将要打 tag 的提交包含正确的版本号，以及本次的版本说明（如有）。完成分支检查后，再给这个提交打 tag，并确认推送的是 [阅读 Re 仓库](https://github.com/lateautumn2/legado-Re)。
 

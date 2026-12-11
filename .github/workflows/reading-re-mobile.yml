@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
+  ANDROID_BUILD_TOOLS: '36.0.0'
   FLUTTER_TAG: '3.50.1'
   FLUTTER_COMMIT: ae9b586f34a8443573f82ef57c3bf914a908cbf7
 
@@ -30,6 +31,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install pinned Android build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/lib/apksigner.jar" ]; then
+            sdkmanager "build-tools;$ANDROID_BUILD_TOOLS"
+          fi
+          test -f "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/lib/apksigner.jar"
       - name: Set up pinned Flutter
         shell: bash
         run: |
@@ -80,20 +89,22 @@ jobs:
             exit 1
           fi
           umask 077
-          export READING_RE_ANDROID_KEYSTORE="$RUNNER_TEMP/reading-re-release.jks"
+          export READING_RE_ANDROID_KEYSTORE="$RUNNER_TEMP/reading-re-release.p12"
           trap 'rm -f "$READING_RE_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$READING_RE_ANDROID_KEYSTORE"
           unset KEYSTORE_BASE64
-          dart client/tool/release.dart build apk-arm64 "$BUILD_TAG"
-          apk=client/apps/reader_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          signer=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n1)
-          test -n "$signer"
-          certs=$("$signer" verify --print-certs "$apk")
-          actual=$(printf '%s\n' "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
-          if [ "$actual" != "$expected" ]; then
-            echo 'APK certificate does not match the established Reading Re release certificate.' >&2
+          cert_hash=$(keytool -exportcert -storetype PKCS12 \
+            -keystore "$READING_RE_ANDROID_KEYSTORE" \
+            -storepass:env READING_RE_ANDROID_STORE_PASSWORD \
+            -alias "${READING_RE_ANDROID_KEY_ALIAS:-reading-re}" | sha256sum | cut -d' ' -f1)
+          if [ "$cert_hash" != "$expected" ]; then
+            echo 'CI keystore certificate does not match the established Reading Re release certificate.' >&2
             exit 1
           fi
+          dart client/tool/release.dart build apk-arm64 "$BUILD_TAG"
+          apk=client/apps/reader_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          java --class-path "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/lib/apksigner.jar" \
+            client/tool/verify_android_certificate.java "$apk" "$expected"
       - name: Verify APK ABI, package and tag version
         shell: bash
         env:
@@ -105,8 +116,8 @@ jobs:
           test -s "$apk"
           abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 && $3 ~ /\.so$/ {print $2}' | sort -u)
           test "$abis" = "arm64-v8a"
-          aapt2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt2 | sort -V | tail -n1)
-          test -n "$aapt2"
+          aapt2="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt2"
+          test -x "$aapt2"
           badging=$("$aapt2" dump badging "$apk")
           id=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
           code=$(printf '%s\n' "$badging" | sed -n "s/^package: .* versionCode='\([^']*\)'.*/\1/p")
@@ -126,9 +137,10 @@ jobs:
 
   ios:
     name: iOS device ARM64
-    runs-on: macos-15
+    # Use the Intel runner pool; the iPhone target remains ARM64.
+    runs-on: ${{ vars.READING_RE_IOS_RUNNER || 'macos-26-intel' }}
     env:
-      # macos-15 defaults to Xcode 16.4; AVFoundation plugin Swift APIs need Xcode 26.
+      # AVFoundation plugin Swift APIs need Xcode 26.
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 50
     steps:
@@ -185,9 +197,9 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish unsigned IPA and optional signed APK
+    name: Publish verified APK and/or IPA
     needs: [android, ios]
-    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.ios.result == 'success' }}
+    if: ${{ !cancelled() && github.ref_type == 'tag' && (needs.ios.result == 'success' || (needs.android.result == 'success' && vars.READING_RE_ANDROID_CERT_SHA256 != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -195,6 +207,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
+        if: needs.ios.result == 'success'
         with:
           name: Reading-Re-ios-arm64-unsigned
           path: release-assets
@@ -203,35 +216,15 @@ jobs:
         with:
           name: Reading-Re-android-arm64-release
           path: release-assets
-      - name: Publish packages for the existing tag
+      - name: Publish verified packages for the existing tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_TAG: ${{ github.ref_name }}
+          EXPECT_APK: ${{ needs.android.result == 'success' && vars.READING_RE_ANDROID_CERT_SHA256 != '' }}
+          EXPECT_IPA: ${{ needs.ios.result == 'success' }}
         run: |
           set -euo pipefail
-          [[ "$BUILD_TAG" =~ ^[0-9]+\.[0-9]{2}\.[0-9]{6}$ ]]
-          tag_ref="refs/tags/$BUILD_TAG"
-          refs=$(git ls-remote --exit-code origin "$tag_ref" "$tag_ref^{}")
-          tag_commit=$(awk -v ref="$tag_ref" '
-            $2 == ref { direct = $1 }
-            $2 == (ref "^{}") { peeled = $1 }
-            END { print (peeled != "" ? peeled : direct) }
-          ' <<< "$refs")
-          if [[ "$tag_commit" != "$(git rev-parse HEAD)" ]]; then
-            echo "The existing tag no longer points to the commit used for this build." >&2
-            exit 1
-          fi
-          apk="release-assets/Reading-Re-$BUILD_TAG-android-arm64.apk"
-          ipa="release-assets/Reading-Re-$BUILD_TAG-ios-arm64-unsigned.ipa"
-          test -s "$ipa"
-          files=("$ipa")
-          if [ -s "$apk" ]; then files+=("$apk"); fi
-          # Never overwrite assets or move an existing tag.
-          notes=(--generate-notes)
-          if [ -s "release-notes/$BUILD_TAG.md" ]; then
-            notes=(--notes-file "release-notes/$BUILD_TAG.md")
-          fi
-          gh release create "$BUILD_TAG" "${files[@]}" \
-            --verify-tag --target "$tag_commit" \
-            --title "阅读 Re $BUILD_TAG" "${notes[@]}"
+          if [ "$EXPECT_APK" = true ]; then test -s "release-assets/Reading-Re-$BUILD_TAG-android-arm64.apk"; fi
+          if [ "$EXPECT_IPA" = true ]; then test -s "release-assets/Reading-Re-$BUILD_TAG-ios-arm64-unsigned.ipa"; fi
+          bash client/tool/publish_mobile_release.sh "$BUILD_TAG" release-assets

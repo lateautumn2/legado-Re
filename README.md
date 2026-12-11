@@ -29,7 +29,7 @@
 | iOS | 提供 Flutter runner；需要 macOS 和 Xcode 构建，真机安装及分发需 Apple 签名。 |
 | Windows | 提供 Flutter runner；源码构建需要 Visual Studio 的 C++ 桌面开发工作负载，发布形式为便携程序。 |
 
-推送版本 tag 后，[移动端构建工作流](https://github.com/lateautumn2/legado-Re/actions/workflows/reading-re-mobile.yml) 会将 **iOS ARM64 未签名 IPA** 发布到 [Releases](https://github.com/lateautumn2/legado-Re/releases)，下载后须用你自己的 Apple ID 签名侧载。有独立 Android 签名配置时，Release 同时提供 ARM64 APK；未配置时，可在对应 Actions 的 Artifacts 下载调试 APK。覆盖更新与安装说明见 [发布指南](client/RELEASING.md)。
+推送版本 tag 后，[移动端构建工作流](https://github.com/lateautumn2/legado-Re/actions/workflows/reading-re-mobile.yml) 会将构建成功的 **Android ARM64 签名 APK** 和 **iOS ARM64 未签名 IPA** 发布到 [Releases](https://github.com/lateautumn2/legado-Re/releases)，两个平台可分别发布。IPA 下载后须用你自己的 Apple ID 签名侧载。未配置 Android 签名时，只在对应 Actions 的 Artifacts 提供调试 APK。覆盖更新与安装说明见 [发布指南](client/RELEASING.md)。
 
 ## 从源码运行
 
