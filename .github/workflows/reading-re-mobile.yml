@@ -1,0 +1,184 @@
+name: Reading Re mobile builds
+
+on:
+  push:
+    branches: [main, refactor/flutter]
+    tags:
+      - '[0-9]*.[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]'
+  pull_request:
+    branches: [main, refactor/flutter]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reading-re-mobile-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  FLUTTER_TAG: '3.50.1'
+  FLUTTER_COMMIT: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+
+jobs:
+  android:
+    name: Android ARM64
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up pinned Flutter
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/reading-re-flutter"
+          git clone --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git "$SDK"
+          test "$(git -C "$SDK" rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          printf '%s\n' "$SDK/bin" >> "$GITHUB_PATH"
+      - name: Validate release version
+        shell: bash
+        env:
+          GIT_REF_NAME: ${{ github.ref_name }}
+          GIT_REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          dart client/tool/release_test.dart
+          if [ "$GIT_REF_TYPE" = tag ]; then
+            TAG="$GIT_REF_NAME"
+          else
+            TAG="$(dart client/tool/release.dart current-tag)"
+          fi
+          dart client/tool/release.dart metadata "$TAG" > "$RUNNER_TEMP/reading-re-version.json"
+          printf 'BUILD_TAG=%s\n' "$TAG" >> "$GITHUB_ENV"
+      - name: Resolve locked dependencies
+        working-directory: client
+        run: flutter pub get --enforce-lockfile
+      - name: Compile ARM64 debug APK (no release signing)
+        if: github.ref_type != 'tag'
+        run: dart client/tool/release.dart build apk-arm64 "$BUILD_TAG" --debug
+      - name: Build signed ARM64 APK
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.READING_RE_ANDROID_KEYSTORE_BASE64 }}
+          READING_RE_ANDROID_STORE_PASSWORD: ${{ secrets.READING_RE_ANDROID_STORE_PASSWORD }}
+          READING_RE_ANDROID_KEY_ALIAS: ${{ secrets.READING_RE_ANDROID_KEY_ALIAS }}
+          READING_RE_ANDROID_KEY_PASSWORD: ${{ secrets.READING_RE_ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.READING_RE_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$READING_RE_ANDROID_STORE_PASSWORD" ] || [ -z "$READING_RE_ANDROID_KEY_PASSWORD" ]; then
+            echo 'Reading Re Android release signing secrets are required.' >&2
+            exit 1
+          fi
+          expected=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'Set READING_RE_ANDROID_CERT_SHA256 to the stable release certificate fingerprint.' >&2
+            exit 1
+          fi
+          umask 077
+          export READING_RE_ANDROID_KEYSTORE="$RUNNER_TEMP/reading-re-release.jks"
+          trap 'rm -f "$READING_RE_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$READING_RE_ANDROID_KEYSTORE"
+          unset KEYSTORE_BASE64
+          dart client/tool/release.dart build apk-arm64 "$BUILD_TAG"
+          apk=client/apps/reader_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n1)
+          test -n "$signer"
+          certs=$("$signer" verify --print-certs "$apk")
+          actual=$(printf '%s\n' "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
+          if [ "$actual" != "$expected" ]; then
+            echo 'APK certificate does not match the established Reading Re release certificate.' >&2
+            exit 1
+          fi
+      - name: Verify APK ABI, package and tag version
+        shell: bash
+        env:
+          GIT_REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          type=debug
+          if [ "$GIT_REF_TYPE" = tag ]; then type=release; fi
+          apk="client/apps/reader_app/build/app/outputs/flutter-apk/app-arm64-v8a-$type.apk"
+          test -s "$apk"
+          abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 && $3 ~ /\.so$/ {print $2}' | sort -u)
+          test "$abis" = "arm64-v8a"
+          aapt2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt2 | sort -V | tail -n1)
+          test -n "$aapt2"
+          badging=$("$aapt2" dump badging "$apk")
+          id=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          code=$(printf '%s\n' "$badging" | sed -n "s/^package: .* versionCode='\([^']*\)'.*/\1/p")
+          name=$(printf '%s\n' "$badging" | sed -n "s/^package: .* versionName='\([^']*\)'.*/\1/p")
+          test "$id" = 'io.legado.reader_app'
+          test "$code" = "$(jq -r .androidCode "$RUNNER_TEMP/reading-re-version.json")"
+          test "$name" = "$BUILD_TAG"
+          if [ "$GIT_REF_TYPE" = tag ]; then
+            cp "$apk" "Reading-Re-$BUILD_TAG-android-arm64.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: Reading-Re-${{ github.ref_name }}-android-arm64
+          path: Reading-Re-*-android-arm64.apk
+          if-no-files-found: error
+
+  ios:
+    name: iOS device ARM64
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up pinned Flutter and Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          SDK="$RUNNER_TEMP/reading-re-flutter"
+          git clone --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git "$SDK"
+          test "$(git -C "$SDK" rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          printf '%s\n' "$SDK/bin" >> "$GITHUB_PATH"
+      - name: Validate release version
+        shell: bash
+        env:
+          GIT_REF_NAME: ${{ github.ref_name }}
+          GIT_REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          dart client/tool/release_test.dart
+          if [ "$GIT_REF_TYPE" = tag ]; then
+            TAG="$GIT_REF_NAME"
+          else
+            TAG="$(dart client/tool/release.dart current-tag)"
+          fi
+          dart client/tool/release.dart metadata "$TAG" > "$RUNNER_TEMP/reading-re-version.json"
+          printf 'BUILD_TAG=%s\n' "$TAG" >> "$GITHUB_ENV"
+      - name: Resolve locked dependencies
+        working-directory: client
+        run: flutter pub get --enforce-lockfile
+      - name: Compile unsigned iOS device app (not installable)
+        if: github.ref_type != 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dart client/tool/release.dart build ios "$BUILD_TAG"
+          test "$(lipo -archs client/apps/reader_app/build/ios/iphoneos/Runner.app/Runner)" = "arm64"
+      - name: Archive and export signed IPA
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.READING_RE_IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.READING_RE_IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.READING_RE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ vars.READING_RE_IOS_TEAM_ID }}
+          IOS_EXPORT_METHOD: ${{ vars.READING_RE_IOS_EXPORT_METHOD }}
+        run: bash client/tool/sign_ios_ci.sh
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: Reading-Re-${{ github.ref_name }}-ios-arm64
+          path: Reading-Re-*-ios-arm64.ipa
+          if-no-files-found: error
