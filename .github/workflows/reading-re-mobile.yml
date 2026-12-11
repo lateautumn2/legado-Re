@@ -129,6 +129,9 @@ jobs:
   ios:
     name: iOS device ARM64
     runs-on: macos-15
+    env:
+      # macos-15 defaults to Xcode 16.4; AVFoundation plugin Swift APIs need Xcode 26.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
@@ -136,7 +139,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          xcodebuild -version
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "Required Xcode 26.3 not installed at $DEVELOPER_DIR" >&2
+            exit 1
+          fi
+          xcode_version=$(xcodebuild -version)
+          printf '%s\n' "$xcode_version"
+          [[ "$xcode_version" == "Xcode 26.3"$'\n'* ]]
+          xcrun swift --version
+          xcrun --sdk iphoneos --show-sdk-version
           SDK="$RUNNER_TEMP/reading-re-flutter"
           git clone --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git "$SDK"
           test "$(git -C "$SDK" rev-parse HEAD)" = "$FLUTTER_COMMIT"
