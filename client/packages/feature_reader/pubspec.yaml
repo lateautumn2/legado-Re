@@ -1,4 +1,4 @@
-﻿name: feature_reader
+name: feature_reader
 description: Distraction-free text/EPUB reader with streamlined floating sheet controls.
 version: 0.1.0
 publish_to: none
@@ -15,6 +15,9 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   reader_engine: ^0.1.0
+  vol_spotter_android: ^0.2.1
+  vol_spotter_platform_interface: ^0.2.1
+  wakelock_plus: ^1.4.0
 
 dev_dependencies:
   flutter_test:

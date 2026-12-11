@@ -1,7 +1,6 @@
 import 'package:core_domain/core_domain.dart';
 import 'package:feature_reader/src/reader_platform_controller.dart';
 import 'package:feature_reader/src/reader_sheets.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,16 +8,11 @@ void main() {
   testWidgets('timed reading wake resets on interaction and clears on exit', (
     tester,
   ) async {
-    const channel = MethodChannel('io.legado.reader_app/reader_platform');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    final calls = <Object?>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'setKeepScreenOn') calls.add(call.arguments);
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final calls = <bool>[];
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    final controller = ReaderPlatformController();
+    final controller = ReaderPlatformController(
+      toggleWakeLock: (enabled) async => calls.add(enabled),
+    );
 
     controller.setScreenWakeMode(ReaderScreenWakeMode.oneMinute);
     await tester.pump(const Duration(seconds: 45));

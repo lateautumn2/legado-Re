@@ -7,12 +7,12 @@ void main() {
   testWidgets('about renders the installed app version, not an online tag', (
     tester,
   ) async {
-    const channel = MethodChannel('io.legado.reader_app/reader_platform');
+    const channel = MethodChannel('dev.fluttercommunity.plus/package_info');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'getAppVersion');
-      return '3.27.10101';
+      expect(call.method, 'getAll');
+      return <String, Object?>{'version': '3.27.10101'};
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(

@@ -1,10 +1,6 @@
 #include "flutter_window.h"
 
-#include <flutter/method_channel.h>
-#include <flutter/standard_method_codec.h>
-
 #include <optional>
-#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -29,35 +25,6 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  flutter::MethodChannel<flutter::EncodableValue> reader_platform(
-      flutter_controller_->engine()->messenger(),
-      "io.legado.reader_app/reader_platform",
-      &flutter::StandardMethodCodec::GetInstance());
-  reader_platform.SetMethodCallHandler(
-      [](const auto& call, auto result) {
-        if (call.method_name() == "getAppVersion") {
-          result->Success(flutter::EncodableValue(std::string(READING_RE_VERSION)));
-          return;
-        }
-        if (call.method_name() != "setKeepScreenOn") {
-          result->NotImplemented();
-          return;
-        }
-        const auto* enabled = call.arguments()
-                                  ? std::get_if<bool>(call.arguments())
-                                  : nullptr;
-        if (!enabled) {
-          result->Error("invalid_args", "Expected a bool");
-          return;
-        }
-        const EXECUTION_STATE state =
-            *enabled ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED : ES_CONTINUOUS;
-        if (SetThreadExecutionState(state) == 0) {
-          result->Error("screen_wake_failed", "Cannot set screen wake state");
-          return;
-        }
-        result->Success();
-      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -73,7 +40,6 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
-  SetThreadExecutionState(ES_CONTINUOUS);
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

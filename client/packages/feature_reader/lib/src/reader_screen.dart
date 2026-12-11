@@ -149,6 +149,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _verifyingWebView = false;
   bool _isScreenLocked = false;
   bool _isModalSheetOpen = false;
+  bool _isCurrentReaderRoute = true;
   String? _loadError;
   Future<void> Function(bool allowAutoVerify)? _retryFailedLoad;
   String? _challengeUrl;
@@ -236,6 +237,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current == _isCurrentReaderRoute) return;
+    _isCurrentReaderRoute = current;
+    _syncPlatformCapabilities();
+  }
+
+  @override
   void didUpdateWidget(covariant ReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.themePreset == ThemePreset.paperLight ||
@@ -287,7 +297,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _platformController.setHideStatusBar(widget.readerSettings.hideStatusBar),
     );
     _platformController.setScreenWakeMode(widget.readerSettings.screenWakeMode);
-    final allowVolumeKeys = widget.readerSettings.volumeKeyPageTurn &&
+    final allowVolumeKeys = _isCurrentReaderRoute &&
+        widget.readerSettings.volumeKeyPageTurn &&
         !_isScreenLocked &&
         !_isModalSheetOpen &&
         !(_showTtsBar && _ttsPlaying);
@@ -296,6 +307,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   void _handleVolumeKeyTurn(int direction) {
     if (!mounted ||
+        !_isCurrentReaderRoute ||
         _isScreenLocked ||
         _isModalSheetOpen ||
         (_showTtsBar && _ttsPlaying) ||
@@ -1394,8 +1406,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
             widget.onUpdateReaderSettings(next);
             if (!prevVol &&
                 next.volumeKeyPageTurn &&
-                !ReaderPlatformController.isMobilePlatform) {
-              _showToast('音量键翻页仅在移动端生效');
+                !ReaderPlatformController.supportsVolumeKeys) {
+              _showToast('音量键翻页目前仅支持 Android');
             }
           },
           onLockScreen: () {

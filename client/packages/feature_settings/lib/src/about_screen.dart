@@ -2,6 +2,7 @@ import 'package:design_system/design_system.dart';
 import 'package:feature_settings/src/reading_re_logo.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 class AboutScreen extends StatefulWidget {
   const AboutScreen({
@@ -22,9 +23,8 @@ class _AboutScreenState extends State<AboutScreen> {
 
   Future<String?> _loadVersion() async {
     try {
-      const platform = MethodChannel('io.legado.reader_app/reader_platform');
-      final version = await platform.invokeMethod<String>('getAppVersion');
-      if (version == null || version.isEmpty) return null;
+      final version = (await PackageInfo.fromPlatform()).version;
+      if (version.isEmpty) return null;
       final components = version.split('.');
       if (components.length != 3) return version;
       // iOS direct Debug builds can use the canonical pubspec form.
