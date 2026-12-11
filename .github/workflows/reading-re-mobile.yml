@@ -2,7 +2,6 @@ name: Reading Re mobile builds
 
 on:
   push:
-    branches: [main, refactor/flutter]
     tags:
       - '[0-9]*.[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]'
   pull_request:
@@ -58,10 +57,10 @@ jobs:
         working-directory: client
         run: flutter pub get --enforce-lockfile
       - name: Compile ARM64 debug APK (no release signing)
-        if: github.ref_type != 'tag'
+        if: github.ref_type != 'tag' || vars.READING_RE_ANDROID_CERT_SHA256 == ''
         run: dart client/tool/release.dart build apk-arm64 "$BUILD_TAG" --debug
       - name: Build signed ARM64 APK
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && vars.READING_RE_ANDROID_CERT_SHA256 != ''
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.READING_RE_ANDROID_KEYSTORE_BASE64 }}
@@ -98,11 +97,10 @@ jobs:
       - name: Verify APK ABI, package and tag version
         shell: bash
         env:
-          GIT_REF_TYPE: ${{ github.ref_type }}
+          APK_TYPE: ${{ github.ref_type == 'tag' && vars.READING_RE_ANDROID_CERT_SHA256 != '' && 'release' || 'debug' }}
         run: |
           set -euo pipefail
-          type=debug
-          if [ "$GIT_REF_TYPE" = tag ]; then type=release; fi
+          type="$APK_TYPE"
           apk="client/apps/reader_app/build/app/outputs/flutter-apk/app-arm64-v8a-$type.apk"
           test -s "$apk"
           abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 && $3 ~ /\.so$/ {print $2}' | sort -u)
@@ -116,14 +114,14 @@ jobs:
           test "$id" = 'io.legado.reader_app'
           test "$code" = "$(jq -r .androidCode "$RUNNER_TEMP/reading-re-version.json")"
           test "$name" = "$BUILD_TAG"
-          if [ "$GIT_REF_TYPE" = tag ]; then
-            cp "$apk" "Reading-Re-$BUILD_TAG-android-arm64.apk"
-          fi
+          suffix=android-arm64
+          if [ "$type" = debug ]; then suffix=android-arm64-debug; fi
+          cp "$apk" "Reading-Re-$BUILD_TAG-$suffix.apk"
       - uses: actions/upload-artifact@v7
-        if: github.ref_type == 'tag'
+        if: github.event_name != 'pull_request'
         with:
-          name: Reading-Re-${{ github.ref_name }}-android-arm64
-          path: Reading-Re-*-android-arm64.apk
+          name: Reading-Re-android-arm64-${{ github.ref_type == 'tag' && vars.READING_RE_ANDROID_CERT_SHA256 != '' && 'release' || 'debug' }}
+          path: Reading-Re-*-android-arm64*.apk
           if-no-files-found: error
 
   ios:
@@ -170,34 +168,26 @@ jobs:
       - name: Resolve locked dependencies
         working-directory: client
         run: flutter pub get --enforce-lockfile
-      - name: Compile unsigned iOS device app (not installable)
-        if: github.ref_type != 'tag'
+      - name: Build and package unsigned iPhone ARM64 IPA
         shell: bash
         run: |
           set -euo pipefail
           dart client/tool/release.dart build ios "$BUILD_TAG"
-          test "$(lipo -archs client/apps/reader_app/build/ios/iphoneos/Runner.app/Runner)" = "arm64"
-      - name: Archive and export signed IPA
-        if: github.ref_type == 'tag'
-        shell: bash
-        env:
-          IOS_CERTIFICATE_BASE64: ${{ secrets.READING_RE_IOS_CERTIFICATE_BASE64 }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.READING_RE_IOS_CERTIFICATE_PASSWORD }}
-          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.READING_RE_IOS_PROVISIONING_PROFILE_BASE64 }}
-          IOS_TEAM_ID: ${{ vars.READING_RE_IOS_TEAM_ID }}
-          IOS_EXPORT_METHOD: ${{ vars.READING_RE_IOS_EXPORT_METHOD }}
-        run: bash client/tool/sign_ios_ci.sh
+          bash client/tool/package_unsigned_ios.sh \
+            client/apps/reader_app/build/ios/iphoneos/Runner.app \
+            "$RUNNER_TEMP/reading-re-version.json" \
+            "Reading-Re-$BUILD_TAG-ios-arm64-unsigned.ipa"
       - uses: actions/upload-artifact@v7
-        if: github.ref_type == 'tag'
+        if: github.event_name != 'pull_request'
         with:
-          name: Reading-Re-${{ github.ref_name }}-ios-arm64
-          path: Reading-Re-*-ios-arm64.ipa
+          name: Reading-Re-ios-arm64-unsigned
+          path: Reading-Re-*-ios-arm64-unsigned.ipa
           if-no-files-found: error
 
   publish:
-    name: Publish signed APK and IPA to GitHub Release
+    name: Publish unsigned IPA and optional signed APK
     needs: [android, ios]
-    if: github.ref_type == 'tag'
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.ios.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -206,13 +196,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: Reading-Re-${{ github.ref_name }}-android-arm64
+          name: Reading-Re-ios-arm64-unsigned
           path: release-assets
       - uses: actions/download-artifact@v8
+        if: needs.android.result == 'success' && vars.READING_RE_ANDROID_CERT_SHA256 != ''
         with:
-          name: Reading-Re-${{ github.ref_name }}-ios-arm64
+          name: Reading-Re-android-arm64-release
           path: release-assets
-      - name: Publish both signed packages for the existing tag
+      - name: Publish packages for the existing tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -232,15 +223,15 @@ jobs:
             exit 1
           fi
           apk="release-assets/Reading-Re-$BUILD_TAG-android-arm64.apk"
-          ipa="release-assets/Reading-Re-$BUILD_TAG-ios-arm64.ipa"
-          test -s "$apk"
+          ipa="release-assets/Reading-Re-$BUILD_TAG-ios-arm64-unsigned.ipa"
           test -s "$ipa"
-          # gh uploads to a draft first and only publishes after both uploads succeed.
-          # Never replace signed files in an existing release.
+          files=("$ipa")
+          if [ -s "$apk" ]; then files+=("$apk"); fi
+          # Never overwrite assets or move an existing tag.
           notes=(--generate-notes)
           if [ -s "release-notes/$BUILD_TAG.md" ]; then
             notes=(--notes-file "release-notes/$BUILD_TAG.md")
           fi
-          gh release create "$BUILD_TAG" "$apk" "$ipa" \
+          gh release create "$BUILD_TAG" "${files[@]}" \
             --verify-tag --target "$tag_commit" \
             --title "阅读 Re $BUILD_TAG" "${notes[@]}"

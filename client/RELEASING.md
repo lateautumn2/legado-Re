@@ -21,17 +21,18 @@
 
 [Reading Re mobile builds](../.github/workflows/reading-re-mobile.yml) 读取提交中的锁文件并校验版本：
 
-- 向 `main` 或 `refactor/flutter` 推送、向这两个分支提 PR，或者在 Actions 中选择 `main` 手动运行：编译 **Android ARM64 调试 APK** 和 **iOS 真机 ARM64 无签名应用**。不需要正式签名，不上传正式包、不创建 Release。无签名 iOS 应用不能安装。
-- 推送符合格式的 tag：核对 tag 与 `pubspec` 对应，使用仓库签名配置打包。两平台签名构建均成功后，工作流将两个文件一起发布到 [GitHub Releases](https://github.com/lateautumn2/legado-Re/releases)。各平台的构建产物也可在该次运行的 **Artifacts** 中查看。
+- 在 Actions 中选择 `main` 手动运行，或向 `main` / `refactor/flutter` 提 PR：构建 Android ARM64 调试 APK 和 iOS ARM64 未签名 IPA，验证版本但不创建 Release。手动运行可在 Artifacts 下载产物。
+- 推送符合格式的 tag（或在 Actions 手动选择这个 tag）：校验 tag 与 `pubspec` 一致，生成 iOS ARM64 未签名 IPA 并发布到 [GitHub Releases](https://github.com/lateautumn2/legado-Re/releases)。若配置了独立 Android 签名且 Android 构建成功，该 Release 还会包含签名 APK；未配置时，Android 调试包只在 Actions 的 Artifacts 提供。
 
 发布前，确认将要打 tag 的提交包含正确的版本号，以及本次的版本说明（如有）。完成分支检查后，再给这个提交打 tag，并确认推送的是 [阅读 Re 仓库](https://github.com/lateautumn2/legado-Re)。
 
 | 平台 | Artifact 名 | 文件 | 安装范围 |
 | --- | --- | --- | --- |
-| Android `arm64-v8a` | `Reading-Re-<tag>-android-arm64` | `Reading-Re-<tag>-android-arm64.apk` | ARM64 Android 设备；不含其他 ABI |
-| iOS 真机 ARM64 | `Reading-Re-<tag>-ios-arm64` | `Reading-Re-<tag>-ios-arm64.ipa` | 由描述文件允许的设备或对应分发渠道决定 |
+| Android `arm64-v8a` | `Reading-Re-android-arm64-release` | `Reading-Re-<tag>-android-arm64.apk` | ARM64 Android，独立签名验证通过才会公开发布 |
+| Android 调试 | `Reading-Re-android-arm64-debug` | `Reading-Re-<tag>-android-arm64-debug.apk` | 仅供测试；不同构建的调试证书未必相同 |
+| iOS 真机 ARM64 | `Reading-Re-ios-arm64-unsigned` | `Reading-Re-<tag>-ios-arm64-unsigned.ipa` | 自行签名后侧载，不能直接安装 |
 
-工作流只为已存在且指向本次构建提交的 tag 创建 Release，不创建或移动 tag，也不会覆盖已有 Release 的签名文件。某一平台缺少签名或构建失败时，不会发布本次 Release。工作流不上传 App Store Connect。
+工作流只给已存在且指向构建提交的 tag 创建 Release，不移动旧 tag，也不覆盖已发布的文件。iOS IPA 可独立发布，不等待 Android 签名材料。工作流不上传 App Store Connect。
 
 如果 tag 已经推送、但尚未发布 Release，可在现有运行重跑失败的任务。也可以用已认证的 GitHub CLI 手动按该 tag 运行（不需要额外输入）：
 
@@ -39,7 +40,7 @@
 gh workflow run reading-re-mobile.yml --repo lateautumn2/legado-Re --ref 3.26.121101
 ~~~
 
-将示例版本替换为已推送的 tag。选择分支运行只做编译检查，不能替代 tag 的签名发布。已发布版本需要重新打包时，使用新的版本号和 tag。
+将示例版本替换为已推送的 tag。选择分支运行可下载验证产物，不会创建 Release。已发布版本需要重新打包时，使用新的版本号和 tag。
 
 ## 版本说明
 
@@ -65,22 +66,13 @@ GitHub **Secrets** 使用同名的两个密码和可选别名；密钥文件以 
 
 **旧调试包不能覆盖升级为正式版。** Android 不允许同包名跨签名覆盖。若旧包使用 debug 证书，先导出本地备份并另行留存原始书籍，确认备份后再迁移。正式版更新需保持同一签名并递增 `versionCode`。阅读 R 不受影响。
 
-## iOS 签名与 IPA
+## iOS IPA 与侧载
 
-阅读 Re 的 iOS Bundle ID 为 `io.legado.readerApp`。必须使用同一 Apple Developer 团队、与 Bundle ID 和导出方式匹配的有效证书与描述文件。以 Ad Hoc 导出时，只有描述文件登记的设备可安装，不能将 IPA 当作通用安装包。
+GitHub Actions 在 macOS 上编译 iPhone 真机 ARM64 的 Release 版，把未签名应用打包成 `Payload/Runner.app` 结构的 IPA。只需要构建工具链，不需要配置 Apple 证书、描述文件或 Apple ID。
 
-GitHub **Secrets**：
+下载 `-ios-arm64-unsigned.ipa` 后，通过 [AltStore Classic](https://faq.altstore.io/altstore-classic/your-altstore) 或 [Sideloadly](https://sideloadly.io/faq) 使用自己的 Apple ID 签名并安装。未签名 IPA 不能直接安装。普通 Apple ID 的签名需定期刷新；覆盖升级时请沿用同一账号和侧载工具配置，并先备份资料。
 
-- `READING_RE_IOS_CERTIFICATE_BASE64`：含签名私钥的 `.p12` 文件的 Base64。
-- `READING_RE_IOS_CERTIFICATE_PASSWORD`：该 `.p12` 的导入密码。
-- `READING_RE_IOS_PROVISIONING_PROFILE_BASE64`：匹配的 `.mobileprovision` 文件的 Base64。
-
-GitHub **Variables**：
-
-- `READING_RE_IOS_TEAM_ID`：Apple Developer Team ID。
-- `READING_RE_IOS_EXPORT_METHOD`：与签名材料匹配的导出方式。可选，默认为 `release-testing`（Ad Hoc，仅登记设备可安装）；也可设为 `app-store-connect`（供上传 App Store Connect，不可直接安装）。
-
-不要把任何密钥、密码或 Base64 内容提交到仓库、贴到日志或发送到聊天里。Base64 不是加密。
+如确实要本地导出带分发签名的 IPA，仍可使用 `build ipa` 和你自己的 Apple 签名配置，这不是 GitHub Release 的前提。
 
 ## 本地构建
 
@@ -95,5 +87,5 @@ dart client/tool/release.dart build windows 3.26.121101
 ~~~
 
 - `apk-arm64` 仅生成 ARM64 包。仍可以用 `apk` 或 `appbundle` 作为本地构建目标。
-- `ios` 是无签名真机编译检查；`ipa` 生成分发包，需要 macOS、Xcode 和签名。按需设置 `READING_RE_IOS_EXPORT_OPTIONS_PLIST` 指向本地导出配置。不要直接用默认的 `flutter build ipa` 沿用 Android 构建号。
+- `ios` 生成无签名的真机 `.app`，GitHub 通过 `client/tool/package_unsigned_ios.sh` 将它打包成 IPA；`ipa` 则用于本地签名导出，需要 macOS、Xcode 和签名。按需设置 `READING_RE_IOS_EXPORT_OPTIONS_PLIST` 指向本地导出配置。不要直接用默认的 `flutter build ipa` 沿用 Android 构建号。
 - Windows 生成便携程序而非自动更新安装器；退出应用后替换整套程序文件，保留原数据路径。Windows 代码签名不在当前移动端 Actions 工作流中。
