@@ -18,18 +18,13 @@ Uint8List _buildSampleEpubBytes() {
   }
 
   addString('mimetype', 'application/epub+zip');
-  addString(
-    'META-INF/container.xml',
-    '''<?xml version="1.0" encoding="UTF-8"?>
+  addString('META-INF/container.xml', '''<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles>
     <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
   </rootfiles>
-</container>''',
-  );
-  addString(
-    'OEBPS/content.opf',
-    '''<?xml version="1.0" encoding="UTF-8"?>
+</container>''');
+  addString('OEBPS/content.opf', '''<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>极简阅读架构</dc:title>
@@ -45,11 +40,8 @@ Uint8List _buildSampleEpubBytes() {
     <itemref idref="c1"/>
     <itemref idref="c2"/>
   </spine>
-</package>''',
-  );
-  addString(
-    'OEBPS/toc.ncx',
-    '''<?xml version="1.0" encoding="UTF-8"?>
+</package>''');
+  addString('OEBPS/toc.ncx', '''<?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <navMap>
     <navPoint id="p1" playOrder="1">
@@ -61,8 +53,7 @@ Uint8List _buildSampleEpubBytes() {
       <content src="Text/ch2.xhtml"/>
     </navPoint>
   </navMap>
-</ncx>''',
-  );
+</ncx>''');
   addString(
     'OEBPS/Text/ch1.xhtml',
     '''<html xmlns="http://www.w3.org/1999/xhtml">
@@ -96,6 +87,70 @@ void main() {
   const facade = LocalBookParserFacade();
 
   group('TxtBookParser', () {
+    test(
+      'includes the original 26 defaults and preserves preference state',
+      () {
+        final defaults = TxtTocRule.defaults;
+        expect(defaults, hasLength(26));
+        expect(defaults.map((r) => r.id).toSet(), hasLength(26));
+        expect(defaults.last.isFallback, isTrue);
+        final settings = AppSettings(
+          txtTocRules: [defaults.first.copyWith(enabled: false, name: '自定义标题')],
+        );
+        expect(AppSettings.fromJson(settings.toJson()), settings);
+        expect(
+          AppSettings.fromJson(
+            const AppSettings(txtTocRules: []).toJson(),
+          ).effectiveTxtTocRules,
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'enabled imports affect actual TXT splitting and keep chapter bodies',
+      () async {
+        final rule = TxtTocRule.decode(
+          jsonEncode({
+            'id': 12,
+            'name': '手记',
+            'rule': r'(?im)^Journal [0-9]+.*$',
+            'enable': true,
+          }),
+        ).single;
+        final bytes = Uint8List.fromList(
+          utf8.encode('JOURNAL 1 起点\n保留第一段正文\nJournal 2 终点\n保留第二段正文'),
+        );
+        final enabled = await TxtBookParser(
+          rules: [rule],
+        ).parseBytes(bytes, fileName: 'sample.txt');
+        expect(enabled.chapters.map((c) => c.title), [
+          'JOURNAL 1 起点',
+          'Journal 2 终点',
+        ]);
+        expect(enabled.chapters.last.content, '保留第二段正文');
+        final disabled = await TxtBookParser(
+          rules: [rule.copyWith(enabled: false)],
+        ).parseBytes(bytes, fileName: 'sample.txt');
+        expect(disabled.chapters.single.title, '第 1 节');
+        expect(disabled.chapters.single.content, contains('保留第二段正文'));
+      },
+    );
+
+    test(
+      'rejects invalid patterns and script replacements as import errors',
+      () {
+        for (final row in [
+          {'name': 'invalid', 'rule': '('},
+          {'name': 'script', 'rule': r'^Chapter.*$', 'replacement': 'result'},
+        ]) {
+          expect(
+            () => TxtTocRule.decode(jsonEncode(row)),
+            throwsFormatException,
+          );
+        }
+      },
+    );
     test('splits UTF-8 TXT chapters and preserves preamble', () async {
       const sample = '''
 这是一段简短的前言内容。
@@ -107,10 +162,7 @@ void main() {
 所有内容都以轻盈卡片承载，呼吸感十足。
 ''';
       final bytes = Uint8List.fromList(utf8.encode(sample));
-      final parsed = await facade.parseBytes(
-        bytes,
-        fileName: '极简之书.txt',
-      );
+      final parsed = await facade.parseBytes(bytes, fileName: '极简之书.txt');
 
       expect(parsed.book.title, '极简之书');
       expect(parsed.book.mediaType, BookMediaType.text);
@@ -131,10 +183,7 @@ void main() {
 掌柜端上一壶热茶。
 ''';
       final gbkBytes = Uint8List.fromList(gbk.encode(sample));
-      final parsed = await facade.parseBytes(
-        gbkBytes,
-        fileName: '旧版编码.txt',
-      );
+      final parsed = await facade.parseBytes(gbkBytes, fileName: '旧版编码.txt');
 
       expect(parsed.charset, 'gbk');
       expect(parsed.chapters, hasLength(2));
@@ -148,20 +197,14 @@ void main() {
       final longText = List<String>.filled(900, line).join();
       final bytes = Uint8List.fromList(utf8.encode(longText));
 
-      final parsed = await facade.parseBytes(
-        bytes,
-        fileName: '无目录长文.txt',
-      );
+      final parsed = await facade.parseBytes(bytes, fileName: '无目录长文.txt');
 
       expect(parsed.chapters.length, greaterThanOrEqualTo(2));
       expect(parsed.chapters.first.title, '第 1 节');
       final totalLen = parsed.chapters
           .map((c) => c.content.replaceAll(RegExp(r'\s+'), '').length)
           .reduce((a, b) => a + b);
-      expect(
-        totalLen,
-        longText.replaceAll(RegExp(r'\s+'), '').length,
-      );
+      expect(totalLen, longText.replaceAll(RegExp(r'\s+'), '').length);
     });
   });
 
@@ -179,7 +222,10 @@ void main() {
       expect(parsed.chapters, hasLength(2));
       expect(parsed.chapters[0].title, '第一章 云端起步');
       expect(parsed.chapters[0].content, contains('第一段内容 & 实体解析。'));
-      expect(parsed.chapters[0].content, contains('[IMG:epub://OEBPS/Images/cover.png]'));
+      expect(
+        parsed.chapters[0].content,
+        contains('[IMG:epub://OEBPS/Images/cover.png]'),
+      );
       expect(parsed.chapters[0].content, contains('“引号” 测试。'));
       expect(parsed.chapters[0].content, isNot(contains('color: #000')));
       expect(parsed.chapters[1].title, '第二章 线条秩序');
@@ -195,7 +241,12 @@ void main() {
           fileName: 'sample.epub',
           imageOutputDir: tempDir.path,
         );
-        final expectedPath = p.join(tempDir.path, 'OEBPS', 'Images', 'cover.png');
+        final expectedPath = p.join(
+          tempDir.path,
+          'OEBPS',
+          'Images',
+          'cover.png',
+        );
         expect(parsed.chapters[0].content, contains('[IMG:$expectedPath]'));
         final imgFile = File(expectedPath);
         expect(imgFile.existsSync(), isTrue);

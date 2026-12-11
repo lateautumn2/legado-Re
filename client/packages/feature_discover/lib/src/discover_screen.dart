@@ -14,6 +14,7 @@ class DiscoverScreen extends StatefulWidget {
     required this.onOpenSources,
     this.onOpenSearch,
     this.onResolveExploreKinds,
+    this.onRefreshExploreKinds,
     this.onResolveLoginUi,
     this.onResolveLoginWebUrl,
     this.onExecuteLoginAction,
@@ -29,6 +30,8 @@ class DiscoverScreen extends StatefulWidget {
   final VoidCallback? onOpenSearch;
   final Future<List<ExploreKind>> Function(BookSource source)?
       onResolveExploreKinds;
+  final Future<List<ExploreKind>> Function(BookSource source)?
+      onRefreshExploreKinds;
   final Future<List<RowUiItem>> Function(BookSource source)? onResolveLoginUi;
   final Future<String?> Function(BookSource source)? onResolveLoginWebUrl;
   final Future<DiscoverActionFeedback> Function(
@@ -76,6 +79,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   int _page = 1;
   int _requestGeneration = 0;
   bool _loading = false;
+  (String, String?, int)? _loadingExploreKey;
   bool _resolvingKinds = false;
   bool _verifyingWebView = false;
   bool _hasMore = false;
@@ -104,8 +108,15 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     return available.first;
   }
 
-  String _sourceKey(BookSource source) =>
-      '${source.url}|${source.variable}|${source.exploreUrl}|${source.loginUi}|${(source.qysgHtml ?? '').hashCode}';
+  String _sourceKey(BookSource source) => jsonEncode([
+    source.url,
+    source.format.name,
+    source.exploreUrl,
+    source.loginUi,
+    source.qysgHtml.hashCode,
+    source.jsLib.hashCode,
+    source.header.hashCode,
+  ]);
 
   String _cleanTabLabel(String raw) =>
       raw.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
@@ -261,19 +272,33 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
   }
 
-  Future<void> _loadInitialIfReady({bool allowAutoVerify = true}) async {
+  Future<void> _loadInitialIfReady({
+    bool allowAutoVerify = true,
+    bool refreshKinds = false,
+  }) async {
     final source = _selectedSource;
-    final gen = ++_requestGeneration;
     final cacheKey = source == null ? null : _sourceKey(source);
+    if (refreshKinds && _resolvingKinds && _activeSourceKey == cacheKey) return;
+    final gen = ++_requestGeneration;
+    final oldGroups = refreshKinds && cacheKey == _activeSourceKey
+        ? _buildGroups(source)
+        : const <_ExplorePrimaryGroup>[];
+    final oldGroupTitle = oldGroups.isEmpty
+        ? null
+        : oldGroups[_selectedPrimaryIdx.clamp(0, oldGroups.length - 1)].title;
+    final oldKind = _currentKind(oldGroups);
+    final keepVisible = oldGroups.isNotEmpty;
     setState(() {
       if (_activeSourceKey != cacheKey) {
         _selectedPrimaryIdx = 0;
         _selectedKindIdx = 0;
       }
       _activeSourceKey = cacheKey;
-      _books = const <DiscoverSearchBook>[];
-      _page = 1;
-      _hasMore = false;
+      if (!keepVisible) {
+        _books = const <DiscoverSearchBook>[];
+        _page = 1;
+        _hasMore = false;
+      }
       _loading = false;
       _resolvingKinds = false;
       _errorText = null;
@@ -282,9 +307,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     });
     if (source == null || cacheKey == null) return;
     final cached = _kindsCache[source.url];
-    if (cached == null || cached.key != cacheKey) {
-      if ((source.hasJsExplore || source.isQysg) &&
-          widget.onResolveExploreKinds != null) {
+    if (refreshKinds || cached == null || cached.key != cacheKey) {
+      final resolve = refreshKinds
+          ? widget.onRefreshExploreKinds ?? widget.onResolveExploreKinds
+          : widget.onResolveExploreKinds;
+      if ((source.hasJsExplore || source.isQysg) && resolve != null) {
         setState(() {
           _resolvingKinds = true;
           _errorText = null;
@@ -292,16 +319,35 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           _challengeHeaders = const <String, String>{};
         });
         try {
-          final resolved = await widget.onResolveExploreKinds!(source);
+          final resolved = await resolve(source);
           if (!mounted || gen != _requestGeneration) {
             return;
           }
-          setState(() {
-            _kindsCache[source.url] = (key: cacheKey, kinds: resolved);
-            _resolvingKinds = false;
-            _selectedPrimaryIdx = 0;
-            _selectedKindIdx = 0;
-          });
+          if (keepVisible && resolved.isEmpty) {
+            _showKindsRefreshFailed();
+            setState(() => _resolvingKinds = false);
+          } else {
+            setState(() {
+              _kindsCache[source.url] = (key: cacheKey, kinds: resolved);
+              _resolvingKinds = false;
+              _selectedPrimaryIdx = 0;
+              _selectedKindIdx = 0;
+              if (oldGroupTitle != null) {
+                final groups = _buildGroups(source);
+                final groupIndex = groups.indexWhere(
+                  (group) => group.title == oldGroupTitle,
+                );
+                if (groupIndex >= 0) {
+                  _selectedPrimaryIdx = groupIndex;
+                  final children = groups[groupIndex].children;
+                  final kindIndex = children.indexWhere(
+                    (kind) => kind.title == oldKind?.title,
+                  );
+                  if (kindIndex >= 0) _selectedKindIdx = kindIndex;
+                }
+              }
+            });
+          }
         } on AntiBotChallengeException catch (error) {
           if (!mounted || gen != _requestGeneration) {
             return;
@@ -327,9 +373,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           }
           setState(() {
             _resolvingKinds = false;
-            _errorText = '发现分类 JS 解析失败: $error';
+            if (!keepVisible) _errorText = '发现分类 JS 解析失败: $error';
           });
-          return;
+          if (!keepVisible) return;
+          _showKindsRefreshFailed();
         }
       } else {
         setState(() {
@@ -353,17 +400,57 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
   }
 
+  void _showKindsRefreshFailed() {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('未能更新分类，仍使用上次的分类')),
+    );
+  }
+
+  bool _onExploreScroll(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical ||
+        notification.metrics.extentAfter > 240 ||
+        !_hasMore ||
+        _loading ||
+        _errorText != null ||
+        _verifyingWebView) {
+      return false;
+    }
+    final movingForward = switch (notification) {
+      ScrollUpdateNotification(:final scrollDelta) => (scrollDelta ?? 0) > 0,
+      OverscrollNotification(:final overscroll) => overscroll > 0,
+      _ => false,
+    };
+    if (movingForward) {
+      final generation = _requestGeneration;
+      // Notifications can arrive during layout, so defer changing state.
+      scheduleMicrotask(() {
+        if (mounted && generation == _requestGeneration && _errorText == null) {
+          unawaited(_loadExplore(reset: false));
+        }
+      });
+    }
+    return false;
+  }
+
   Future<void> _loadExplore({
     required bool reset,
     bool allowAutoVerify = true,
   }) async {
     final source = _selectedSource;
+    if (_resolvingKinds ||
+        (!reset && (_loading || !_hasMore || _verifyingWebView))) {
+      return;
+    }
     final handler = widget.onExplore;
     if (source == null || handler == null) {
       return;
     }
     final groups = _buildGroups(source);
     final kind = _currentKind(groups);
+    final nextPage = reset ? 1 : _page + 1;
+    final requestKey = (_sourceKey(source), kind?.url, nextPage);
+    if (_loading && _loadingExploreKey == requestKey) return;
     final gen = ++_requestGeneration;
     if (reset) {
       setState(() {
@@ -390,8 +477,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       return;
     }
 
-    final nextPage = reset ? 1 : _page + 1;
     setState(() {
+      _loadingExploreKey = requestKey;
       _loading = true;
       _errorText = null;
       _challengeUrl = null;
@@ -408,8 +495,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       }
       setState(() {
         _page = nextPage;
-        _books = reset ? fetched : <DiscoverSearchBook>[..._books, ...fetched];
-        _hasMore = fetched.isNotEmpty;
+        final seen = {for (final book in _books) (book.sourceUrl, book.bookUrl)};
+        final added = [
+          for (final book in fetched)
+            if (seen.add((book.sourceUrl, book.bookUrl))) book,
+        ];
+        _books = <DiscoverSearchBook>[..._books, ...added];
+        // Some sources return the last page again instead of an empty page.
+        _hasMore = added.isNotEmpty;
         _loading = false;
       });
     } on AntiBotChallengeException catch (error) {
@@ -509,8 +602,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           );
         }
         if (feedback.refreshExplore || feedback.updatedVariable != null) {
-          _kindsCache.remove(source.url);
-          await _loadInitialIfReady();
+          if (_selectedSource?.url != source.url) return;
+          // A deliberate config action may change the available controls.
+          await _loadInitialIfReady(refreshKinds: true);
         }
       } catch (error) {
         if (!mounted) {
@@ -678,10 +772,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
           _challengeUrl = null;
         });
         if (retryInitialIfVerified) {
-          final current = _selectedSource;
-          if (current != null) {
-            _kindsCache.remove(current.url);
-          }
           await _loadInitialIfReady(allowAutoVerify: false);
         }
       }
@@ -712,18 +802,36 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               itemBuilder: (context, index) {
                 final item = sources[index];
                 final isSelected = selected?.url == item.url;
+                final detail = item.isQysg
+                    ? 'WebView 书源'
+                    : item.hasJsExplore
+                    ? 'JS 脚本发现'
+                    : item.url;
                 return MinimalSettingRow(
                   title: item.name,
-                  subtitle: item.isQysg
-                      ? '${item.group} - 轻悦时光 WebView 书源'
-                      : (item.hasJsExplore
-                          ? '${item.group} - JS 脚本发现'
-                          : '${item.group} - ${item.url}'),
-                  trailing: isSelected
-                      ? Icon(Icons.check_rounded, size: 18, color: tokens.accent)
-                      : null,
+                  subtitle: [
+                    if (item.group.trim().isNotEmpty) item.group.trim(),
+                    detail,
+                  ].join(' · '),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MinimalPill(
+                        label: item.isQysg ? '轻悦时光' : '阅读',
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2.5,
+                        ),
+                      ),
+                      if (isSelected) ...[
+                        const SizedBox(width: 8),
+                        Icon(Icons.check_rounded, size: 18, color: tokens.accent),
+                      ],
+                    ],
+                  ),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
+                    if (isSelected) return;
                     setState(() {
                       _selectedSourceUrl = item.url;
                       _selectedPrimaryIdx = 0;
@@ -821,12 +929,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   if (selected != null)
                     IconButton(
                       tooltip: '刷新当前分类',
-                      onPressed: _loading
+                      onPressed: _loading || _resolvingKinds
                           ? null
-                          : () {
-                              _kindsCache.remove(selected.url);
-                              unawaited(_loadInitialIfReady());
-                            },
+                          : () => unawaited(
+                                _loadInitialIfReady(refreshKinds: true),
+                              ),
                       icon: Icon(
                         Icons.refresh_rounded,
                         size: 20,
@@ -991,7 +1098,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         ),
         const HairlineDivider(),
         Expanded(
-          child: RefreshIndicator(
+          child: _listenForExploreScroll(RefreshIndicator(
             onRefresh: () => _loadExplore(reset: true),
             color: tokens.accent,
             child: CustomScrollView(
@@ -1072,10 +1179,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     ),
                   )
                 else if ((_loading || _resolvingKinds) && _books.isEmpty)
-                  const SliverPadding(
-                    padding: EdgeInsets.only(top: 64),
-                    sliver: SliverToBoxAdapter(
-                      child: Center(child: CircularProgressIndicator()),
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: bottomPadding),
+                      child: const CenteredLoading(semanticLabel: '正在加载发现结果'),
                     ),
                   )
                 else if (_errorText != null && _books.isEmpty)
@@ -1109,7 +1217,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                       );
                                       if (ok && mounted) {
                                         if (groups.isEmpty) {
-                                          _kindsCache.remove(selected.url);
                                           await _loadInitialIfReady(
                                             allowAutoVerify: false,
                                           );
@@ -1128,9 +1235,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                       widget.onVerifyInWebView == null,
                                   onTap: () async {
                                     if (groups.isEmpty) {
-                                      _kindsCache.remove(selected.url);
                                       await _loadInitialIfReady(
                                         allowAutoVerify: true,
+                                        refreshKinds: true,
                                       );
                                     } else {
                                       await _loadExplore(reset: true);
@@ -1181,25 +1288,61 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     padding: EdgeInsets.fromLTRB(20, 4, 20, bottomPadding),
                     sliver: SliverToBoxAdapter(
                       child: Center(
-                        child: _loading
-                            ? const CircularProgressIndicator()
-                            : (_hasMore
-                                ? MinimalPill(
-                                    label: '加载下一页 (第 ${_page + 1} 页)',
-                                    onTap: () => _loadExplore(reset: false),
-                                  )
-                                : Text(
-                                    '已加载全部结果',
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall,
-                                  )),
+                        child: _buildPaginationFooter(context, selected),
                       ),
                     ),
                   ),
                 ],
               ],
             ),
-          ),
+          )),
+        ),
+      ],
+    );
+  }
+
+  Widget _listenForExploreScroll(Widget child) =>
+      NotificationListener<ScrollNotification>(
+        onNotification: _onExploreScroll,
+        child: child,
+      );
+
+  Widget _buildPaginationFooter(BuildContext context, BookSource source) {
+    if (_loading) {
+      return const CircularProgressIndicator();
+    }
+    if (_errorText == null) {
+      if (_hasMore) {
+        return MinimalPill(
+          label: '加载下一页 (第 ${_page + 1} 页)',
+          onTap: () => _loadExplore(reset: false),
+        );
+      }
+      return Text(
+        '已加载全部结果',
+        style: Theme.of(context).textTheme.bodySmall,
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(_errorText!, style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 8),
+        MinimalPill(
+          label: '重试加载第 ${_page + 1} 页',
+          onTap: () async {
+            final challengeUrl = _challengeUrl;
+            if (challengeUrl != null && widget.onVerifyInWebView != null) {
+              final ok = await _openChallengeWebView(
+                url: challengeUrl,
+                title: '${source.name} - 人机验证',
+                headers: _challengeHeaders,
+              );
+              if (!ok || !mounted) return;
+            }
+            await _loadExplore(reset: false);
+          },
         ),
       ],
     );
@@ -1312,7 +1455,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     headers: _challengeHeaders,
                   );
                   if (ok && mounted) {
-                    _kindsCache.remove(source.url);
+                    if (_selectedSource?.url != source.url) return;
                     await _loadInitialIfReady(allowAutoVerify: false);
                   }
                 },
@@ -1355,7 +1498,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     headers: _challengeHeaders,
                   );
                   if (ok && mounted) {
-                    _kindsCache.remove(source.url);
+                    if (_selectedSource?.url != source.url) return;
                     await _loadInitialIfReady(allowAutoVerify: false);
                   }
                 },
@@ -1363,16 +1506,16 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             if (!mounted) {
               return;
             }
-            _kindsCache.remove(source.url);
-            unawaited(_loadInitialIfReady());
+            if (_selectedSource?.url != source.url) return;
+            unawaited(_loadInitialIfReady(refreshKinds: true));
           },
           onSaveVariable: (newVar) async {
             await widget.onSaveSourceVariable!(source, newVar);
             if (!mounted) {
               return;
             }
-            _kindsCache.remove(source.url);
-            unawaited(_loadInitialIfReady());
+            if (_selectedSource?.url != source.url) return;
+            unawaited(_loadInitialIfReady(refreshKinds: true));
           },
         ),
       ),

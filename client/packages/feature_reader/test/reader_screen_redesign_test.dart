@@ -50,6 +50,105 @@ void main() {
     isLocal: true,
   );
 
+  testWidgets('opening from a note restores its page on the first layout', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const note = ReadingHighlight(
+      id: 'outside-reader-note',
+      bookId: 'b1',
+      chapterIndex: 1,
+      chapterTitle: '第二章 潮落',
+      startOffset: 0,
+      endOffset: 4,
+      selectedText: '末尾标记',
+    );
+    final saved = <(int, int)>[];
+    await tester.pumpWidget(MaterialApp(
+      home: ReaderScreen(
+        book: onlineBook,
+        chapters: sampleChapters,
+        initialHighlight: note,
+        highlights: const [note],
+        readerSettings: const ReaderSettings(pageTurnMode: PageTurnMode.cover),
+        themePreset: ThemePreset.paperLight,
+        accentPreset: AccentPreset.slateTeal,
+        onUpdateReaderSettings: (_) {},
+        onSelectThemePreset: (_) {},
+        loadChapterContent: (_, {forceRefresh = false}) async =>
+            [...List.filled(100, '这是普通段落，前面没有任何笔记。'), note.selectedText].join('\n'),
+        onProgressChanged: ({required chapterIndex, required chapterTitle, required pageIndex, required progress}) {
+          saved.add((chapterIndex, pageIndex));
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(saved.first.$1, 1);
+    expect(saved.first.$2, greaterThan(0));
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  for (final mode in [PageTurnMode.cover, PageTurnMode.scroll]) {
+    testWidgets('downswipe adds rather than toggles a bookmark in $mode', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final bookmarks = <Bookmark>[];
+      var removed = 0;
+      late StateSetter refresh;
+      await tester.pumpWidget(MaterialApp(
+        home: StatefulBuilder(builder: (context, setState) {
+          refresh = setState;
+          return ReaderScreen(
+            book: onlineBook,
+            chapters: sampleChapters,
+            readerSettings: ReaderSettings(pageTurnMode: mode),
+            themePreset: ThemePreset.paperLight,
+            accentPreset: AccentPreset.slateTeal,
+            onUpdateReaderSettings: (_) {},
+            onSelectThemePreset: (_) {},
+            bookmarks: List.of(bookmarks),
+            onAddBookmark: (bookmark) => refresh(() => bookmarks.add(bookmark)),
+            onRemoveBookmark: (_) => removed++,
+            loadChapterContent: (_, {forceRefresh = false}) async =>
+                List.filled(40, 'A readable paragraph.').join('\n'),
+          );
+        }),
+      ));
+      await tester.pumpAndSettle();
+
+      const bodyStart = Offset(180, 320);
+      const headerStart = Offset(130, 21);
+      if (mode == PageTurnMode.scroll) {
+        await tester.dragFrom(bodyStart, const Offset(0, 135));
+        await tester.pumpAndSettle();
+        expect(bookmarks, isEmpty);
+      }
+      final start = mode == PageTurnMode.scroll ? headerStart : bodyStart;
+      final canceled = await tester.startGesture(start);
+      await canceled.moveBy(const Offset(0, 100));
+      await canceled.moveBy(const Offset(0, 100));
+      await canceled.cancel();
+      await tester.pumpAndSettle();
+      expect(bookmarks, isEmpty);
+
+      await tester.dragFrom(start, const Offset(0, 135));
+      await tester.pumpAndSettle();
+      expect(bookmarks.single.chapterIndex, 0);
+
+      await tester.dragFrom(start, const Offset(0, 135));
+      await tester.pumpAndSettle();
+      expect(bookmarks, hasLength(1));
+      expect(removed, 0);
+    });
+  }
+
   for (final challenge in [false, true]) {
     testWidgets('Failed chapter does not save progress; retry restores page (challenge: $challenge)', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
@@ -759,7 +858,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('字典'));
       await tester.pumpAndSettle();
-      expect(openedBrowserUrl, startsWith('https://www.zdic.net/hans/'));
+      expect(openedBrowserUrl, isNull);
+      expect(find.byType(MinimalFlatTab), findsNWidgets(4));
+      await tester.tap(find.text('汉典'));
+      await tester.pumpAndSettle();
+      expect(openedBrowserUrl, isNull);
+      await tester.tap(find.text('打开网页'));
+      await tester.pumpAndSettle();
+      expect(openedBrowserUrl, startsWith('https://zdic.net/hans/'));
 
       // 3. Long press again -> Read Aloud
       await tester.longPressAt(center);

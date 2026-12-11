@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:book_parser/book_parser.dart';
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:core_storage/core_storage.dart';
@@ -186,16 +187,25 @@ final Provider<List<Bookmark>> initialAllBookmarksProvider =
 
 final Provider<LocalBookImporter> localBookImporterProvider =
     Provider<LocalBookImporter>((ref) {
+  final rules = ref.watch(appSettingsProvider.select((s) => s.effectiveTxtTocRules));
   return LocalBookImporter(
     bookRepository: ref.watch(bookRepositoryProvider),
     chapterRepository: ref.watch(chapterRepositoryProvider),
+    parserFacade: LocalBookParserFacade(txtParser: TxtBookParser(rules: rules)),
   );
 });
 
+// Keep in-flight limits across parser configuration and service rebuilds.
+final Provider<SourceRequestScheduler> sourceRequestSchedulerProvider =
+    Provider<SourceRequestScheduler>((ref) => SourceRequestScheduler());
+
 final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
     Provider<SourceExecutorRouter>((ref) {
-  final settings = ref.watch(appSettingsProvider);
-  final endpoint = settings.remoteParserEndpoint.trim();
+  final endpoint = ref.watch(appSettingsProvider.select((settings) =>
+      settings.sourceSettings.remoteParsingEnabled
+          ? settings.remoteParserEndpoint.trim()
+          : '',
+  ));
   final httpClient = ref.watch(httpClientProvider);
   final cookieStore = ref.watch(cookieStoreProvider);
   final webViewBridge = ref.watch(webViewBridgeProvider);
@@ -203,6 +213,7 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
   final userAgentStore = ref.watch(hostUserAgentStoreProvider);
 
   return SourceExecutorRouter(
+    scheduler: ref.watch(sourceRequestSchedulerProvider),
     localExecutor: LocalRuleExecutor(
       httpClient: httpClient,
       cookieStore: cookieStore,
@@ -219,7 +230,11 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
 
 final Provider<OnlineBookService> onlineBookServiceProvider =
     Provider<OnlineBookService>((ref) {
-  return OnlineBookService(
+  final sourceSettings = ref.watch(appSettingsProvider.select(
+    (settings) => settings.sourceSettings.copyWith(lastAutoUpdateAtEpochMs: 0),
+  ));
+  final service = OnlineBookService(
+    sourceSettings: sourceSettings,
     bookRepo: ref.watch(bookRepositoryProvider),
     chapterRepo: ref.watch(chapterRepositoryProvider),
     sourceRepo: ref.watch(bookSourceRepositoryProvider),
@@ -231,6 +246,8 @@ final Provider<OnlineBookService> onlineBookServiceProvider =
     qysgExecutor: ref.watch(qysgExecutorProvider),
     userAgentStore: ref.watch(hostUserAgentStoreProvider),
   );
+  ref.onDispose(service.stopPrefetch);
+  return service;
 });
 
 final Provider<AiChatService> aiChatServiceProvider = Provider<AiChatService>(
@@ -262,10 +279,13 @@ final Provider<WebDavSyncRepository> webDavSyncRepositoryProvider =
   }
   return WebDavSyncRepository(
     database: db,
-    httpClient: ref.watch(httpClientProvider),
+    // DAV credentials and responses should not share the book-source cookie jar.
+    httpClient: DioHttpClient(),
     readSettings: () => ref.read(appSettingsProvider),
     onSettingsRestored: (restored) async {
       ref.read(appSettingsProvider.notifier).applyRestoredSettings(restored);
+    },
+    onDataRestored: () async {
       await ref.read(booksProvider.notifier).refresh();
       await ref.read(sourcesProvider.notifier).refresh();
       await ref.read(bookGroupsProvider.notifier).refresh();
@@ -274,6 +294,22 @@ final Provider<WebDavSyncRepository> webDavSyncRepositoryProvider =
       await ref.read(allBookmarksProvider.notifier).refresh();
     },
   );
+});
+
+/// One startup pull for this application container, shared with resume-on-launch.
+final startupWebDavSyncProvider = FutureProvider<void>((ref) async {
+  final settings = ref.read(appSettingsProvider);
+  final sync = settings.webDavSync;
+  if (settings.webDavUrl.trim().isEmpty || !sync.syncOnOpen ||
+      !sync.hasSelectedContent) {
+    return;
+  }
+  try {
+    await ref.read(webDavSyncRepositoryProvider)
+        .pullFromRemote(preserveLocalDefinitions: true);
+  } catch (_) {
+    // A cloud error must not stall startup or log credentials.
+  }
 });
 
 class AppSettingsNotifier extends Notifier<AppSettings> {

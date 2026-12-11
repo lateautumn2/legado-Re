@@ -1,7 +1,13 @@
+export 'src/about_screen.dart';
 export 'src/all_bookmarks_screen.dart';
 export 'src/cache_manage_screen.dart';
+export 'src/dict_rules_screen.dart';
+export 'src/library_reading_settings_screen.dart';
 export 'src/my_screen.dart';
 export 'src/read_record_screen.dart';
+export 'src/reading_re_logo.dart';
 export 'src/replace_rule_manage_screen.dart';
 export 'src/settings_screen.dart';
+export 'src/source_settings_screen.dart';
 export 'src/sub_config_screens.dart';
+export 'src/txt_toc_rules_screen.dart';

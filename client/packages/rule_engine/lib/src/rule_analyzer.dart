@@ -103,6 +103,7 @@ class LegadoRuleAnalyzer {
     String? keyword,
     int page = 1,
     String? sourceHeaderJson,
+    String? coalescingScope,
   }) {
     _guardJsRule(templateUrl);
 
@@ -197,6 +198,7 @@ class LegadoRuleAnalyzer {
       body: body,
       charset: charset,
       useWebView: useWebView,
+      coalescingScope: coalescingScope,
     );
   }
 

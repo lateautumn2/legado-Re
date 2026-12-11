@@ -1,4 +1,4 @@
-﻿import 'dart:ui' show lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/tokens/reader_tokens.dart';
@@ -45,13 +45,13 @@ class AppTokens extends ThemeExtension<AppTokens> {
   static Color accentSwatchColor(AccentPreset preset, {required bool isDark}) {
     switch (preset) {
       case AccentPreset.slateTeal:
-        return isDark ? const Color(0xFF5FA8A0) : const Color(0xFF2B6B65);
+        return isDark ? const Color(0xFF81C1B3) : const Color(0xFF315F57);
       case AccentPreset.terracotta:
-        return isDark ? const Color(0xFFD98A6C) : const Color(0xFFB55D3D);
+        return isDark ? const Color(0xFFE4A28B) : const Color(0xFF994F3A);
       case AccentPreset.indigoInk:
-        return isDark ? const Color(0xFF8396E0) : const Color(0xFF3E4E88);
+        return isDark ? const Color(0xFFA3B2E7) : const Color(0xFF465784);
       case AccentPreset.forestMoss:
-        return isDark ? const Color(0xFF7FA880) : const Color(0xFF426B45);
+        return isDark ? const Color(0xFFA2C69B) : const Color(0xFF456645);
     }
   }
 
@@ -59,15 +59,15 @@ class AppTokens extends ThemeExtension<AppTokens> {
     final accent = accentSwatchColor(accentPreset, isDark: false);
     return AppTokens(
       canvasBg: const Color(0xFFF5F4F0),
-      cardSurface: const Color(0xFFFFFFFF),
-      cardSurfaceSubtle: const Color(0xFFF9F8F5),
-      hairlineBorder: const Color(0xFFE6E4DD),
-      inkPrimary: const Color(0xFF17171A),
-      inkSecondary: const Color(0xFF54545C),
-      inkMuted: const Color(0xFF8E8E98),
+      cardSurface: const Color(0xFFFFFEFB),
+      cardSurfaceSubtle: const Color(0xFFF7F5EE),
+      hairlineBorder: const Color(0xFFDFE1D9),
+      inkPrimary: const Color(0xFF1D2522),
+      inkSecondary: const Color(0xFF4A5751),
+      inkMuted: const Color(0xFF626A67),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.10),
-      shadowColor: const Color(0x0C17171A),
+      shadowColor: const Color(0x101D2522),
       highlightPalette: ReaderHighlightPalette.paperLight,
       pageCurl: ReaderPageCurlTokens.paperLight,
     );
@@ -79,13 +79,13 @@ class AppTokens extends ThemeExtension<AppTokens> {
       canvasBg: const Color(0xFFEFE8DC),
       cardSurface: const Color(0xFFFAF6EE),
       cardSurfaceSubtle: const Color(0xFFF4EDE0),
-      hairlineBorder: const Color(0xFFDFD5C3),
+      hairlineBorder: const Color(0xFFDCD0BE),
       inkPrimary: const Color(0xFF241E17),
       inkSecondary: const Color(0xFF5D5245),
-      inkMuted: const Color(0xFF8F8271),
+      inkMuted: const Color(0xFF706252),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.11),
-      shadowColor: const Color(0x0F241E17),
+      shadowColor: const Color(0x11241E17),
       highlightPalette: ReaderHighlightPalette.warmPaper,
       pageCurl: ReaderPageCurlTokens.warmPaper,
     );
@@ -95,12 +95,12 @@ class AppTokens extends ThemeExtension<AppTokens> {
     final accent = accentSwatchColor(accentPreset, isDark: true);
     return AppTokens(
       canvasBg: const Color(0xFF0B0C0F),
-      cardSurface: const Color(0xFF15171C),
-      cardSurfaceSubtle: const Color(0xFF1B1E25),
-      hairlineBorder: const Color(0xFF262A34),
-      inkPrimary: const Color(0xFFEEF0F4),
-      inkSecondary: const Color(0xFFA2A8B5),
-      inkMuted: const Color(0xFF6A7282),
+      cardSurface: const Color(0xFF171A1C),
+      cardSurfaceSubtle: const Color(0xFF202525),
+      hairlineBorder: const Color(0xFF333A36),
+      inkPrimary: const Color(0xFFEEF0E9),
+      inkSecondary: const Color(0xFFBCC6BE),
+      inkMuted: const Color(0xFFA1AAA5),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.16),
       shadowColor: const Color(0x4D000000),
@@ -158,9 +158,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
       cardSurface: Color.lerp(cardSurface, other.cardSurface, t) ?? cardSurface,
       cardSurfaceSubtle:
           Color.lerp(cardSurfaceSubtle, other.cardSurfaceSubtle, t) ??
-              cardSurfaceSubtle,
-      hairlineBorder: Color.lerp(hairlineBorder, other.hairlineBorder, t) ??
-          hairlineBorder,
+          cardSurfaceSubtle,
+      hairlineBorder:
+          Color.lerp(hairlineBorder, other.hairlineBorder, t) ?? hairlineBorder,
       inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t) ?? inkPrimary,
       inkSecondary:
           Color.lerp(inkSecondary, other.inkSecondary, t) ?? inkSecondary,

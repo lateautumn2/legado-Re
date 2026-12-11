@@ -1,3 +1,4 @@
+export 'src/dictionary_lookup.dart';
 export 'src/legado_js_runtime.dart';
 export 'src/local_rule_executor.dart';
 export 'src/qysg_executor_port.dart';
@@ -7,3 +8,4 @@ export 'src/rule_analyzer.dart';
 export 'src/source_debugger.dart';
 export 'src/source_executor.dart';
 export 'src/source_executor_router.dart';
+export 'src/source_request_scheduler.dart';

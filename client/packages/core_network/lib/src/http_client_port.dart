@@ -8,6 +8,7 @@ class NetworkRequest {
     this.timeout = const Duration(seconds: 20),
     this.followRedirects = true,
     this.useWebView = false,
+    this.coalescingScope,
   });
 
   final String url;
@@ -18,6 +19,10 @@ class NetworkRequest {
   final Duration timeout;
   final bool followRedirects;
   final bool useWebView;
+
+  /// Optional isolated identity of an idempotent, static read. Requests that
+  /// change state, run script-based URLs, or need WebView should leave it null.
+  final String? coalescingScope;
 }
 
 class NetworkResponse {

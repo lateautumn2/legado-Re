@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:core_domain/core_domain.dart';
@@ -322,8 +322,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
                     }
                   },
             child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(color: Colors.white),
+                ? const CenteredLoading(
+                    color: Colors.white,
+                    semanticLabel: '正在加载漫画',
                   )
                 : _imageUrls.isEmpty
                     ? Center(

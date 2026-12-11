@@ -46,8 +46,11 @@ class MinimalBookCover extends StatelessWidget {
   Color _pickEditorialTint(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final palette = isDark ? _darkTints : _lightTints;
-    final index = title.hashCode.abs() % palette.length;
-    return palette[index];
+    final index = title.runes.fold<int>(
+      0,
+      (value, codePoint) => (value * 31 + codePoint) % 0x7fffffff,
+    );
+    return palette[index % palette.length];
   }
 
   @override
@@ -60,8 +63,12 @@ class MinimalBookCover extends StatelessWidget {
     final hasNetworkCover =
         url.startsWith('http://') || url.startsWith('https://');
 
-    final editorialCover =
-        _buildEditorialCover(context, tokens, borderRadius, hasOuterBorder);
+    final editorialCover = _buildEditorialCover(
+      context,
+      tokens,
+      borderRadius,
+      hasOuterBorder,
+    );
 
     Widget body = editorialCover;
     if (hasNetworkCover) {
@@ -91,11 +98,7 @@ class MinimalBookCover extends StatelessWidget {
       );
     }
 
-    return SizedBox(
-      width: width,
-      height: height,
-      child: body,
-    );
+    return SizedBox(width: width, height: height, child: body);
   }
 
   Widget _buildEditorialCover(
@@ -109,7 +112,19 @@ class MinimalBookCover extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: paperTint,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(
+              tokens.cardSurface.withValues(alpha: 0.30),
+              paperTint,
+            ),
+            paperTint,
+            Color.alphaBlend(tokens.accent.withValues(alpha: 0.06), paperTint),
+          ],
+          stops: const [0.0, 0.56, 1.0],
+        ),
         borderRadius: borderRadius,
         border: hasOuterBorder
             ? Border.all(

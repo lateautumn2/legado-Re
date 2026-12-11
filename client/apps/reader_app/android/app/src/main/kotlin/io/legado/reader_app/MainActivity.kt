@@ -18,6 +18,11 @@ class MainActivity : FlutterActivity() {
     )
     channel.setMethodCallHandler { call, result ->
       when (call.method) {
+        "getAppVersion" -> {
+          @Suppress("DEPRECATION")
+          val info = packageManager.getPackageInfo(packageName, 0)
+          result.success(info.versionName)
+        }
         "setKeepScreenOn" -> {
           val enabled = (call.arguments as? Boolean) ?: false
           runOnUiThread {

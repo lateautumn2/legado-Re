@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
@@ -74,7 +74,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
 
   String _buildSystemPrompt() {
     final buffer = StringBuffer(
-      '你是阅读R (Legado Flutter) 的内置 AI 阅读助手，回答简洁清晰、中文优先。',
+      '你是阅读 Re 的内置 AI 阅读助手，回答简洁清晰、中文优先。',
     );
     if (widget.bookTitle != null && widget.bookTitle!.trim().isNotEmpty) {
       buffer.write('\n当前阅读书籍：《${widget.bookTitle!.trim()}》');

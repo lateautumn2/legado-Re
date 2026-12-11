@@ -1,0 +1,209 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:core_storage/core_storage.dart';
+import 'package:feature_settings/feature_settings.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+typedef CacheFileStat = ({int count, int bytes});
+
+/// Uses only app-owned locations. Does not clear the whole OS cache or the
+/// WebView profile, nor does it touch imported EPUB/TXT files.
+class AppCacheManagement {
+  AppCacheManagement({
+    required this.chapters,
+    Future<Directory> Function()? documentsDirectory,
+    Future<Directory> Function()? temporaryDirectory,
+    Future<void> Function()? clearWebResources,
+    bool? android,
+    bool? ios,
+    bool? windows,
+  }) : _documentsDirectory =
+           documentsDirectory ?? getApplicationDocumentsDirectory,
+       _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
+       _clearWebResources =
+           clearWebResources ??
+           ((windows ?? Platform.isWindows)
+               ? _clearWindowsWebResources
+               : InAppWebViewController.clearAllCache),
+       _android = android ?? Platform.isAndroid,
+       _ios = ios ?? Platform.isIOS,
+       _windows = windows ?? Platform.isWindows;
+
+  final ChapterRepository chapters;
+  final Future<Directory> Function() _documentsDirectory;
+  final Future<Directory> Function() _temporaryDirectory;
+  final Future<void> Function() _clearWebResources;
+  final bool _android;
+  final bool _ios;
+  final bool _windows;
+
+  bool get _webViewClearSupported => _android || _ios || _windows;
+
+  static const _webViewOperationTimeout = Duration(seconds: 5);
+
+  static Future<void> _clearWindowsWebResources() async {
+    final ready = Completer<InAppWebViewController>();
+    final webView = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('about:blank')),
+      onWebViewCreated: (controller) {
+        if (!ready.isCompleted) ready.complete(controller);
+      },
+    );
+    try {
+      await webView.run().timeout(_webViewOperationTimeout);
+      final controller = await ready.future.timeout(_webViewOperationTimeout);
+      // WebView2's stable CDP action clears browser cache only. In particular
+      // it is distinct from Network.clearBrowserCookies and site data APIs.
+      await controller
+          .callDevToolsProtocolMethod(
+            methodName: 'Network.clearBrowserCache',
+            parameters: const {},
+          )
+          .timeout(_webViewOperationTimeout);
+    } finally {
+      await webView.dispose().timeout(_webViewOperationTimeout);
+    }
+  }
+
+  static final _backupName = RegExp(r'^legado_backup_[0-9]{13}\.json$');
+
+  List<CacheCategory> get categories => [
+    CacheCategory(
+      title: '图片缓存',
+      description: '封面、插图及漫画的内存缓存，原始文件不会删除',
+      icon: Icons.image_outlined,
+      measure: () async =>
+          formatSize(PaintingBinding.instance.imageCache.currentSizeBytes),
+      clear: () async {
+        final cache = PaintingBinding.instance.imageCache;
+        cache.clear();
+        cache.clearLiveImages();
+        return '已清理图片内存缓存';
+      },
+    ),
+    CacheCategory(
+      title: '书本缓存',
+      description: '仅清理在线章节正文，不影响本地书、书架或阅读进度',
+      icon: Icons.menu_book_outlined,
+      measure: () async => '${await chapters.countCachedOnlineChapters()} 章',
+      clear: () async =>
+          '已清理 ${await chapters.clearCachedOnlineChapters()} 章在线正文',
+    ),
+    CacheCategory(
+      title: '数据备份',
+      description: '本应用导出的本地 JSON 备份，不含 WebDAV 云端文件',
+      icon: Icons.backup_outlined,
+      measure: () async {
+        final stat = await inspectBackups();
+        return '${stat.count} 份 · ${formatSize(stat.bytes)}';
+      },
+      clear: () async => '已删除 ${(await clearBackups()).count} 份本地备份',
+      confirmClear: '只删除本应用备份目录内的导出文件，删除后不可恢复。当前数据和云端备份不会受影响。',
+    ),
+    const CacheCategory(
+      title: '系统缓存',
+      description: '由操作系统管理，不在应用内清理',
+      icon: Icons.settings_outlined,
+      unavailableLabel: '系统管理',
+    ),
+    CacheCategory(
+      title: 'WebView 缓存',
+      description: '网页资源缓存，不清除 Cookie、登录状态或网站存储',
+      icon: Icons.public_outlined,
+      unavailableLabel: _webViewClearSupported ? '系统未提供用量' : '当前平台不支持单独清理',
+      clear: _webViewClearSupported
+          ? () async {
+              await _clearWebResources();
+              return '已清理 WebView 资源缓存';
+            }
+          : null,
+    ),
+    CacheCategory(
+      title: 'Cache 缓存',
+      description: '选择文件时生成的临时副本，不包含已导入书籍',
+      icon: Icons.folder_outlined,
+      unavailableLabel: _android ? null : '当前平台未提供安全的清理范围',
+      measure: _android
+          ? () async => formatSize((await inspectPickerCache()).bytes)
+          : null,
+      clear: _android
+          ? () async => '已清理 ${(await clearPickerCache()).count} 个临时文件'
+          : null,
+    ),
+  ];
+
+  Future<CacheFileStat> inspectBackups() => _visitOwnedFiles(
+    _documentsDirectory,
+    'backups',
+    accepts: (name) => _backupName.hasMatch(name),
+  );
+
+  Future<CacheFileStat> clearBackups() => _visitOwnedFiles(
+    _documentsDirectory,
+    'backups',
+    accepts: (name) => _backupName.hasMatch(name),
+    remove: true,
+  );
+
+  Future<CacheFileStat> inspectPickerCache() =>
+      _visitOwnedFiles(_temporaryDirectory, 'file_picker', recursive: true);
+
+  Future<CacheFileStat> clearPickerCache() => _visitOwnedFiles(
+    _temporaryDirectory,
+    'file_picker',
+    recursive: true,
+    remove: true,
+  );
+
+  Future<CacheFileStat> _visitOwnedFiles(
+    Future<Directory> Function() base,
+    String subdirectory, {
+    bool recursive = false,
+    bool remove = false,
+    bool Function(String name)? accepts,
+  }) async {
+    final parent = await (await base()).resolveSymbolicLinks();
+    final root = p.join(parent, subdirectory);
+    // A link here could point into Documents or out of the app sandbox.
+    if (await FileSystemEntity.type(root, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        !p.equals(root, await Directory(root).resolveSymbolicLinks())) {
+      return (count: 0, bytes: 0);
+    }
+    var count = 0;
+    var bytes = 0;
+    await for (final entity in Directory(
+      root,
+    ).list(recursive: recursive, followLinks: false)) {
+      if (entity is! File ||
+          !(accepts?.call(p.basename(entity.path)) ?? true)) {
+        continue;
+      }
+      final canonical = await entity.resolveSymbolicLinks();
+      if (!p.isWithin(root, canonical) ||
+          !p.equals(entity.path, canonical) ||
+          await FileSystemEntity.type(entity.path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        continue;
+      }
+      final length = await entity.length();
+      if (remove) await entity.delete();
+      bytes += length;
+      count++;
+    }
+    return (count: count, bytes: bytes);
+  }
+
+  static String formatSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KiB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GiB';
+  }
+}

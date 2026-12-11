@@ -1,9 +1,15 @@
 export 'src/components/adaptive_shell.dart';
+export 'src/components/book_search_result_card.dart';
+export 'src/components/centered_loading.dart';
+export 'src/components/change_source_sheet.dart';
+export 'src/components/chapter_toc_sheet.dart';
 export 'src/components/floating_card.dart';
+export 'src/components/floating_input.dart';
 export 'src/components/floating_menu.dart';
 export 'src/components/floating_sheet.dart';
 export 'src/components/hairline_divider.dart';
 export 'src/components/minimal_book_cover.dart';
+export 'src/components/minimal_flat_tab.dart';
 export 'src/components/minimal_page_header.dart';
 export 'src/components/minimal_pill.dart';
 export 'src/components/minimal_section_header.dart';

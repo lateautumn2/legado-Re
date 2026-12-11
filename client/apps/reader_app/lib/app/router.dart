@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,7 +21,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
+import 'package:reader_app/app/cache_management.dart';
+import 'package:reader_app/app/discover_kinds_cache.dart';
 import 'package:reader_app/app/providers.dart';
+import 'package:rule_engine/rule_engine.dart' show DictionaryLookup;
 
 const List<AdaptiveNavItem> _mainNavItems = <AdaptiveNavItem>[
   AdaptiveNavItem(
@@ -60,19 +63,50 @@ class BookInfoRouteArgs {
   final bool autoOpenChangeSource;
 }
 
+// material_ui's MaterialApp is not recognized by GoRouter's legacy app
+// detection. Declare the page type rather than silently using NoTransitionPage.
+MaterialPage<void> _materialPage(GoRouterState state, Widget child) =>
+    MaterialPage<void>(
+      key: state.pageKey,
+      name: state.name ?? state.path,
+      arguments: <String, String>{...state.pathParameters, ...state.uri.queryParameters},
+      restorationId: state.pageKey.value,
+      child: child,
+    );
+
+GoRoute _appRoute({
+  required String path,
+  required Widget Function(BuildContext, GoRouterState) builder,
+  List<RouteBase> routes = const [],
+}) => GoRoute(
+  path: path,
+  routes: routes,
+  pageBuilder: (context, state) => _materialPage(state, builder(context, state)),
+);
+
 final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
+  Page<void> readingPage(GoRouterState state, Widget child) =>
+      ref.read(appSettingsProvider).libraryReading.openAnimation
+          ? _materialPage(state, child)
+          : NoTransitionPage<void>(key: state.pageKey, child: child);
+
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: '/bookshelf',
     routes: <RouteBase>[
-      StatefulShellRoute.indexedStack(
+      StatefulShellRoute(
+        navigatorContainerBuilder: (context, navigationShell, branches) =>
+            AdaptiveBranchTransition(
+          currentIndex: navigationShell.currentIndex,
+          branches: branches,
+        ),
         builder: (context, state, navigationShell) {
           return _AdaptiveNavHost(navigationShell: navigationShell);
         },
         branches: <StatefulShellBranch>[
           StatefulShellBranch(
             routes: <RouteBase>[
-              GoRoute(
+              _appRoute(
                 path: '/bookshelf',
                 builder: (context, state) => const _BookshelfTab(),
               ),
@@ -80,7 +114,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: <RouteBase>[
-              GoRoute(
+              _appRoute(
                 path: '/discover',
                 builder: (context, state) => const _DiscoverTab(),
               ),
@@ -88,7 +122,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: <RouteBase>[
-              GoRoute(
+              _appRoute(
                 path: '/read-record',
                 builder: (context, state) => const _ReadRecordTab(),
               ),
@@ -96,7 +130,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: <RouteBase>[
-              GoRoute(
+              _appRoute(
                 path: '/my',
                 builder: (context, state) => const _MyTab(),
               ),
@@ -104,11 +138,11 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           ),
         ],
       ),
-      GoRoute(
+      _appRoute(
         path: '/search',
         builder: (context, state) => const _SearchRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/book-info',
         builder: (context, state) {
           final args = state.extra is BookInfoRouteArgs
@@ -117,15 +151,15 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           return _BookInfoRoute(args: args);
         },
       ),
-      GoRoute(
+      _appRoute(
         path: '/ai',
         builder: (context, state) => const _AiRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/sources',
         builder: (context, state) => const _SourcesRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/sources/edit',
         builder: (context, state) {
           final initial = state.extra is BookSource
@@ -134,7 +168,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           return _SourceEditRoute(initialSource: initial);
         },
       ),
-      GoRoute(
+      _appRoute(
         path: '/sources/debug',
         builder: (context, state) {
           final source = state.extra is BookSource
@@ -143,72 +177,97 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           return _SourceDebugRoute(source: source);
         },
       ),
-      GoRoute(
+      _appRoute(
         path: '/replace-rules',
         builder: (context, state) => const _ReplaceRulesRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/bookmarks',
         builder: (context, state) => const _AllBookmarksRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/cache-manage',
         builder: (context, state) => const _CacheManageRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/settings/theme',
         builder: (context, state) => const _ThemeConfigRoute(),
       ),
-      GoRoute(
+      _appRoute(
+        path: '/settings/sources',
+        builder: (context, state) => const _SourceSettingsRoute(),
+      ),
+      _appRoute(
         path: '/settings/ai',
         builder: (context, state) => const _AiConfigRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/settings/backup',
         builder: (context, state) => const _BackupConfigRoute(),
       ),
-      GoRoute(
-        path: '/settings/other',
-        builder: (context, state) => const _OtherConfigRoute(),
+      _appRoute(
+        path: '/settings/reading',
+        builder: (context, state) => const _LibraryReadingSettingsRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/txt-toc-rules',
-        builder: (context, state) => const TxtTocRulesScreen(),
+        builder: (context, state) => const _TxtTocRulesRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/dict-rules',
-        builder: (context, state) => const DictRulesScreen(),
+        builder: (context, state) => const _DictRulesRoute(),
       ),
-      GoRoute(
+      _appRoute(
         path: '/about',
-        builder: (context, state) => const AboutScreen(),
+        builder: (context, state) => AboutScreen(
+          onOpenAgreement: () => unawaited(context.push('/about/agreement')),
+          onOpenPrivacy: () => unawaited(context.push('/about/privacy')),
+        ),
+        routes: [
+          _appRoute(
+            path: 'agreement',
+            builder: (context, state) => const UserAgreementScreen(),
+          ),
+          _appRoute(
+            path: 'privacy',
+            builder: (context, state) => const PrivacyStatementScreen(),
+          ),
+        ],
       ),
       GoRoute(
         path: '/reader/:bookId',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
-          return _ReaderRoute(bookId: bookId);
+          final target = state.extra;
+          return readingPage(
+            state,
+            _ReaderRoute(
+              bookId: bookId,
+              bookmark: target is Bookmark ? target : null,
+              highlight: target is ReadingHighlight ? target : null,
+            ),
+          );
         },
       ),
       GoRoute(
         path: '/audio/:bookId',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
-          return _AudioRoute(bookId: bookId);
+          return readingPage(state, _AudioRoute(bookId: bookId));
         },
       ),
       GoRoute(
         path: '/manga/:bookId',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
-          return _MangaRoute(bookId: bookId);
+          return readingPage(state, _MangaRoute(bookId: bookId));
         },
       ),
       GoRoute(
         path: '/video/:bookId',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
-          return _VideoRoute(bookId: bookId);
+          return readingPage(state, _VideoRoute(bookId: bookId));
         },
       ),
     ],
@@ -229,13 +288,49 @@ void _openBookReaderRoute(BuildContext context, Book book) {
   }
 }
 
-class _AdaptiveNavHost extends ConsumerWidget {
+class _AdaptiveNavHost extends ConsumerStatefulWidget {
   const _AdaptiveNavHost({required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_AdaptiveNavHost> createState() => _AdaptiveNavHostState();
+}
+
+class _AdaptiveNavHostState extends ConsumerState<_AdaptiveNavHost> {
+  @override
+  void initState() {
+    super.initState();
+    if (!ref.read(initialSettingsProvider).libraryReading.resumeOnLaunch) {
+      return;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !_isOnBookshelf()) return;
+      await ref
+          .read(startupWebDavSyncProvider.future)
+          .timeout(const Duration(seconds: 4), onTimeout: () {});
+      if (!mounted || !_isOnBookshelf()) return;
+      final reading = ref.read(appSettingsProvider).libraryReading;
+      if (!reading.resumeOnLaunch) return;
+      Book? latest;
+      for (final book in ref.read(booksProvider)) {
+        if (reading.showsBook(book.mediaType) &&
+            book.lastReadAtEpochMs > (latest?.lastReadAtEpochMs ?? 0)) {
+          latest = book;
+        }
+      }
+      if (latest != null) _openBookReaderRoute(context, latest);
+    });
+  }
+
+  bool _isOnBookshelf() =>
+      GoRouter.of(context).routeInformationProvider.value.uri.path ==
+      '/bookshelf';
+
+  @override
+  Widget build(BuildContext context) {
+    final navigationShell = widget.navigationShell;
     final settings = ref.watch(appSettingsProvider);
     final isDark = settings.themePreset == ThemePreset.inkDark;
     final tokens = context.tokens;
@@ -277,6 +372,76 @@ class _AdaptiveNavHost extends ConsumerWidget {
   }
 }
 
+final Provider<void> _onlineAutoUpdateProvider = Provider<void>((ref) {
+  final enabled = ref.watch(appSettingsProvider.select(
+    (settings) => settings.sourceSettings.autoUpdate,
+  ));
+  if (!enabled) return;
+
+  var running = false;
+  var disposed = false;
+  final router = ref.read(goRouterProvider);
+  bool canUpdate() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    final path = router.routeInformationProvider.value.uri.path;
+    const readingPaths = ['/reader/', '/manga/', '/audio/', '/video/'];
+    return (state == null || state == AppLifecycleState.resumed) &&
+        !readingPaths.any(path.startsWith);
+  }
+
+  Future<void> check() async {
+    if (running || disposed || !canUpdate()) return;
+    final settings = ref.read(appSettingsProvider);
+    final schedule = settings.sourceSettings;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final elapsed = now - schedule.lastAutoUpdateAtEpochMs;
+    if (elapsed >= 0 &&
+        elapsed < Duration(minutes: schedule.updateIntervalMinutes).inMilliseconds) {
+      return;
+    }
+    final books = ref.read(booksProvider);
+    if (!books.any((book) => !book.isLocal)) return;
+    running = true;
+    try {
+      await ref.read(onlineBookServiceProvider).refreshAllOnlineBooksToc(
+        books,
+        automatic: true,
+        keepRunning: () => !disposed && canUpdate(),
+      );
+      if (!disposed && canUpdate()) {
+        final latest = ref.read(appSettingsProvider);
+        ref.read(appSettingsProvider.notifier).updateSettings(latest.copyWith(
+          sourceSettings: latest.sourceSettings.copyWith(
+            lastAutoUpdateAtEpochMs: now,
+          ),
+        ));
+      }
+      if (!disposed) await ref.read(booksProvider.notifier).refresh();
+    } catch (_) {
+      // Do not block app startup or reading for a failed background update.
+    } finally {
+      running = false;
+    }
+  }
+
+  final listener = AppLifecycleListener(onResume: () => unawaited(check()));
+  final timer = Timer.periodic(const Duration(minutes: 1), (_) {
+    unawaited(check());
+  });
+  void routeChanged() {
+    // Navigation notifications can happen during the router's build.
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(check()));
+  }
+  router.routerDelegate.addListener(routeChanged);
+  routeChanged();
+  ref.onDispose(() {
+    disposed = true;
+    router.routerDelegate.removeListener(routeChanged);
+    listener.dispose();
+    timer.cancel();
+  });
+});
+
 class _BookshelfTab extends ConsumerWidget {
   const _BookshelfTab();
 
@@ -314,12 +479,14 @@ class _BookshelfTab extends ConsumerWidget {
     final settings = ref.watch(appSettingsProvider);
     final onlineService = ref.read(onlineBookServiceProvider);
 
+    ref.watch(_onlineAutoUpdateProvider);
     return BookshelfScreen(
       books: books,
       userGroups: groups,
       layout: settings.bookshelfLayout,
       sort: settings.bookshelfSort,
       gridColumns: settings.bookshelfGridColumns,
+      libraryReading: settings.libraryReading,
       onOpenBook: (book) => _openBookReaderRoute(context, book),
       onOpenBookInfo: (book) => unawaited(
         context.push(
@@ -398,6 +565,10 @@ class _BookshelfTab extends ConsumerWidget {
   }
 }
 
+final _discoverKindsCacheProvider = Provider<DiscoverKindsCache>(
+  (ref) => DiscoverKindsCache(ref.watch(databaseProvider)),
+);
+
 class _DiscoverTab extends ConsumerWidget {
   const _DiscoverTab();
 
@@ -406,11 +577,18 @@ class _DiscoverTab extends ConsumerWidget {
     final sources = ref.watch(sourcesProvider);
     final service = ref.read(onlineBookServiceProvider);
 
+    final kindsCache = ref.watch(_discoverKindsCacheProvider);
     return DiscoverScreen(
       sources: sources,
       onOpenSources: () => unawaited(context.push('/sources')),
       onOpenSearch: () => unawaited(context.push('/search')),
-      onResolveExploreKinds: (source) => service.resolveExploreKinds(source),
+      onResolveExploreKinds: (source) =>
+          kindsCache.get(source, () => service.resolveExploreKinds(source)),
+      onRefreshExploreKinds: (source) => kindsCache.get(
+        source,
+        () => service.resolveExploreKinds(source),
+        refresh: true,
+      ),
       onResolveLoginUi: (source) => service.resolveLoginUi(source),
       onResolveLoginWebUrl: (source) => service.resolveLoginWebUrl(source),
       onExecuteLoginAction: (source, action, formValues) async {
@@ -539,19 +717,17 @@ class _MyTab extends ConsumerWidget {
       sourceCount: sources.length,
       replaceRuleCount: replaceRules.length,
       bookmarkCount: bookmarks.length,
-      onUpdateSettings: (next) =>
-          ref.read(appSettingsProvider.notifier).updateSettings(next),
       onOpenSources: () => unawaited(context.push('/sources')),
       onOpenTxtTocRules: () => unawaited(context.push('/txt-toc-rules')),
       onOpenReplaceRules: () => unawaited(context.push('/replace-rules')),
       onOpenDictRules: () => unawaited(context.push('/dict-rules')),
       onOpenThemeSettings: () => unawaited(context.push('/settings/theme')),
+      onOpenReadingSettings: () => unawaited(context.push('/settings/reading')),
+      onOpenSourceSettings: () => unawaited(context.push('/settings/sources')),
       onOpenAiSettings: () => unawaited(context.push('/settings/ai')),
       onOpenBackupRestore: () => unawaited(context.push('/settings/backup')),
       onOpenCacheManage: () => unawaited(context.push('/cache-manage')),
-      onOpenOtherSettings: () => unawaited(context.push('/settings/other')),
       onOpenBookmarks: () => unawaited(context.push('/bookmarks')),
-      onOpenReadRecord: () => context.go('/read-record'),
       onOpenAbout: () => unawaited(context.push('/about')),
     );
   }
@@ -567,19 +743,16 @@ class _SearchRoute extends ConsumerWidget {
     final sources = ref.watch(sourcesProvider);
     final onlineService = ref.read(onlineBookServiceProvider);
 
-    final groups = sources
-        .where((s) => s.enabled && s.group.trim().isNotEmpty)
-        .map((s) => s.group.trim())
-        .toSet()
-        .toList()
-      ..sort();
-
     return SearchScreen(
       bookshelfBooks: shelfBooks,
       historyKeywords: keywords,
-      availableSourceGroups: groups,
-      onSearch: (keyword, {groupFilter}) => onlineService
-          .searchAcrossEnabledSources(keyword, groupFilter: groupFilter),
+      availableSources: sources,
+      onSearchWithGuard: (keyword, {sourceUrls, required keepRunning}) =>
+          onlineService.searchBookResults(
+        keyword,
+        sourceUrls: sourceUrls,
+        keepRunning: keepRunning,
+      ),
       onRecordKeyword: (word) =>
           ref.read(searchKeywordsProvider.notifier).recordKeyword(word),
       onRemoveKeyword: (word) =>
@@ -592,28 +765,9 @@ class _SearchRoute extends ConsumerWidget {
           extra: BookInfoRouteArgs(initialBook: book),
         ),
       ),
-      onOpenAggregatedResult: (agg) {
-        final candidates = agg.candidates
-            .map(
-              (c) => BookSourceCandidate(
-                bookUrl: c.bookUrl,
-                sourceUrl: c.sourceUrl,
-                sourceName: c.sourceName,
-                latestChapter: c.latestChapter,
-                intro: c.intro,
-              ),
-            )
-            .toList(growable: false);
-        unawaited(
-          context.push(
-            '/book-info',
-            extra: BookInfoRouteArgs(
-              searchItem: agg.primary,
-              candidates: candidates,
-            ),
-          ),
-        );
-      },
+      onOpenResult: (item) => unawaited(
+        context.push('/book-info', extra: BookInfoRouteArgs(searchItem: item)),
+      ),
     );
   }
 }
@@ -678,8 +832,9 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
     if (book == null && widget.args.searchItem != null) {
       final item = widget.args.searchItem!;
       for (final existing in shelfBooks) {
-        if (existing.bookUrl == item.bookUrl ||
-            (existing.title == item.title && existing.author == item.author)) {
+        if (!existing.isLocal &&
+            existing.sourceUrl == item.sourceUrl &&
+            existing.bookUrl == item.bookUrl) {
           book = existing;
           break;
         }
@@ -750,7 +905,7 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       return Scaffold(
         backgroundColor: tokens.canvasBg,
         appBar: AppBar(title: const Text('书籍详情')),
-        body: const Center(child: CircularProgressIndicator()),
+        body: const CenteredLoading(),
       );
     }
 
@@ -764,15 +919,14 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
     }
 
     final shelfBooks = ref.watch(booksProvider);
-    final userGroups = ref.watch(bookGroupsProvider);
     final onlineService = ref.read(onlineBookServiceProvider);
-    final isInShelf = shelfBooks.any((b) => b.id == book.id);
+    final savedBook = ref.read(booksProvider.notifier).findById(book.id);
 
     return BookInfoScreen(
       initialBook: book,
       initialChapters: _initialChapters,
-      isInBookshelf: isInShelf,
-      userGroups: userGroups,
+      isInBookshelf: savedBook != null,
+      savedBook: savedBook,
       initialCandidates: widget.args.candidates,
       autoOpenChangeSource: widget.args.autoOpenChangeSource,
       initialError: _initialError,
@@ -793,65 +947,58 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         }
         return refreshed;
       },
-      onLoadCandidates: (current) async {
-        final matched = await onlineService.searchAcrossEnabledSources(
-          current.title,
-        );
-        final flat = <BookSourceCandidate>[];
-        for (final agg in matched) {
-          for (final item in agg.candidates) {
-            flat.add(
-              BookSourceCandidate(
-                bookUrl: item.bookUrl,
-                sourceUrl: item.sourceUrl,
-                sourceName: item.sourceName,
-                latestChapter: item.latestChapter,
-                intro: item.intro,
-              ),
-            );
-          }
-        }
-        return flat;
-      },
+      onLoadCandidates: onlineService.findChangeSourceCandidates,
       onSwitchSource: (currentBook, candidate) async {
-        final item = DiscoverSearchBook(
-          title: currentBook.title,
-          author: currentBook.author,
-          bookUrl: candidate.bookUrl,
-          sourceUrl: candidate.sourceUrl,
-          sourceName: candidate.sourceName,
-          coverUrl: currentBook.coverUrl,
-          latestChapter: candidate.latestChapter,
-          intro: candidate.intro,
+        final saveOnShelf = shelfBooks.any((b) => b.id == currentBook.id);
+        final switched = await onlineService.changeBookSource(
+          currentBook,
+          candidate,
+          saveOnShelf: saveOnShelf,
         );
-        final fetched = await onlineService.fetchBookDetailsAndChapters(item);
-        final updated = currentBook.copyWith(
-          coverUrl: fetched.book.coverUrl ?? currentBook.coverUrl,
-          originUrl: fetched.book.originUrl,
-          originName: candidate.sourceName,
-          bookUrl: candidate.bookUrl,
-          sourceUrl: candidate.sourceUrl,
-          tocUrl: fetched.book.tocUrl,
-          intro: fetched.book.intro.isEmpty
-              ? currentBook.intro
-              : fetched.book.intro,
-          kind: fetched.book.kind.isEmpty ? currentBook.kind : fetched.book.kind,
-          latestChapterTitle: fetched.book.latestChapterTitle,
-          totalChapters: fetched.chapters.isEmpty
-              ? currentBook.totalChapters
-              : fetched.chapters.length,
-        );
-        final reindexed = fetched.chapters
-            .map((c) => c.copyWith(bookId: updated.id))
-            .toList(growable: false);
-        if (shelfBooks.any((b) => b.id == updated.id)) {
-          await onlineService.addOrUpdateBookOnShelf(updated, reindexed);
-          ref.read(booksProvider.notifier).addImportedBook(updated);
+        if (context.mounted && saveOnShelf) {
+          ref.read(booksProvider.notifier).addImportedBook(switched.book);
         }
-        return (book: updated, chapters: reindexed);
+        return switched;
       },
-      onChangeGroup: (targetBook, groupId) =>
-          ref.read(booksProvider.notifier).updateBookGroup(targetBook.id, groupId),
+      onLoadAnnotations: (targetBook) async {
+        final id = targetBook.id;
+        await Future.wait([
+          ref.read(bookmarksMapProvider.notifier).loadForBook(id),
+          ref.read(highlightsMapProvider.notifier).loadForBook(id),
+        ]);
+        if (!context.mounted) {
+          return (bookmarks: const <Bookmark>[], highlights: const <ReadingHighlight>[]);
+        }
+        return (
+          bookmarks: ref.read(bookmarksMapProvider)[id] ?? const <Bookmark>[],
+          highlights: ref.read(highlightsMapProvider)[id] ?? const <ReadingHighlight>[],
+        );
+      },
+      onSelectBookmark: (bookmark) {
+        unawaited(context.push('/reader/${bookmark.bookId}', extra: bookmark));
+      },
+      onDeleteBookmark: (book, id) =>
+          ref.read(bookmarksMapProvider.notifier).removeBookmark(book.id, id),
+      onSelectHighlight: (highlight) {
+        unawaited(context.push('/reader/${highlight.bookId}', extra: highlight));
+      },
+      onEditHighlight: (highlight) => showReaderHighlightEditorSheet(
+        context: context,
+        selectedText: highlight.selectedText,
+        initialNote: highlight.note,
+        initialColorIndex: highlight.colorIndex,
+        onSave: (colorIndex, note) async {
+          await ref.read(highlightsMapProvider.notifier).upsertHighlight(
+            highlight.copyWith(
+              colorIndex: colorIndex,
+              note: note,
+              updatedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+        },
+      ),
+      onDeleteHighlight: (book, id) =>
+          unawaited(ref.read(highlightsMapProvider.notifier).removeHighlight(book.id, id)),
       onAddToBookshelf: (targetBook, chapters) async {
         await onlineService.addOrUpdateBookOnShelf(targetBook, chapters);
         ref.read(booksProvider.notifier).addImportedBook(targetBook);
@@ -892,6 +1039,79 @@ Future<List<AiToolDefinition>> _resolveAppAiTools(
     mcpClient: ref.read(aiMcpClientProvider),
     settings: settings,
   );
+}
+
+class _TxtTocRulesRoute extends ConsumerWidget {
+  const _TxtTocRulesRoute();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TxtTocRulesScreen(
+      rules: ref.watch(appSettingsProvider.select((s) => s.effectiveTxtTocRules)),
+      onChanged: (rules) {
+        final notifier = ref.read(appSettingsProvider.notifier);
+        notifier.updateSettings(
+          ref.read(appSettingsProvider).copyWith(txtTocRules: rules),
+        );
+      },
+      onPickImportFile: () async {
+        final picked = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const ['json'],
+        );
+        if (picked == null || picked.files.isEmpty) return null;
+        final file = picked.files.single;
+        if (file.size > 1024 * 1024) {
+          throw const FormatException('目录规则 JSON 超过 1 MiB');
+        }
+        final path = file.path;
+        if (path != null) return File(path).readAsString();
+        final bytes = file.bytes;
+        if (bytes != null) return utf8.decode(bytes);
+        throw const FormatException('无法读取选中的 JSON 文件');
+      },
+    );
+  }
+}
+
+final _dictionaryLookup = DictionaryLookup(DioHttpClient());
+
+class _DictRulesRoute extends ConsumerWidget {
+  const _DictRulesRoute();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return DictRulesScreen(
+      rules: ref.watch(appSettingsProvider.select((s) => s.effectiveDictionaryRules)),
+      onChanged: (rules) {
+        ref.read(appSettingsProvider.notifier).updateSettings(
+          ref.read(appSettingsProvider).copyWith(dictionaryRules: rules),
+        );
+      },
+      onPickImportFile: () async {
+        final picked = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const ['json'],
+        );
+        if (picked == null || picked.files.isEmpty) return null;
+        final file = picked.files.single;
+        if (file.size > DictionaryRule.maxJsonBytes) {
+          throw const FormatException('字典规则 JSON 超过 1 MiB');
+        }
+        final path = file.path;
+        if (path != null) {
+          final input = File(path);
+          if (await input.length() > DictionaryRule.maxJsonBytes) {
+            throw const FormatException('字典规则 JSON 超过 1 MiB');
+          }
+          return input.readAsString();
+        }
+        final bytes = file.bytes;
+        if (bytes != null) return utf8.decode(bytes);
+        throw const FormatException('无法读取选中的 JSON 文件');
+      },
+    );
+  }
 }
 
 class _AiRoute extends ConsumerWidget {
@@ -957,12 +1177,30 @@ class _CacheManageRoute extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final chapterRepo = ref.read(chapterRepositoryProvider);
-    return CacheManageScreen(
-      onCountCachedChapters: chapterRepo.countCachedOnlineChapters,
-      onClearCachedChapters: chapterRepo.clearCachedOnlineChapters,
+    final cache = AppCacheManagement(
+      chapters: ref.read(chapterRepositoryProvider),
     );
+    return CacheManageScreen(categories: cache.categories);
   }
+}
+
+class _SourceSettingsRoute extends ConsumerWidget {
+  const _SourceSettingsRoute();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SourceSettingsScreen(
+    settings: ref.watch(appSettingsProvider),
+    onUpdateSettings: (next) {
+      final current = ref.read(appSettingsProvider);
+      ref.read(appSettingsProvider.notifier).updateSettings(current.copyWith(
+        preloadChapterCount: next.preloadChapterCount,
+        remoteParserEndpoint: next.remoteParserEndpoint,
+        sourceSettings: next.sourceSettings.copyWith(
+          lastAutoUpdateAtEpochMs: current.sourceSettings.lastAutoUpdateAtEpochMs,
+        ),
+      ));
+    },
+  );
 }
 
 class _ThemeConfigRoute extends ConsumerWidget {
@@ -1056,11 +1294,13 @@ class _BackupConfigRoute extends ConsumerWidget {
       onTestWebDav: syncRepo.testConnection,
       onPushWebDav: () async {
         final summary = await syncRepo.pushToRemote();
-        return 'WebDAV 上传成功 (${summary?.bookCount ?? 0} 本书 / ${summary?.sourceCount ?? 0} 条书源)';
+        if (summary == null) return '请先选择要同步的内容';
+        return 'WebDAV 上传成功 (${summary.bookCount} 本书 / ${summary.sourceCount} 条书源)';
       },
       onPullWebDav: () async {
         final summary = await syncRepo.pullFromRemote();
-        return 'WebDAV 恢复成功 (${summary?.bookCount ?? 0} 本书 / ${summary?.sourceCount ?? 0} 条书源)';
+        if (summary == null) return '没有可恢复的云端备份，或未选择同步内容';
+        return 'WebDAV 恢复成功 (${summary.bookCount} 本书 / ${summary.sourceCount} 条书源)';
       },
       onExportLocalJson: () => _exportLocalJson(ref),
       onImportLocalJson: () => _importLocalJson(ref),
@@ -1068,22 +1308,23 @@ class _BackupConfigRoute extends ConsumerWidget {
   }
 }
 
-class _OtherConfigRoute extends ConsumerWidget {
-  const _OtherConfigRoute();
+class _LibraryReadingSettingsRoute extends ConsumerWidget {
+  const _LibraryReadingSettingsRoute();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(appSettingsProvider);
-    return OtherConfigScreen(
-      settings: settings,
-      onUpdateSettings: (next) =>
-          ref.read(appSettingsProvider.notifier).updateSettings(next),
+    return LibraryReadingSettingsScreen(
+      settings: ref.watch(appSettingsProvider),
+      onChanged: ref.read(appSettingsProvider.notifier).updateSettings,
     );
   }
 }
 
 class _ReaderRoute extends ConsumerStatefulWidget {
-  const _ReaderRoute({required this.bookId});
+  const _ReaderRoute({required this.bookId, this.bookmark, this.highlight});
+
+  final Bookmark? bookmark;
+  final ReadingHighlight? highlight;
 
   final String bookId;
 
@@ -1094,6 +1335,7 @@ class _ReaderRoute extends ConsumerStatefulWidget {
 class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
   List<BookChapter> _chapters = const <BookChapter>[];
   bool _loadedChapters = false;
+  bool _choosingSource = false;
   bool _verifyingChallenge = false;
   String? _loadError;
   String? _challengeUrl;
@@ -1194,96 +1436,39 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
     }
   }
 
-  void _openChangeSourceSheet(BuildContext context, Book currentBook) {
-    final onlineService = ref.read(onlineBookServiceProvider);
-    unawaited(
-      showFloatingSheet<void>(
+  Future<void> _openChangeSourceSheet(
+    BuildContext context,
+    Book currentBook,
+  ) async {
+    if (_choosingSource) return;
+    _choosingSource = true;
+    final service = ref.read(onlineBookServiceProvider);
+    try {
+      final candidate = await showChangeSourceSheet(
         context: context,
-        title: '更换书源',
-        builder: (sheetContext) => SizedBox(
-          height: 360,
-          child: FutureBuilder<List<AggregatedSearchBook>>(
-            future: onlineService.searchAcrossEnabledSources(currentBook.title),
-            builder: (ctx, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final groups = snapshot.data ?? const <AggregatedSearchBook>[];
-              final candidates = <DiscoverSearchBook>[
-                for (final agg in groups) ...agg.candidates,
-              ];
-              if (candidates.isEmpty) {
-                return Center(
-                  child: Text(
-                    '未在其他已启用书源找到「${currentBook.title}」',
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                );
-              }
-              return ListView.separated(
-                itemCount: candidates.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (itemCtx, idx) {
-                  final candidate = candidates[idx];
-                  final isCurrent = candidate.sourceUrl == currentBook.sourceUrl;
-                  return FloatingCard(
-                    padding: const EdgeInsets.all(12),
-                    borderColor: isCurrent ? itemCtx.tokens.accent : null,
-                    onTap: () async {
-                      Navigator.of(sheetContext).pop();
-                      final fetched =
-                          await onlineService.fetchBookDetailsAndChapters(
-                        candidate,
-                      );
-                      final updated = currentBook.copyWith(
-                        originUrl: fetched.book.originUrl,
-                        originName: candidate.sourceName,
-                        bookUrl: candidate.bookUrl,
-                        sourceUrl: candidate.sourceUrl,
-                        tocUrl: fetched.book.tocUrl,
-                        latestChapterTitle: fetched.book.latestChapterTitle,
-                        totalChapters: fetched.chapters.isEmpty
-                            ? currentBook.totalChapters
-                            : fetched.chapters.length,
-                      );
-                      final reindexed = fetched.chapters
-                          .map((c) => c.copyWith(bookId: updated.id))
-                          .toList(growable: false);
-                      await onlineService.addOrUpdateBookOnShelf(
-                        updated,
-                        reindexed,
-                      );
-                      ref.read(booksProvider.notifier).addImportedBook(updated);
-                      if (mounted) {
-                        setState(() => _chapters = reindexed);
-                      }
-                    },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          candidate.sourceName,
-                          style: Theme.of(itemCtx).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          candidate.latestChapter.isEmpty
-                              ? candidate.bookUrl
-                              : candidate.latestChapter,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(itemCtx).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
+        book: currentBook,
+        findCandidates: () => service.findChangeSourceCandidates(currentBook),
+      );
+      if (!mounted || candidate == null) return;
+      final switched = await service.changeBookSource(
+        currentBook,
+        candidate,
+        saveOnShelf: true,
+      );
+      if (!mounted) return;
+      ref.read(booksProvider.notifier).addImportedBook(switched.book);
+      setState(() => _chapters = switched.chapters);
+    } catch (error) {
+      if (!mounted || !context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('换源失败: $error'),
         ),
-      ),
-    );
+      );
+    } finally {
+      _choosingSource = false;
+    }
   }
 
   @override
@@ -1386,18 +1571,31 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       );
     }
 
+    final bookmark = widget.bookmark;
+    final highlight = widget.highlight;
     return ReaderScreen(
       book: book,
       chapters: _chapters,
+      initialChapterIndex: bookmark?.bookId == book.id ? bookmark?.chapterIndex : null,
+      initialHighlight: highlight?.bookId == book.id ? highlight : null,
       matchedSource: matchedSource,
       sourceHeaders: sourceHeaders,
-      loadChapterContent: (chapter, {forceRefresh = false}) =>
-          onlineService.loadChapterContent(
-        book,
-        chapter,
-        applyReplaceRules: settings.enableReplaceRules,
-        forceRefresh: forceRefresh,
-      ),
+      loadChapterContent: (chapter, {forceRefresh = false}) async {
+        final content = await onlineService.loadChapterContent(
+          book,
+          chapter,
+          applyReplaceRules: settings.enableReplaceRules,
+          forceRefresh: forceRefresh,
+        );
+        if (mounted && settings.preloadChapterCount > 0 && !book.isLocal) {
+          unawaited(onlineService.prefetchNextChapters(
+            book,
+            chapter,
+            count: settings.preloadChapterCount,
+          ).then<void>((_) {}, onError: (Object _) {}));
+        }
+        return content;
+      },
       readerSettings: settings.reader,
       themePreset: settings.themePreset,
       accentPreset: settings.accentPreset,
@@ -1479,7 +1677,9 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
           message: res.value?.toString(),
         );
       },
-      dictRules: DictRulesScreen.builtinDicts,
+      dictRules: ref.watch(appSettingsProvider.select((s) => s.effectiveDictionaryRules)),
+      onLookupDictionary: _dictionaryLookup.lookup,
+      onManageDictionaries: () => unawaited(context.push('/dict-rules')),
       onProgressChanged: ({
         required int chapterIndex,
         required String chapterTitle,
@@ -1601,7 +1801,7 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
       return Scaffold(
         backgroundColor: context.tokens.canvasBg,
         appBar: AppBar(title: Text(book.title)),
-        body: const Center(child: CircularProgressIndicator()),
+        body: const CenteredLoading(),
       );
     }
     final sources = ref.watch(sourcesProvider);

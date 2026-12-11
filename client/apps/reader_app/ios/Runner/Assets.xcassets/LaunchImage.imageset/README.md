@@ -1,5 +1,1 @@
-# Launch Screen Assets
-
-You can customize the launch screen with your own desired assets by replacing the image files in this directory.
-
-You can also do it by opening your Flutter project's Xcode project with `open ios/Runner.xcworkspace`, selecting `Runner/Assets.xcassets` in the Project Navigator and dropping in the desired images.
+Generated from the approved `reading_re_logo.svg` by `client/tool/brand_assets.ps1` (light and dark, 1x/2x/3x). The app storyboard controls layout.

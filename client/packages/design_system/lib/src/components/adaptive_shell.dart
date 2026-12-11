@@ -1,4 +1,4 @@
-﻿import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -52,10 +52,7 @@ class FloatingBottomDock extends StatelessWidget {
       margin: embedded
           ? EdgeInsets.zero
           : const EdgeInsets.fromLTRB(22, 0, 22, 14),
-      padding: EdgeInsets.symmetric(
-        horizontal: embedded ? 4 : 6,
-        vertical: 6,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: embedded ? 4 : 6, vertical: 6),
       decoration: BoxDecoration(
         color: tokens.cardSurface,
         borderRadius: BorderRadius.circular(tokens.radiusDock),
@@ -76,7 +73,11 @@ class FloatingBottomDock extends StatelessWidget {
             onTap: () => onSelect(index),
             borderRadius: BorderRadius.circular(tokens.radiusDock - 6),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
+              duration:
+                  (MediaQuery.disableAnimationsOf(context) ||
+                      MediaQuery.reduceMotionOf(context))
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
               padding: EdgeInsets.symmetric(
                 horizontal: embedded ? 4 : 14,
@@ -275,11 +276,17 @@ class FloatingSideRail extends StatelessWidget {
                     onTap: () => onSelect(index),
                     borderRadius: BorderRadius.circular(14),
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
+                      duration:
+                          (MediaQuery.disableAnimationsOf(context) ||
+                              MediaQuery.reduceMotionOf(context))
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       decoration: BoxDecoration(
-                        color: selected ? tokens.accentSoft : Colors.transparent,
+                        color: selected
+                            ? tokens.accentSoft
+                            : Colors.transparent,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
                           color: selected
@@ -302,8 +309,9 @@ class FloatingSideRail extends StatelessWidget {
                             style: TextStyle(
                               color: fgColor,
                               fontSize: 11,
-                              fontWeight:
-                                  selected ? FontWeight.w600 : FontWeight.w500,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
                             ),
                           ),
                         ],
@@ -320,6 +328,115 @@ class FloatingSideRail extends StatelessWidget {
             footer!,
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Switches between live branch Navigators without discarding their stacks.
+class AdaptiveBranchTransition extends StatefulWidget {
+  const AdaptiveBranchTransition({
+    super.key,
+    required this.currentIndex,
+    required this.branches,
+  });
+
+  final int currentIndex;
+  final List<Widget> branches;
+
+  @override
+  State<AdaptiveBranchTransition> createState() =>
+      _AdaptiveBranchTransitionState();
+}
+
+class _AdaptiveBranchTransitionState extends State<AdaptiveBranchTransition>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _progress;
+  bool _forward = true;
+  bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      value: 1,
+      duration: const Duration(milliseconds: 210),
+    );
+    _progress = _controller.drive(CurveTween(curve: Curves.easeOutCubic));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion =
+        (MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context));
+    if (_reduceMotion) {
+      _controller.stop();
+      _controller.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AdaptiveBranchTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentIndex == widget.currentIndex) return;
+    _forward = widget.currentIndex > oldWidget.currentIndex;
+    if (!_reduceMotion) _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final slide = Tween<Offset>(
+      begin: Offset(_forward != rtl ? 0.026 : -0.026, 0),
+      end: Offset.zero,
+    ).animate(_progress);
+    // A branch stays mounted to retain its navigator, but only the selected
+    // branch may paint. Exposed space shows the canvas, never the old text.
+    return ColoredBox(
+      color: context.tokens.canvasBg,
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        fit: StackFit.expand,
+        children: [
+          for (var index = 0; index < widget.branches.length; index++)
+            _branch(index, slide),
+        ],
+      ),
+    );
+  }
+
+  Widget _branch(int index, Animation<Offset> slide) {
+    final active = index == widget.currentIndex;
+    return Offstage(
+      key: ValueKey<int>(index),
+      offstage: !active,
+      child: TickerMode(
+        enabled: active,
+        child: ExcludeFocus(
+          excluding: !active,
+          child: ExcludeSemantics(
+            excluding: !active,
+            child: IgnorePointer(
+              ignoring: !active,
+              child: SlideTransition(
+                position: active
+                    ? slide
+                    : const AlwaysStoppedAnimation(Offset.zero),
+                child: widget.branches[index],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -383,10 +500,7 @@ class AdaptiveShell extends StatelessWidget {
         return Scaffold(
           backgroundColor: tokens.canvasBg,
           extendBody: true,
-          body: SafeArea(
-            bottom: false,
-            child: body,
-          ),
+          body: SafeArea(bottom: false, child: body),
           bottomNavigationBar: SafeArea(
             top: false,
             child: onSearchTap == null

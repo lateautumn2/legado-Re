@@ -16,6 +16,7 @@ abstract interface class ChapterRepository {
   Future<BookChapter?> getChapter(String bookId, int index);
   Future<String?> getChapterContent(String bookId, int index);
   Future<void> saveChapterContent(String bookId, int index, String content);
+  Future<void> savePrefetchedChapter(BookChapter chapter, String content);
   Future<void> clearChapterContent(String bookId, int index);
   Future<void> replaceChapters(
     String bookId,
@@ -71,6 +72,20 @@ class InMemoryChapterRepository implements ChapterRepository {
       return;
     }
     chapters[index] = chapters[index].copyWith(content: content);
+  }
+
+  @override
+  Future<void> savePrefetchedChapter(BookChapter chapter, String content) async {
+    final chapters = _chaptersByBook[chapter.bookId];
+    final index = chapter.index;
+    if (chapters == null || index < 0 || index >= chapters.length) return;
+    final current = chapters[index];
+    if (current.id != chapter.id ||
+        current.url != chapter.url ||
+        current.content?.trim().isNotEmpty == true) {
+      return;
+    }
+    chapters[index] = current.copyWith(content: content);
   }
 
   @override

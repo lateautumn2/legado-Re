@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:core_domain/core_domain.dart';
@@ -447,6 +448,9 @@ void main() {
       );
 
       expect(await syncRepo.testConnection(), isTrue);
+      final localBackup = jsonDecode(await syncRepo.exportLocalBackupJson())
+          as Map<String, dynamic>;
+      expect(localBackup['sourceVariables'], {'https://sync.example.com': 'var1'});
       final pushSummary = await syncRepo.pushToRemote();
       expect(pushSummary, isNotNull);
       expect(pushSummary!.bookCount, 1);
@@ -488,11 +492,82 @@ void main() {
         expect(
           await SqliteBookSourceRepository(db2)
               .getSourceVariable('https://sync.example.com'),
-          'var1',
+          '',
         );
       } finally {
         db2.dispose();
       }
+    });
+
+    test('WebDAV selection is persisted and protects remote-only data, local progress and paths', () async {
+      const local = Book(id: 'local', title: '本地书', author: '', mediaType: BookMediaType.text,
+          isLocal: true, filePath: 'C:/private.txt', originUrl: 'C:/private.txt');
+      const online = Book(id: 'online', title: '在线书', author: '', mediaType: BookMediaType.text,
+          lastReadAtEpochMs: 10, progress: .2);
+      await bookRepo.upsertBook(local);
+      await bookRepo.upsertBook(online);
+      await chapterRepo.replaceChapters(local.id, const [
+        BookChapter(id: 'local:0', bookId: 'local', index: 0, title: '章节',
+            url: 'local://local/0', content: '可离线阅读的正文\n[IMG:C:/private.jpg]'),
+      ]);
+      final remoteOnline = {
+        'id': online.id, 'title': online.title, 'author': '',
+        'mediaType': 'text', 'lastReadAtEpochMs': 20, 'progress': .5,
+      };
+      final http = _FakeWebDavHttpClient()..storedBackupBody = jsonEncode({
+        'books': [
+          remoteOnline,
+          {'id': 'remote-only', 'title': '另一设备新增'},
+        ],
+        'bookSources': [{'bookSourceUrl': 'https://cloud.example', 'bookSourceName': '云端书源'}],
+        'settings': {'webDavPassword': 'never imported or re-uploaded'},
+        'sourceVariables': {'https://cloud.example': 'legacy'},
+      });
+      const settings = AppSettings(
+        webDavUrl: 'https://dav.example',
+        webDavSync: WebDavSyncSettings(syncOnOpen: true, syncOnClose: true,
+          localBooks: true, bookSources: false, annotations: false, readRecords: false),
+      );
+      expect(AppSettings.fromJson(settings.toJson()), settings);
+      final repo = WebDavSyncRepository(database: db, httpClient: http, readSettings: () => settings);
+      await repo.pushToRemote();
+      final payload = jsonDecode(http.storedBackupBody!) as Map<String, dynamic>;
+      expect(payload.containsKey('settings'), isFalse);
+      expect(payload['bookSources'], hasLength(1));
+      expect(payload['sourceVariables'], {'https://cloud.example': 'legacy'});
+      expect(payload.containsKey('readRecords'), isFalse);
+      final books = (payload['books'] as List).cast<Map<String, dynamic>>();
+      expect(books, hasLength(3));
+      expect(books.singleWhere((book) => book['id'] == 'online')['progress'], .5);
+      expect(books.singleWhere((book) => book['id'] == 'local').containsKey('filePath'), isFalse);
+      expect(await repo.pullFromRemote(), isNotNull);
+      expect((await bookRepo.getBookById('online'))?.progress, .5);
+      expect(await sourceRepo.listSources(), isEmpty);
+      expect((await bookRepo.getBookById('local'))?.filePath, 'C:/private.txt');
+
+      final other = LegadoDatabase.openInMemory();
+      addTearDown(other.dispose);
+      await SqliteBookRepository(other).upsertBook(online.copyWith(
+        lastReadAtEpochMs: 40, progress: .8,
+      ));
+      final otherSources = SqliteBookSourceRepository(other);
+      await otherSources.upsertSource(const BookSource(
+        url: 'https://cloud.example',
+        name: '本地已更新的书源',
+        enabled: false,
+      ));
+      final receive = WebDavSyncRepository(database: other,
+          httpClient: http, readSettings: () => settings.copyWith(
+            webDavSync: settings.webDavSync.copyWith(bookSources: true),
+          ));
+      await receive.pullFromRemote(preserveLocalDefinitions: true);
+      final restoredChapter = await SqliteChapterRepository(other).getChapterContent('local', 0);
+      expect(restoredChapter, contains('可离线阅读的正文'));
+      expect(restoredChapter, isNot(contains('private.jpg')));
+      expect((await SqliteBookRepository(other).getBookById('online'))?.progress, .8);
+      expect((await otherSources.listSources()).single.name, '本地已更新的书源');
+      expect((await otherSources.listSources()).single.enabled, isFalse);
+      expect(await otherSources.getSourceVariable('https://cloud.example'), '');
     });
 
     test('SQLite schemaVersion 4 -> 5 migration is idempotent and supports reading_highlights CRUD & cascade delete',

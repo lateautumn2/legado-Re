@@ -1,29 +1,27 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+export 'package:design_system/design_system.dart' show showReaderTocSheet;
+
+String _screenWakeModeLabel(ReaderScreenWakeMode mode) => switch (mode) {
+      ReaderScreenWakeMode.system => '跟随系统',
+      ReaderScreenWakeMode.oneMinute => '1 分钟',
+      ReaderScreenWakeMode.twoMinutes => '2 分钟',
+      ReaderScreenWakeMode.fiveMinutes => '5 分钟',
+      ReaderScreenWakeMode.tenMinutes => '10 分钟',
+      ReaderScreenWakeMode.always => '常亮',
+    };
+
 typedef ReaderSearchMatch = ({
   int chapterIndex,
   String chapterTitle,
   String snippet,
 });
-
-String _formatShortTime(int epochMs) {
-  if (epochMs <= 0) {
-    return '';
-  }
-  final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
-  final m = dt.month.toString().padLeft(2, '0');
-  final d = dt.day.toString().padLeft(2, '0');
-  final hh = dt.hour.toString().padLeft(2, '0');
-  final mm = dt.minute.toString().padLeft(2, '0');
-  return '$m-$d $hh:$mm';
-}
 
 Future<void> showReaderMoreSheet({
   required BuildContext context,
@@ -862,851 +860,6 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
   }
 }
 
-Future<void> showReaderTocSheet({
-  required BuildContext context,
-  required List<BookChapter> chapters,
-  required int currentChapterIndex,
-  required List<Bookmark> bookmarks,
-  required List<ReadingHighlight> highlights,
-  required ValueChanged<int> onSelectChapter,
-  required ValueChanged<Bookmark> onSelectBookmark,
-  required ValueChanged<String> onDeleteBookmark,
-  required ValueChanged<ReadingHighlight> onSelectHighlight,
-  required Future<void> Function(ReadingHighlight highlight) onEditHighlight,
-  required ValueChanged<String> onDeleteHighlight,
-}) {
-  return showFloatingSheet<void>(
-    context: context,
-    title: null,
-    contentPadding: const EdgeInsets.only(top: 2, bottom: 14),
-    builder: (_) => _TocSheetBody(
-      chapters: chapters,
-      currentChapterIndex: currentChapterIndex,
-      bookmarks: bookmarks,
-      highlights: highlights,
-      onSelectChapter: onSelectChapter,
-      onSelectBookmark: onSelectBookmark,
-      onDeleteBookmark: onDeleteBookmark,
-      onSelectHighlight: onSelectHighlight,
-      onEditHighlight: onEditHighlight,
-      onDeleteHighlight: onDeleteHighlight,
-    ),
-  );
-}
-
-class _TocSheetBody extends StatefulWidget {
-  const _TocSheetBody({
-    required this.chapters,
-    required this.currentChapterIndex,
-    required this.bookmarks,
-    required this.highlights,
-    required this.onSelectChapter,
-    required this.onSelectBookmark,
-    required this.onDeleteBookmark,
-    required this.onSelectHighlight,
-    required this.onEditHighlight,
-    required this.onDeleteHighlight,
-  });
-
-  final List<BookChapter> chapters;
-  final int currentChapterIndex;
-  final List<Bookmark> bookmarks;
-  final List<ReadingHighlight> highlights;
-  final ValueChanged<int> onSelectChapter;
-  final ValueChanged<Bookmark> onSelectBookmark;
-  final ValueChanged<String> onDeleteBookmark;
-  final ValueChanged<ReadingHighlight> onSelectHighlight;
-  final Future<void> Function(ReadingHighlight highlight) onEditHighlight;
-  final ValueChanged<String> onDeleteHighlight;
-
-  @override
-  State<_TocSheetBody> createState() => _TocSheetBodyState();
-}
-
-class _TocSheetBodyState extends State<_TocSheetBody> {
-  static const double _tocListHeight = 368.0;
-  static const double _tocRowMinHeight = 46.0;
-  static const double _tocRowStride = 46.75;
-
-  int _activeTab = 0; // 0: 目录, 1: 书签, 2: 笔记
-  bool _tocDesc = false; // 默认正序
-  bool _bookmarkDesc = true; // 默认倒序
-  bool _highlightDesc = true; // 默认倒序
-
-  late final ScrollController _tocScrollController;
-  late List<Bookmark> _localBookmarks;
-  late List<ReadingHighlight> _localHighlights;
-
-  @override
-  void initState() {
-    super.initState();
-    final initialVisualIndex = widget.chapters.indexWhere(
-      (c) => c.index == widget.currentChapterIndex,
-    );
-    final initialOffset = initialVisualIndex > 0
-        ? math.max(
-            0.0,
-            initialVisualIndex * _tocRowStride -
-                (_tocListHeight - _tocRowStride) / 2,
-          )
-        : 0.0;
-    _tocScrollController = ScrollController(initialScrollOffset: initialOffset);
-    _localBookmarks = List<Bookmark>.from(widget.bookmarks);
-    _localHighlights = List<ReadingHighlight>.from(widget.highlights);
-  }
-
-  @override
-  void dispose() {
-    _tocScrollController.dispose();
-    super.dispose();
-  }
-
-  void _locateCurrentChapter(List<BookChapter> orderedChapters) {
-    if (!_tocScrollController.hasClients || orderedChapters.isEmpty) {
-      return;
-    }
-    final visualIndex = orderedChapters.indexWhere(
-      (c) => c.index == widget.currentChapterIndex,
-    );
-    if (visualIndex < 0) {
-      return;
-    }
-    final viewportHeight = _tocScrollController.position.viewportDimension;
-    final centeredOffset = visualIndex * _tocRowStride -
-        math.max(0.0, (viewportHeight - _tocRowStride) / 2);
-    final targetOffset = centeredOffset.clamp(
-      0.0,
-      _tocScrollController.position.maxScrollExtent,
-    );
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduceMotion) {
-      _tocScrollController.jumpTo(targetOffset);
-      return;
-    }
-    unawaited(
-      _tocScrollController.animateTo(
-        targetOffset,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final isDesc = switch (_activeTab) {
-      0 => _tocDesc,
-      1 => _bookmarkDesc,
-      _ => _highlightDesc,
-    };
-    final indicatorAlignment = switch (_activeTab) {
-      0 => Alignment.bottomLeft,
-      1 => Alignment.bottomCenter,
-      _ => Alignment.bottomRight,
-    };
-    final summaryText = switch (_activeTab) {
-      0 => widget.chapters.isEmpty
-          ? '共 0 章'
-          : '共 ${widget.chapters.length} 章 · 当前第 ${(widget.currentChapterIndex + 1).clamp(1, widget.chapters.length)} 章',
-      1 => '共 ${_localBookmarks.length} 条书签',
-      _ => '共 ${_localHighlights.length} 条划线与笔记',
-    };
-
-    final orderedChapters = _tocDesc
-        ? widget.chapters.reversed.toList(growable: false)
-        : widget.chapters;
-    final orderedBookmarks = List<Bookmark>.from(_localBookmarks)
-      ..sort(
-        (a, b) => _bookmarkDesc
-            ? b.createdAtEpochMs.compareTo(a.createdAtEpochMs)
-            : a.createdAtEpochMs.compareTo(b.createdAtEpochMs),
-      );
-    final orderedHighlights = List<ReadingHighlight>.from(_localHighlights)
-      ..sort(
-        (a, b) => _highlightDesc
-            ? b.createdAtEpochMs.compareTo(a.createdAtEpochMs)
-            : a.createdAtEpochMs.compareTo(b.createdAtEpochMs),
-      );
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.only(left: 14, right: 10),
-          child: SizedBox(
-            height: 44,
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Stack(
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _TocFlatTabItem(
-                              label: '目录',
-                              count: '${widget.chapters.length}',
-                              selected: _activeTab == 0,
-                              onTap: () => setState(() => _activeTab = 0),
-                            ),
-                          ),
-                          Expanded(
-                            child: _TocFlatTabItem(
-                              label: '书签',
-                              count: '${_localBookmarks.length}',
-                              selected: _activeTab == 1,
-                              onTap: () => setState(() => _activeTab = 1),
-                            ),
-                          ),
-                          Expanded(
-                            child: _TocFlatTabItem(
-                              label: '笔记',
-                              count: '${_localHighlights.length}',
-                              selected: _activeTab == 2,
-                              onTap: () => setState(() => _activeTab = 2),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: IgnorePointer(
-                          child: AnimatedAlign(
-                            key: const ValueKey<String>(
-                              'toc-tab-indicator-align',
-                            ),
-                            duration: reduceMotion
-                                ? Duration.zero
-                                : const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            alignment: indicatorAlignment,
-                            child: FractionallySizedBox(
-                              widthFactor: 1 / 3,
-                              child: Center(
-                                child: Container(
-                                  width: 26,
-                                  height: 2.5,
-                                  decoration: BoxDecoration(
-                                    color: tokens.accent,
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Semantics(
-                  label: '关闭',
-                  button: true,
-                  child: Tooltip(
-                    message: '关闭',
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () => Navigator.of(context).pop(),
-                        borderRadius: BorderRadius.circular(10),
-                        splashColor: tokens.accentSoft,
-                        highlightColor:
-                            tokens.accentSoft.withValues(alpha: 0.45),
-                        child: SizedBox(
-                          width: 32,
-                          height: 32,
-                          child: Center(
-                            child: Icon(
-                              Icons.close_rounded,
-                              size: 18,
-                              color: tokens.inkMuted,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const HairlineDivider(),
-        Material(
-          color: tokens.cardSurfaceSubtle,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              SizedBox(
-                height: 36,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          summaryText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.inkMuted,
-                            fontSize: 11.5,
-                            fontFeatures: const <FontFeature>[
-                              FontFeature.tabularFigures(),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (_activeTab == 0 &&
-                          widget.chapters.isNotEmpty) ...<Widget>[
-                        _TocSubbarAction(
-                          icon: Icons.my_location_rounded,
-                          label: '定位',
-                          onTap: () => _locateCurrentChapter(orderedChapters),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: SizedBox(
-                            width: tokens.hairlineWidth,
-                            height: 12,
-                            child: ColoredBox(color: tokens.hairlineBorder),
-                          ),
-                        ),
-                      ],
-                      _TocSubbarAction(
-                        icon: Icons.swap_vert_rounded,
-                        label: isDesc ? '倒序' : '正序',
-                        onTap: () {
-                          setState(() {
-                            if (_activeTab == 0) {
-                              _tocDesc = !_tocDesc;
-                            } else if (_activeTab == 1) {
-                              _bookmarkDesc = !_bookmarkDesc;
-                            } else {
-                              _highlightDesc = !_highlightDesc;
-                            }
-                          });
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const HairlineDivider(),
-            ],
-          ),
-        ),
-        SizedBox(
-          height: _tocListHeight,
-          child: switch (_activeTab) {
-            0 => orderedChapters.isEmpty
-                ? const _EmptySheetState(
-                    icon: Icons.format_list_bulleted_rounded,
-                    message: '暂无章节目录',
-                  )
-                : ListView.separated(
-                    controller: _tocScrollController,
-                    padding: EdgeInsets.zero,
-                    itemCount: orderedChapters.length,
-                    separatorBuilder: (_, _) => const HairlineDivider(),
-                    itemBuilder: (itemCtx, idx) {
-                      final ch = orderedChapters[idx];
-                      final active = ch.index == widget.currentChapterIndex;
-                      return _TocChapterRow(
-                        title: ch.title,
-                        active: active,
-                        minHeight: _tocRowMinHeight,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          widget.onSelectChapter(ch.index);
-                        },
-                      );
-                    },
-                  ),
-            1 => orderedBookmarks.isEmpty
-                ? const _EmptySheetState(
-                    icon: Icons.bookmark_border_rounded,
-                    message: '暂无书签，可在右上角「更多」中添加书签',
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    itemCount: orderedBookmarks.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (itemCtx, idx) {
-                      final bm = orderedBookmarks[idx];
-                      return FloatingCard(
-                        elevated: false,
-                        backgroundColor: tokens.cardSurfaceSubtle,
-                        borderRadius: 13,
-                        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          widget.onSelectBookmark(bm);
-                        },
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    bm.chapterTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style:
-                                        Theme.of(context).textTheme.titleSmall,
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    bm.excerpt,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall,
-                                  ),
-                                  if (bm.createdAtEpochMs > 0) ...<Widget>[
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      _formatShortTime(bm.createdAtEpochMs),
-                                      style: TextStyle(
-                                        color: tokens.inkMuted,
-                                        fontSize: 10.5,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: '删除书签',
-                              onPressed: () {
-                                widget.onDeleteBookmark(bm.id);
-                                setState(() {
-                                  _localBookmarks = _localBookmarks
-                                      .where((item) => item.id != bm.id)
-                                      .toList(growable: false);
-                                });
-                              },
-                              icon: Icon(
-                                Icons.delete_outline_rounded,
-                                size: 18,
-                                color: tokens.inkMuted,
-                              ),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-            _ => orderedHighlights.isEmpty
-                ? const _EmptySheetState(
-                    icon: Icons.edit_note_rounded,
-                    message: '暂无划线与笔记，长按正文选择文字即可添加',
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    itemCount: orderedHighlights.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (itemCtx, idx) {
-                      final hl = orderedHighlights[idx];
-                      final swatch =
-                          tokens.highlightPalette.byIndex(hl.colorIndex);
-                      return FloatingCard(
-                        elevated: false,
-                        backgroundColor: tokens.cardSurfaceSubtle,
-                        borderRadius: 13,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 11,
-                        ),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          widget.onSelectHighlight(hl);
-                        },
-                        child: IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Container(
-                                width: 3.5,
-                                decoration: BoxDecoration(
-                                  color: swatch.underline,
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      hl.selectedText
-                                          .replaceAll('\u3000', '')
-                                          .trim(),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: tokens.inkPrimary,
-                                        fontSize: 12.5,
-                                        height: 1.45,
-                                      ),
-                                    ),
-                                    if (hl.hasNote) ...<Widget>[
-                                      const SizedBox(height: 6),
-                                      Container(
-                                        width: double.infinity,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 9,
-                                          vertical: 6,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: tokens.cardSurface,
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                          border: Border.all(
-                                            color: tokens.hairlineBorder,
-                                            width: tokens.hairlineWidth,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          hl.note.trim(),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: tokens.inkSecondary,
-                                            fontSize: 12,
-                                            height: 1.35,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: <Widget>[
-                                        Expanded(
-                                          child: Text(
-                                            '${hl.chapterTitle}${hl.createdAtEpochMs > 0 ? ' · ${_formatShortTime(hl.createdAtEpochMs)}' : ''}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: tokens.inkMuted,
-                                              fontSize: 10.5,
-                                            ),
-                                          ),
-                                        ),
-                                        InkWell(
-                                          onTap: () {
-                                            Navigator.of(context).pop();
-                                            unawaited(
-                                              widget.onEditHighlight(hl),
-                                            );
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            child: Text(
-                                              '编辑',
-                                              style: TextStyle(
-                                                color: tokens.accent,
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        InkWell(
-                                          onTap: () {
-                                            widget.onDeleteHighlight(hl.id);
-                                            setState(() {
-                                              _localHighlights =
-                                                  _localHighlights
-                                                      .where(
-                                                        (item) =>
-                                                            item.id != hl.id,
-                                                      )
-                                                      .toList(growable: false);
-                                            });
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            child: Text(
-                                              '删除',
-                                              style: TextStyle(
-                                                color: tokens.inkMuted,
-                                                fontSize: 11.5,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          },
-        ),
-      ],
-    );
-  }
-}
-
-class _TocFlatTabItem extends StatelessWidget {
-  const _TocFlatTabItem({
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final String count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Semantics(
-      selected: selected,
-      button: true,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          splashColor: tokens.accentSoft,
-          highlightColor: tokens.accentSoft.withValues(alpha: 0.45),
-          child: SizedBox(
-            height: 44,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Text(
-                        label,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(
-                          color:
-                              selected ? tokens.inkPrimary : tokens.inkMuted,
-                          fontSize: 14,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        count,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(
-                          color: selected
-                              ? tokens.accent
-                              : tokens.inkMuted.withValues(alpha: 0.80),
-                          fontSize: 11,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w500,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TocSubbarAction extends StatelessWidget {
-  const _TocSubbarAction({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
-      splashColor: tokens.accentSoft,
-      highlightColor: tokens.accentSoft,
-      hoverColor: tokens.accentSoft,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(icon, size: 13, color: tokens.inkSecondary),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: tokens.inkSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TocChapterRow extends StatelessWidget {
-  const _TocChapterRow({
-    required this.title,
-    required this.active,
-    required this.minHeight,
-    required this.onTap,
-  });
-
-  final String title;
-  final bool active;
-  final double minHeight;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Material(
-      color: active ? tokens.accentSoft : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        splashColor: tokens.accentSoft,
-        highlightColor: tokens.accentSoft.withValues(alpha: 0.45),
-        hoverColor: active ? tokens.accentSoft : tokens.cardSurfaceSubtle,
-        child: Stack(
-          children: <Widget>[
-            ConstrainedBox(
-              constraints: BoxConstraints(minHeight: minHeight),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 13,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: active ? tokens.accent : tokens.inkPrimary,
-                          fontSize: 13.5,
-                          height: 1.45,
-                          fontWeight:
-                              active ? FontWeight.w600 : FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                    if (active) ...<Widget>[
-                      const SizedBox(width: 12),
-                      Text(
-                        '当前',
-                        style: TextStyle(
-                          color: tokens.accent,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            if (active)
-              Positioned(
-                key: const ValueKey<String>('toc-current-chapter-indicator'),
-                left: 0,
-                top: 10,
-                bottom: 10,
-                child: Container(
-                  width: 3,
-                  decoration: BoxDecoration(
-                    color: tokens.accent,
-                    borderRadius: const BorderRadius.only(
-                      topRight: Radius.circular(3),
-                      bottomRight: Radius.circular(3),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptySheetState extends StatelessWidget {
-  const _EmptySheetState({
-    required this.icon,
-    required this.message,
-  });
-
-  final IconData icon;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(icon, size: 28, color: tokens.inkMuted),
-            const SizedBox(height: 10),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: tokens.inkMuted, fontSize: 12.5),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 Future<void> showReaderTypographySheet({
   required BuildContext context,
   required ReaderSettings initialSettings,
@@ -1991,14 +1144,12 @@ class _TypographySliderRow extends StatelessWidget {
 Future<void> showReaderSettingsSheet({
   required BuildContext context,
   required ReaderSettings initialSettings,
-  required int activeAutoTurnSeconds,
   required ValueChanged<ReaderSettings> onUpdateSettings,
-  required ValueChanged<int> onSetAutoTurnSeconds,
   required VoidCallback onLockScreen,
 }) {
   var localSettings = initialSettings;
-  var localAutoSeconds = activeAutoTurnSeconds;
-  const intervals = <int>[0, 3, 5, 8, 12];
+  const maxAutoTurnSeconds = 30;
+  var autoTurnSeconds = localSettings.effectiveAutoTurnSeconds;
 
   return showFloatingSheet<void>(
     context: context,
@@ -2071,10 +1222,38 @@ Future<void> showReaderSettingsSheet({
                 MinimalSettingRow(
                   icon: Icons.lightbulb_outline_rounded,
                   title: '屏幕常亮',
+                  subtitle: '无操作达设定时长后，恢复系统自动息屏',
+                  trailing: PopupMenuButton<ReaderScreenWakeMode>(
+                    tooltip: '选择屏幕常亮时长',
+                    initialValue: localSettings.screenWakeMode,
+                    onSelected: (mode) => update(
+                      localSettings.copyWith(screenWakeMode: mode),
+                    ),
+                    itemBuilder: (_) => [
+                      for (final mode in ReaderScreenWakeMode.values)
+                        PopupMenuItem(
+                          value: mode,
+                          child: Text(_screenWakeModeLabel(mode)),
+                        ),
+                    ],
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_screenWakeModeLabel(localSettings.screenWakeMode)),
+                        const Icon(Icons.arrow_drop_down_rounded),
+                      ],
+                    ),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.horizontal_rule_rounded,
+                  title: '分割线',
+                  subtitle: '开启时固定页眉页尾，关闭后随正文翻动',
                   trailing: Switch.adaptive(
-                    value: localSettings.keepScreenOn,
+                    value: localSettings.showPageDividers,
                     onChanged: (v) => update(
-                      localSettings.copyWith(keepScreenOn: v),
+                      localSettings.copyWith(showPageDividers: v),
                     ),
                   ),
                 ),
@@ -2172,7 +1351,7 @@ Future<void> showReaderSettingsSheet({
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        '自动阅读间隔',
+                        '自动翻页方式',
                         style: TextStyle(
                           color: tokens.inkPrimary,
                           fontSize: 14,
@@ -2183,32 +1362,64 @@ Future<void> showReaderSettingsSheet({
                       Wrap(
                         spacing: 7,
                         runSpacing: 7,
-                        children: intervals.map((sec) {
+                        children: ReaderAutoTurnMode.values.map((mode) {
                           return MinimalPill(
-                            label: sec == 0 ? '关闭' : '$sec秒',
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            selected: localAutoSeconds == sec,
-                            onTap: () {
-                              setSheetState(() {
-                                localAutoSeconds = sec;
-                                if (sec > 0) {
-                                  localSettings = localSettings.copyWith(
-                                    autoTurnSeconds: sec,
-                                  );
-                                }
-                              });
-                              if (sec > 0) {
-                                onUpdateSettings(
-                                  localSettings.copyWith(autoTurnSeconds: sec),
-                                );
-                              }
-                              onSetAutoTurnSeconds(sec);
-                            },
+                            label: mode == ReaderAutoTurnMode.timed ? '定时翻页' : '进度线翻页',
+                            selected: localSettings.autoTurnMode == mode,
+                            onTap: () => update(localSettings.copyWith(autoTurnMode: mode)),
                           );
                         }).toList(growable: false),
+                      ),
+                      if (localSettings.autoTurnMode == ReaderAutoTurnMode.sweep)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            '进度线自上而下揭开下一页；滚动模式仍按间隔翻页。',
+                            style: TextStyle(color: tokens.inkMuted, fontSize: 12),
+                          ),
+                        ),
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '自动阅读间隔',
+                            style: TextStyle(
+                              color: tokens.inkPrimary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          Text(
+                            '$autoTurnSeconds秒',
+                            style: TextStyle(
+                              color: tokens.inkSecondary,
+                              fontSize: 13,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                      Semantics(
+                        label: '自动阅读间隔',
+                        child: Slider(
+                          key: const ValueKey('reader-auto-turn-interval'),
+                          min: 1,
+                          max: maxAutoTurnSeconds.toDouble(),
+                          divisions: maxAutoTurnSeconds - 1,
+                          value: autoTurnSeconds.clamp(1, maxAutoTurnSeconds)
+                              .toDouble(),
+                          semanticFormatterCallback: (value) => '${value.round()}秒',
+                          onChanged: (value) => setSheetState(
+                            () => autoTurnSeconds = value.round(),
+                          ),
+                          onChangeEnd: (value) {
+                            final seconds = value.round();
+                            if (seconds != localSettings.effectiveAutoTurnSeconds) {
+                              update(localSettings.copyWith(autoTurnSeconds: seconds));
+                            }
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -2910,7 +2121,7 @@ class _ReaderSearchSheetBodyState extends State<_ReaderSearchSheetBody> {
           const SizedBox(height: 12),
           Expanded(
             child: _searching
-                ? const Center(child: CircularProgressIndicator())
+                ? const CenteredLoading(semanticLabel: '正在搜索正文')
                 : !_searched
                     ? Center(
                         child: Text(

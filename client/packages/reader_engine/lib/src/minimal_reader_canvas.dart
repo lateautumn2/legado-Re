@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +22,35 @@ class _CancelablePageDrag extends HorizontalDragGestureRecognizer {
     if (event is PointerCancelEvent) onPointerCanceled?.call();
     super.handleEvent(event);
   }
+}
+
+class _CancelableBookmarkDrag extends VerticalDragGestureRecognizer {
+  VoidCallback? onPointerCanceled;
+  bool Function(Offset)? canStartAt;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      (canStartAt?.call(event.position) ?? true) && super.isPointerAllowed(event);
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerCancelEvent) onPointerCanceled?.call();
+    super.handleEvent(event);
+  }
+}
+
+class _SweepPageClipper extends CustomClipper<Rect> {
+  const _SweepPageClipper(this.progress);
+
+  final double progress;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width, size.height * progress.clamp(0.0, 1.0));
+
+  @override
+  bool shouldReclip(_SweepPageClipper oldClipper) =>
+      oldClipper.progress != progress;
 }
 
 class ReaderSelectionInfo {
@@ -46,6 +76,10 @@ class _CanvasPageSnapshot {
     required this.leftPage,
     required this.rightPage,
     required this.twoColumns,
+    required this.chapterTitle,
+    required this.totalPages,
+    required this.progressLabel,
+    required this.isBookmarked,
   });
 
   final int chapterIndex;
@@ -53,6 +87,10 @@ class _CanvasPageSnapshot {
   final TextPageData leftPage;
   final TextPageData? rightPage;
   final bool twoColumns;
+  final String chapterTitle;
+  final int totalPages;
+  final String progressLabel;
+  final bool isBookmarked;
 
   String get uniqueKey => 'reader-page-$chapterIndex:$pageIndex';
 }
@@ -105,6 +143,10 @@ class MinimalReaderCanvas extends StatefulWidget {
     this.isLocked = false,
     this.progressLabel = '0.0%',
     this.isBookmarked = false,
+    this.totalChapters = 1,
+    this.onSwipeDownBookmark,
+    this.autoTurnSweepProgress,
+    this.autoTurnSweepCommitRevision,
     this.hasPreviousPage = false,
     this.hasNextPage = false,
     this.previewPreviousChapterTitle,
@@ -135,6 +177,10 @@ class MinimalReaderCanvas extends StatefulWidget {
   final bool isLocked;
   final String progressLabel;
   final bool isBookmarked;
+  final int totalChapters;
+  final VoidCallback? onSwipeDownBookmark;
+  final ValueListenable<double>? autoTurnSweepProgress;
+  final int? autoTurnSweepCommitRevision;
   final bool hasPreviousPage;
   final bool hasNextPage;
   final String? previewPreviousChapterTitle;
@@ -159,6 +205,7 @@ class MinimalReaderCanvas extends StatefulWidget {
 class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     with TickerProviderStateMixin {
   final GlobalKey _canvasStackKey = GlobalKey();
+  final GlobalKey _paginatedAreaKey = GlobalKey();
   final Map<int, _RenderedParagraphEntry> _activeParagraphs =
       <int, _RenderedParagraphEntry>{};
   final Map<String, GlobalKey> _paragraphKeyPool = <String, GlobalKey>{};
@@ -178,6 +225,8 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   double _dragDeltaX = 0.0;
   double _dragProgress = 0.0;
   double _touchYRatio = 0.72;
+  Offset? _pageDragOrigin;
+  SimulationCurlCorner? _dragCorner;
   bool _dragSettling = false;
 
   // Selection state
@@ -188,7 +237,6 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   int? _selectionAnchorOffset;
 
   double _viewportWidth = 400.0;
-  double _pageBodyHeight = 600.0;
 
   @override
   void initState() {
@@ -276,6 +324,8 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     required int chapterIndex,
     required double viewportWidth,
     required ReaderSettings settings,
+    required String progressLabel,
+    required bool isBookmarked,
   }) {
     final safe = _safePages(pages, chapterTitle, chapterIndex);
     final clamped = pageIndex.clamp(0, safe.length - 1);
@@ -289,6 +339,10 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       leftPage: safe[clamped],
       rightPage: second,
       twoColumns: twoCol,
+      chapterTitle: chapterTitle,
+      totalPages: safe.length,
+      progressLabel: progressLabel,
+      isBookmarked: isBookmarked,
     );
   }
 
@@ -328,7 +382,8 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     final dragInvalidated = pageIdentityChanged ||
         (widget.isLocked && !oldWidget.isLocked) ||
         (widget.isLoadingChapter && !oldWidget.isLoadingChapter) ||
-        widget.settings.pageTurnMode != oldWidget.settings.pageTurnMode;
+        widget.settings.pageTurnMode != oldWidget.settings.pageTurnMode ||
+        widget.settings.showPageDividers != oldWidget.settings.showPageDividers;
     if (dragInvalidated && (_isDraggingTurn || _dragSettling)) {
       _dragController.stop();
       _isDraggingTurn = false;
@@ -353,6 +408,11 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         _outgoingSnapshot = null;
         return;
       }
+      if (widget.autoTurnSweepCommitRevision == widget.pageRevision) {
+        _turnController.stop();
+        _outgoingSnapshot = null;
+        return;
+      }
       final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
       final mode = widget.settings.pageTurnMode;
       if (!isScrollMode && mode != PageTurnMode.none && !reduceMotion) {
@@ -364,6 +424,8 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
           chapterIndex: oldWidget.chapterIndex,
           viewportWidth: _viewportWidth,
           settings: oldWidget.settings,
+          progressLabel: oldWidget.progressLabel,
+          isBookmarked: oldWidget.isBookmarked,
         );
         _activeTurnDirection = widget.turnDirection >= 0 ? 1 : -1;
         _turnController.duration = mode == PageTurnMode.simulation
@@ -860,6 +922,40 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     }
   }
 
+  (Offset, Size)? _pageTouch(Offset globalPosition) {
+    final target = _paginatedAreaKey.currentContext?.findRenderObject();
+    if (target is! RenderBox || !target.hasSize) return null;
+    return (target.globalToLocal(globalPosition), target.size);
+  }
+
+  SimulationCurlCorner? _detectCurlCorner(
+    Offset position,
+    int direction, {
+    bool includeFooterCenter = true,
+  }) {
+    if (widget.settings.pageTurnMode != PageTurnMode.simulation) return null;
+    final start = _pageTouch(position);
+    if (start == null) return null;
+    final (point, area) = start;
+    // The footer itself can grab the lower corner from anywhere across
+    // its width. In split mode it is below the moving sheet.
+    final footerTop = widget.settings.showPageDividers
+        ? area.height
+        : area.height - 44.0;
+    if (includeFooterCenter && point.dy >= footerTop) {
+      return SimulationCurlCorner.bottom;
+    }
+    final edgeWidth = (area.width * 0.20).clamp(36.0, 96.0);
+    final cornerHeight = (area.height * 0.20).clamp(44.0, 150.0);
+    final startsAtEdge = direction > 0
+        ? point.dx >= area.width - edgeWidth
+        : point.dx <= edgeWidth;
+    if (!startsAtEdge) return null;
+    if (point.dy <= cornerHeight) return SimulationCurlCorner.top;
+    if (point.dy >= area.height - cornerHeight) return SimulationCurlCorner.bottom;
+    return null;
+  }
+
   void _handleHorizontalDragStart(DragStartDetails details) {
     if (widget.isLocked ||
         widget.isLoadingChapter ||
@@ -877,8 +973,11 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     _dragDirection = 0;
     _dragDeltaX = 0.0;
     _dragProgress = 0.0;
-    _touchYRatio =
-        (details.localPosition.dy / math.max(1.0, _pageBodyHeight)).clamp(0.15, 0.85);
+    _dragCorner = null;
+    final hit = _pageTouch(_pageDragOrigin ?? details.globalPosition);
+    _touchYRatio = hit == null
+        ? 0.72
+        : (hit.$1.dy / math.max(1.0, hit.$2.height)).clamp(0.0, 1.0);
   }
 
   void _handleHorizontalDragUpdate(DragUpdateDetails details) {
@@ -917,13 +1016,30 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       return;
     }
 
+    final origin = _pageDragOrigin;
+    if (origin != null) {
+      _dragCorner ??= _detectCurlCorner(origin, _dragDirection);
+    }
+
     final effectiveDelta = _dragDirection == 1
         ? (-_dragDeltaX).clamp(0.0, _viewportWidth)
         : _dragDeltaX.clamp(0.0, _viewportWidth);
     setState(() {
       _dragProgress = (effectiveDelta / math.max(1.0, _viewportWidth)).clamp(0.0, 1.0);
-      _touchYRatio =
-          (details.localPosition.dy / math.max(1.0, _pageBodyHeight)).clamp(0.15, 0.85);
+      final hit = _pageTouch(details.globalPosition);
+      if (hit != null) {
+        final (point, area) = hit;
+        final height = math.max(1.0, area.height);
+        final lift = details.globalPosition.dy -
+            (origin?.dy ?? details.globalPosition.dy);
+        // A split footer can sit outside the painted sheet. Measure motion
+        // from touch-down so the curl reacts before crossing the divider.
+        _touchYRatio = switch (_dragCorner) {
+          SimulationCurlCorner.top => (lift / height).clamp(0.0, 1.0),
+          SimulationCurlCorner.bottom => (1 + lift / height).clamp(0.0, 1.0),
+          null => (point.dy / height).clamp(0.0, 1.0),
+        };
+      }
     });
   }
 
@@ -1100,6 +1216,10 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
             leftPage: currentPage,
             rightPage: secondPage,
             twoColumns: useTwoColumns,
+            chapterTitle: widget.chapterTitle,
+            totalPages: safePages.length,
+            progressLabel: widget.progressLabel,
+            isBookmarked: widget.isBookmarked,
           );
 
           _activeParagraphs.clear();
@@ -1129,11 +1249,22 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                   instance.onLongPressEnd = _handleLongPressEnd;
                 },
               ),
+              if (!isScrollMode && widget.onSwipeDownBookmark != null)
+                _CancelableBookmarkDrag: _bookmarkSwipeFactory(),
               if (!isScrollMode)
                 _CancelablePageDrag:
                     GestureRecognizerFactoryWithHandlers<_CancelablePageDrag>(
                   _CancelablePageDrag.new,
                   (instance) {
+                    instance.dragStartBehavior =
+                        widget.settings.pageTurnMode == PageTurnMode.simulation
+                            ? DragStartBehavior.down
+                            : DragStartBehavior.start;
+                    instance.onDown = (details) {
+                      if (!_isDraggingTurn && !_dragSettling) {
+                        _pageDragOrigin = details.globalPosition;
+                      }
+                    };
                     instance.onStart = _handleHorizontalDragStart;
                     instance.onUpdate = _handleHorizontalDragUpdate;
                     instance.onEnd = (details) =>
@@ -1147,128 +1278,21 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
               key: _canvasStackKey,
               children: <Widget>[
                 SafeArea(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: widget.settings.horizontalPadding,
-                      vertical: 14,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                widget.chapterTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: tokens.inkMuted,
-                                  fontSize: 11.5,
-                                  letterSpacing: 0.2,
-                                ),
-                              ),
-                            ),
-                            if (widget.isBookmarked) ...<Widget>[
-                              const SizedBox(width: 8),
-                              Icon(
-                                Icons.bookmark_rounded,
-                                size: 13,
-                                color: tokens.accent,
-                              ),
-                            ],
-                            const SizedBox(width: 10),
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: constraints.maxWidth * 0.40,
-                              ),
-                              child: Text(
-                                widget.bookTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: tokens.inkMuted,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        const HairlineDivider(),
-                        const SizedBox(height: 16),
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, bodyConstraints) {
-                              _pageBodyHeight = bodyConstraints.maxHeight;
-                              if (isScrollMode) {
-                                return _buildScrollBody(
-                                  tokens,
-                                  resolvedHighlights,
-                                );
-                              }
-                              return _buildPaginatedArea(
-                                tokens: tokens,
-                                bodySize: Size(
-                                  bodyConstraints.maxWidth,
-                                  bodyConstraints.maxHeight,
-                                ),
-                                currentSnapshot: currentSnapshot,
-                                safePages: safePages,
-                                clampedIndex: clampedIndex,
-                                useTwoColumns: useTwoColumns,
-                                resolvedHighlights: resolvedHighlights,
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        const HairlineDivider(),
-                        const SizedBox(height: 8),
-                        Opacity(
-                          opacity: widget.settings.showProgress ? 1.0 : 0.0,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: <Widget>[
-                              Text(
-                                isScrollMode
-                                    ? '连续滚动阅读'
-                                    : secondPage != null
-                                        ? '第 ${clampedIndex + 1}-${clampedIndex + 2} / ${safePages.length} 页'
-                                        : '第 ${clampedIndex + 1} / ${safePages.length} 页',
-                                style: TextStyle(
-                                  color: tokens.inkMuted,
-                                  fontSize: 11.5,
-                                  fontFeatures: const <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                              Text(
-                                widget.progressLabel,
-                                style: TextStyle(
-                                  color: tokens.inkMuted,
-                                  fontSize: 11.5,
-                                  fontFeatures: const <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                  child: _buildReadingSurface(
+                    tokens,
+                    currentSnapshot,
+                    safePages,
+                    clampedIndex,
+                    isScrollMode,
+                    resolvedHighlights,
                   ),
                 ),
                 if (widget.isLoadingChapter)
-                  Positioned(
-                    top: 52,
-                    left: 0,
-                    right: 0,
+                  Positioned.fill(
                     child: Center(
                       child: IgnorePointer(
                         child: Container(
+                          key: const ValueKey('reader-chapter-loading'),
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
                             vertical: 6,
@@ -1328,6 +1352,177 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         },
       ),
     );
+  }
+
+  Widget _buildReadingSurface(
+    AppTokens tokens,
+    _CanvasPageSnapshot current,
+    List<TextPageData> safePages,
+    int pageIndex,
+    bool isScrollMode,
+    List<_ResolvedHighlightSpan> highlights,
+  ) {
+    Widget paginated() => LayoutBuilder(
+          builder: (context, constraints) => KeyedSubtree(
+            key: _paginatedAreaKey,
+            child: _buildPaginatedArea(
+              tokens: tokens,
+              bodySize: constraints.biggest,
+              currentSnapshot: current,
+              safePages: safePages,
+              clampedIndex: pageIndex,
+              useTwoColumns: current.twoColumns,
+              resolvedHighlights: highlights,
+            ),
+          ),
+        );
+    if (!isScrollMode && !widget.settings.showPageDividers) {
+      return paginated();
+    }
+    return _buildPageChrome(
+      tokens,
+      current,
+      isScrollMode ? _buildScrollBody(tokens, highlights) : paginated(),
+      isScrollMode: isScrollMode,
+    );
+  }
+
+  Widget _buildPageChrome(
+    AppTokens tokens,
+    _CanvasPageSnapshot snapshot,
+    Widget body, {
+    bool isScrollMode = false,
+  }) {
+    final label = isScrollMode
+        ? '连续滚动阅读'
+        : snapshot.rightPage != null
+            ? '第 ${snapshot.pageIndex + 1}-${snapshot.pageIndex + 2} / ${snapshot.totalPages} 页'
+            : '第 ${snapshot.pageIndex + 1} / ${snapshot.totalPages} 页';
+    final footerStyle = TextStyle(
+      color: tokens.inkMuted,
+      fontSize: 11.5,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    final divider = Opacity(
+      opacity: widget.settings.showPageDividers ? 1 : 0,
+      child: const HairlineDivider(),
+    );
+    Widget header = Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            snapshot.chapterTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: tokens.inkMuted,
+              fontSize: 11.5,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ),
+        if (snapshot.isBookmarked) ...<Widget>[
+          const SizedBox(width: 8),
+          Icon(Icons.bookmark_rounded, size: 13, color: tokens.accent),
+        ],
+        const SizedBox(width: 10),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: _viewportWidth * 0.40),
+          child: Text(
+            widget.bookTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: tokens.inkMuted, fontSize: 11.5),
+          ),
+        ),
+      ],
+    );
+    if (isScrollMode && widget.onSwipeDownBookmark != null) {
+      // Start above the scroll view so normal body drags still scroll.
+      header = RawGestureDetector(
+        behavior: HitTestBehavior.opaque,
+        gestures: {_CancelableBookmarkDrag: _bookmarkSwipeFactory()},
+        child: header,
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: widget.settings.horizontalPadding,
+        vertical: 14,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          header,
+          const SizedBox(height: 10),
+          divider,
+          const SizedBox(height: 16),
+          Expanded(child: body),
+          const SizedBox(height: 10),
+          divider,
+          const SizedBox(height: 8),
+          Opacity(
+            opacity: widget.settings.showProgress ? 1 : 0,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Text(label, style: footerStyle),
+                Text(snapshot.progressLabel, style: footerStyle),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  GestureRecognizerFactoryWithHandlers<_CancelableBookmarkDrag>
+      _bookmarkSwipeFactory() =>
+          GestureRecognizerFactoryWithHandlers<_CancelableBookmarkDrag>(
+            _CancelableBookmarkDrag.new,
+            (instance) {
+              // Give steep diagonal corner drags to the page curl, not the
+              // competing vertical bookmark recognizer.
+              instance.canStartAt = (position) =>
+                  _detectCurlCorner(position, 1, includeFooterCenter: false) ==
+                      null &&
+                  _detectCurlCorner(position, -1, includeFooterCenter: false) ==
+                      null;
+              instance.onStart = _startBookmarkSwipe;
+              instance.onUpdate = _updateBookmarkSwipe;
+              instance.onEnd = _endBookmarkSwipe;
+              instance.onCancel = _cancelBookmarkSwipe;
+              instance.onPointerCanceled = _cancelBookmarkSwipe;
+            },
+          );
+
+  int? _bookmarkSwipeRevision;
+  double _bookmarkSwipeDistance = 0;
+
+  void _startBookmarkSwipe(DragStartDetails details) {
+    _bookmarkSwipeRevision = widget.pageRevision;
+    _bookmarkSwipeDistance = 0;
+  }
+
+  void _updateBookmarkSwipe(DragUpdateDetails details) {
+    _bookmarkSwipeDistance += details.primaryDelta ?? 0;
+  }
+
+  void _endBookmarkSwipe(DragEndDetails details) {
+    final shouldAdd = _bookmarkSwipeRevision == widget.pageRevision &&
+        _bookmarkSwipeDistance >= 52 &&
+        !widget.isLocked &&
+        !widget.isLoadingChapter &&
+        !_isDraggingTurn &&
+        !_dragSettling &&
+        _activeSelection == null;
+    _cancelBookmarkSwipe();
+    if (shouldAdd) widget.onSwipeDownBookmark?.call();
+  }
+
+  void _cancelBookmarkSwipe() {
+    _bookmarkSwipeRevision = null;
+    _bookmarkSwipeDistance = 0;
   }
 
   Widget _buildSelectionHandle({
@@ -1447,6 +1642,10 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
           leftPage: safePages[targetIndex],
           rightPage: targetSecond,
           twoColumns: useTwoColumns,
+          chapterTitle: widget.chapterTitle,
+          totalPages: safePages.length,
+          progressLabel: _progressLabelFor(targetIndex, safePages.length),
+          isBookmarked: widget.isBookmarked,
         );
         targetView = _buildOpaqueSnapshotView(
           tokens: tokens,
@@ -1475,6 +1674,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         progress: _dragProgress,
         direction: dir,
         touchYRatio: _touchYRatio,
+        corner: _dragCorner,
         bottomView: dir == 1 ? targetView : currentView,
         topView: dir == 1 ? currentView : targetView,
         slideOutgoingView: currentView,
@@ -1515,24 +1715,97 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       );
     }
 
-    // Case 3: Resting page (single 100% opaque layer with ClipRect & unique key)
-    return ClipRect(
-      child: _buildOpaqueSnapshotView(
-        tokens: tokens,
-        snapshot: currentSnapshot,
-        highlights: resolvedHighlights,
-        registerKeys: true,
-      ),
+    final sweep = widget.autoTurnSweepProgress;
+    final currentView = _buildOpaqueSnapshotView(
+      tokens: tokens,
+      snapshot: currentSnapshot,
+      highlights: resolvedHighlights,
+      registerKeys: true,
+    );
+    if (sweep == null || widget.isLocked || widget.isLoadingChapter ||
+        _activeSelection != null) {
+      return ClipRect(child: currentView);
+    }
+    final nextIndex = clampedIndex + (useTwoColumns ? 2 : 1);
+    final nextView = nextIndex < safePages.length
+        ? _buildOpaqueSnapshotView(
+            tokens: tokens,
+            snapshot: _CanvasPageSnapshot(
+              chapterIndex: widget.chapterIndex,
+              pageIndex: nextIndex,
+              leftPage: safePages[nextIndex],
+              rightPage: useTwoColumns && nextIndex + 1 < safePages.length
+                  ? safePages[nextIndex + 1]
+                  : null,
+              twoColumns: useTwoColumns,
+              chapterTitle: widget.chapterTitle,
+              totalPages: safePages.length,
+              progressLabel: _progressLabelFor(nextIndex, safePages.length),
+              isBookmarked: widget.isBookmarked,
+            ),
+            highlights: resolvedHighlights,
+            registerKeys: false,
+          )
+        : widget.hasNextPage
+            ? _buildCrossChapterOpaqueCard(
+                tokens,
+                widget.previewNextChapterTitle ?? '即将进入下一章',
+              )
+            : null;
+    return ValueListenableBuilder<double>(
+      valueListenable: sweep,
+      child: currentView,
+      builder: (context, progress, current) {
+        return ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              current!,
+              if (progress > 0 && nextView != null)
+                IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: ClipRect(
+                      clipper: _SweepPageClipper(progress),
+                      child: nextView,
+                    ),
+                  ),
+                ),
+              if (progress > 0)
+                Positioned(
+                  top: (bodySize.height * progress - 1)
+                      .clamp(0.0, math.max(0.0, bodySize.height - 2)),
+                  left: 0,
+                  right: 0,
+                  height: 2,
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      key: const ValueKey('reader-auto-turn-sweep-line'),
+                      color: tokens.accent,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
+  String _progressLabelFor(int index, int totalPages) {
+    final progress = (widget.chapterIndex + (index + 1) / totalPages) /
+        math.max(1, widget.totalChapters);
+    return '${(progress.clamp(0.0, 1.0) * 100).toStringAsFixed(1)}%';
+  }
+
   Widget _buildTransitionStack({
+
     required AppTokens tokens,
     required PageTurnMode mode,
     required Size bodySize,
     required double progress,
     required int direction,
     required double touchYRatio,
+    SimulationCurlCorner? corner,
     required Widget bottomView,
     required Widget topView,
     required Widget slideOutgoingView,
@@ -1554,6 +1827,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                     progress: p,
                     direction: direction,
                     touchYRatio: touchYRatio,
+                    corner: corner,
                   ),
                   child: topView,
                 ),
@@ -1565,6 +1839,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                       progress: p,
                       direction: direction,
                       touchYRatio: touchYRatio,
+                      corner: corner,
                       curlTokens: tokens.pageCurl,
                       hairlineBorder: tokens.hairlineBorder,
                     ),
@@ -1703,7 +1978,11 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     return ColoredBox(
       key: ValueKey<String>(snapshot.uniqueKey),
       color: tokens.canvasBg,
-      child: SizedBox.expand(child: child),
+      child: SizedBox.expand(
+        child: widget.settings.showPageDividers
+            ? child
+            : _buildPageChrome(tokens, snapshot, child),
+      ),
     );
   }
 

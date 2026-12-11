@@ -1,16 +1,27 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:core_storage/core_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/legado_app.dart';
 import 'package:reader_app/app/providers.dart';
+import 'package:reader_app/app/windows_startup.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final application = _prepareApplication();
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    runApp(WindowsStartup(application: application));
+  } else {
+    // Mobile displays the platform-native launch screen until the first frame.
+    runApp(await application);
+  }
+}
 
+Future<Widget> _prepareApplication() async {
   final docsDir = await getApplicationDocumentsDirectory();
   final dbPath = p.join(docsDir.path, 'legado_v4.db');
   final database = LegadoDatabase.openFile(dbPath);
@@ -55,33 +66,31 @@ Future<void> main() async {
     }
   } catch (_) {}
 
-  runApp(
-    ProviderScope(
-      overrides: [
-        databaseProvider.overrideWithValue(database),
-        bookRepositoryProvider.overrideWithValue(bookRepo),
-        chapterRepositoryProvider.overrideWithValue(chapterRepo),
-        bookmarkRepositoryProvider.overrideWithValue(bookmarkRepo),
-        bookSourceRepositoryProvider.overrideWithValue(sourceRepo),
-        settingsRepositoryProvider.overrideWithValue(settingsRepo),
-        cookieStoreProvider.overrideWithValue(cookieStore),
-        bookGroupRepositoryProvider.overrideWithValue(groupRepo),
-        searchKeywordRepositoryProvider.overrideWithValue(keywordRepo),
-        readRecordRepositoryProvider.overrideWithValue(readRecordRepo),
-        replaceRuleRepositoryProvider.overrideWithValue(replaceRuleRepo),
-        readingHighlightRepositoryProvider.overrideWithValue(highlightRepo),
-        initialBooksProvider.overrideWithValue(books),
-        initialSourcesProvider.overrideWithValue(sources),
-        initialBookGroupsProvider.overrideWithValue(groups),
-        initialSearchKeywordsProvider.overrideWithValue(keywords),
-        initialReadBookRecordsProvider.overrideWithValue(bookRecords),
-        initialReadDailyRecordsProvider.overrideWithValue(dailyRecords),
-        initialReplaceRulesProvider.overrideWithValue(replaceRules),
-        initialAllBookmarksProvider.overrideWithValue(allBookmarks),
-        initialSettingsProvider.overrideWithValue(settings),
-        initialHostUserAgentsProvider.overrideWithValue(initialHostUserAgents),
-      ],
-      child: const LegadoApp(),
-    ),
+  return ProviderScope(
+    overrides: [
+      databaseProvider.overrideWithValue(database),
+      bookRepositoryProvider.overrideWithValue(bookRepo),
+      chapterRepositoryProvider.overrideWithValue(chapterRepo),
+      bookmarkRepositoryProvider.overrideWithValue(bookmarkRepo),
+      bookSourceRepositoryProvider.overrideWithValue(sourceRepo),
+      settingsRepositoryProvider.overrideWithValue(settingsRepo),
+      cookieStoreProvider.overrideWithValue(cookieStore),
+      bookGroupRepositoryProvider.overrideWithValue(groupRepo),
+      searchKeywordRepositoryProvider.overrideWithValue(keywordRepo),
+      readRecordRepositoryProvider.overrideWithValue(readRecordRepo),
+      replaceRuleRepositoryProvider.overrideWithValue(replaceRuleRepo),
+      readingHighlightRepositoryProvider.overrideWithValue(highlightRepo),
+      initialBooksProvider.overrideWithValue(books),
+      initialSourcesProvider.overrideWithValue(sources),
+      initialBookGroupsProvider.overrideWithValue(groups),
+      initialSearchKeywordsProvider.overrideWithValue(keywords),
+      initialReadBookRecordsProvider.overrideWithValue(bookRecords),
+      initialReadDailyRecordsProvider.overrideWithValue(dailyRecords),
+      initialReplaceRulesProvider.overrideWithValue(replaceRules),
+      initialAllBookmarksProvider.overrideWithValue(allBookmarks),
+      initialSettingsProvider.overrideWithValue(settings),
+      initialHostUserAgentsProvider.overrideWithValue(initialHostUserAgents),
+    ],
+    child: const LegadoApp(),
   );
 }

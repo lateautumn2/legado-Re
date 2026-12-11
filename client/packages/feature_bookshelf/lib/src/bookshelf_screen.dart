@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
@@ -13,6 +13,7 @@ class BookshelfScreen extends StatefulWidget {
     required this.layout,
     required this.sort,
     this.gridColumns = 3,
+    this.libraryReading = const LibraryReadingSettings(),
     required this.onOpenBook,
     required this.onOpenBookInfo,
     required this.onToggleLayout,
@@ -37,6 +38,7 @@ class BookshelfScreen extends StatefulWidget {
   final BookshelfLayout layout;
   final BookshelfSort sort;
   final int gridColumns;
+  final LibraryReadingSettings libraryReading;
   final ValueChanged<Book> onOpenBook;
   final ValueChanged<Book> onOpenBookInfo;
   final VoidCallback onToggleLayout;
@@ -99,7 +101,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     ),
     (
       id: BookGroup.primaryAudio,
-      label: '有声',
+      label: '听书',
       icon: Icons.headphones_outlined,
     ),
     (
@@ -113,6 +115,20 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  bool _showsFilter(String id) => switch (id) {
+    BookGroup.primaryNovel => widget.libraryReading.shows(LibraryMediaType.novels),
+    BookGroup.primaryManga => widget.libraryReading.shows(LibraryMediaType.manga),
+    BookGroup.primaryAudio => widget.libraryReading.shows(LibraryMediaType.audio),
+    BookGroup.primaryVideo => widget.libraryReading.shows(LibraryMediaType.video),
+    _ => true,
+  };
+
+  @override
+  void didUpdateWidget(covariant BookshelfScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_showsFilter(_activeFilterId)) _activeFilterId = BookGroup.secondaryAll;
   }
 
   String get _activeFilterLabel {
@@ -134,6 +150,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     final q = _searchQuery.trim().toLowerCase();
 
     final filtered = widget.books.where((book) {
+      if (!widget.libraryReading.showsBook(book.mediaType)) return false;
       final matchesFilter = switch (_activeFilterId) {
         BookGroup.secondaryAll => true,
         BookGroup.secondaryLocal => book.isLocal,
@@ -260,12 +277,13 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   Future<void> _openGroupPopover() async {
     final items = <FloatingMenuItem<String>>[
       for (final opt in _builtinFilterOptions)
-        FloatingMenuItem<String>(
-          value: opt.id,
-          label: opt.label,
-          icon: opt.icon,
-          selected: _activeFilterId == opt.id,
-        ),
+        if (_showsFilter(opt.id))
+          FloatingMenuItem<String>(
+            value: opt.id,
+            label: opt.label,
+            icon: opt.icon,
+            selected: _activeFilterId == opt.id,
+          ),
       for (final group in widget.userGroups)
         if (group.show)
           FloatingMenuItem<String>(

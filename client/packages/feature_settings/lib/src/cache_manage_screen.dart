@@ -3,102 +3,149 @@ import 'dart:async';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-class CacheManageScreen extends StatefulWidget {
-  const CacheManageScreen({
-    super.key,
-    required this.onCountCachedChapters,
-    required this.onClearCachedChapters,
+class CacheCategory {
+  const CacheCategory({
+    required this.title,
+    required this.description,
+    required this.icon,
+    this.measure,
+    this.clear,
+    this.unavailableLabel,
+    this.confirmClear,
   });
 
-  final Future<int> Function() onCountCachedChapters;
-  final Future<int> Function() onClearCachedChapters;
+  final String title;
+  final String description;
+  final IconData icon;
+  final Future<String> Function()? measure;
+  final Future<String> Function()? clear;
+  final String? unavailableLabel;
+  final String? confirmClear;
+}
+
+class CacheManageScreen extends StatefulWidget {
+  const CacheManageScreen({super.key, required this.categories});
+
+  final List<CacheCategory> categories;
 
   @override
   State<CacheManageScreen> createState() => _CacheManageScreenState();
 }
 
 class _CacheManageScreenState extends State<CacheManageScreen> {
-  int? _cachedCount;
-  bool _clearing = false;
+  final _usage = <String, String>{};
+  String? _active;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_reloadCount());
-  }
-
-  Future<void> _reloadCount() async {
-    final count = await widget.onCountCachedChapters();
-    if (mounted) {
-      setState(() => _cachedCount = count);
+    for (final category in widget.categories) {
+      unawaited(_reload(category));
     }
   }
 
-  Future<void> _clearCache() async {
-    if (_clearing) {
-      return;
-    }
-    setState(() => _clearing = true);
+  Future<void> _reload(CacheCategory category) async {
+    final measure = category.measure;
+    if (measure == null) return;
+    String usage;
     try {
-      final cleared = await widget.onClearCachedChapters();
-      await _reloadCount();
-      if (!mounted) {
-        return;
+      usage = await measure();
+    } catch (_) {
+      usage = '无法统计';
+    }
+    if (mounted) setState(() => _usage[category.title] = usage);
+  }
+
+  Future<void> _clear(CacheCategory category) async {
+    final operation = category.clear;
+    if (_active != null || operation == null) return;
+    setState(() => _active = category.title);
+    try {
+      if (category.confirmClear case final message?) {
+        final approved = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text('删除${category.title}？'),
+            content: Text(message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('删除备份'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || approved != true) return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text('已清理 $cleared 章在线正文缓存'),
-        ),
-      );
+      final result = await operation();
+      if (mounted) _showResult(result);
+    } catch (_) {
+      if (mounted) _showResult('清理未完成，请稍后重试');
     } finally {
-      if (mounted) {
-        setState(() => _clearing = false);
-      }
+      await _reload(category);
+      if (mounted) setState(() => _active = null);
     }
   }
+
+  void _showResult(String message) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(behavior: SnackBarBehavior.floating, content: Text(message)),
+    );
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-
-    return Scaffold(
-      backgroundColor: tokens.canvasBg,
-      appBar: AppBar(title: const Text('缓存管理')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-        children: <Widget>[
-          FloatingCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const MinimalSectionHeader(
-                  title: '在线章节正文缓存',
-                  subtitle: '清理不会影响本地导入书籍与阅读进度',
-                ),
-                const SizedBox(height: 12),
-                MinimalSettingRow(
-                  icon: Icons.article_outlined,
-                  title: '当前已缓存在线章节数',
-                  trailing: MinimalPill(
-                    label: _cachedCount == null ? '统计中...' : '$_cachedCount 章',
-                  ),
-                ),
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: context.tokens.canvasBg,
+    appBar: AppBar(title: const Text('缓存管理')),
+    body: ListView.separated(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+      itemCount: widget.categories.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final category = widget.categories[index];
+        final usage = category.measure == null
+            ? category.unavailableLabel
+            : _usage[category.title] ?? '统计中…';
+        return FloatingCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              MinimalSettingRow(
+                icon: category.icon,
+                title: category.title,
+                subtitle: category.description,
+              ),
+              if (usage != null || category.clear != null) ...[
                 const HairlineDivider(),
-                const SizedBox(height: 14),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: MinimalPill(
-                    label: _clearing ? '清理中...' : '清理在线正文缓存',
-                    selected: true,
-                    onTap: _clearing ? null : _clearCache,
-                  ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        usage ?? '',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    if (category.clear != null)
+                      MinimalPill(
+                        label: _active == category.title
+                            ? '处理中…'
+                            : category.confirmClear == null
+                            ? '清理'
+                            : '删除备份',
+                        onTap: _active == null ? () => _clear(category) : null,
+                      ),
+                  ],
                 ),
               ],
-            ),
+            ],
           ),
-        ],
-      ),
-    );
-  }
+        );
+      },
+    ),
+  );
 }

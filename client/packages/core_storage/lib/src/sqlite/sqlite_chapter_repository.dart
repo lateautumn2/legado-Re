@@ -89,6 +89,16 @@ class SqliteChapterRepository implements ChapterRepository {
   }
 
   @override
+  Future<void> savePrefetchedChapter(BookChapter chapter, String content) async {
+    _database.raw.execute('''
+      UPDATE book_chapters SET content = ?
+      WHERE book_id = ? AND chapter_index = ? AND id = ? AND url = ?
+        AND (content IS NULL OR TRIM(content) = '')
+        AND book_id IN (SELECT id FROM books WHERE is_local = 0);
+    ''', [content, chapter.bookId, chapter.index, chapter.id, chapter.url]);
+  }
+
+  @override
   Future<void> clearChapterContent(String bookId, int index) async {
     final stmt = _database.raw.prepare('''
       UPDATE book_chapters

@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
@@ -32,47 +32,27 @@ class SourceManageScreen extends StatefulWidget {
   State<SourceManageScreen> createState() => _SourceManageScreenState();
 }
 
-enum _SourceQuickFilter {
-  all,
-  searchable,
-  enabled,
-}
+enum _SourceQuickFilter { all, searchable, enabled }
+
+enum _SourceMenuAction { create, validate }
 
 class _SourceManageScreenState extends State<SourceManageScreen> {
+  static const _sourceTagPadding = EdgeInsets.symmetric(
+    horizontal: 7,
+    vertical: 2.5,
+  );
+  final _moreMenuAnchor = GlobalKey();
   final TextEditingController _filterController = TextEditingController();
   String _filter = '';
   _SourceQuickFilter _quickFilter = _SourceQuickFilter.all;
   bool _validating = false;
   int _validatedDone = 0;
   int _validatedTotal = 0;
-  final Map<String, bool> _validationResults = <String, bool>{};
 
   @override
   void dispose() {
     _filterController.dispose();
     super.dispose();
-  }
-
-  String _policyLabel(SourceExecutionPolicy policy) {
-    switch (policy) {
-      case SourceExecutionPolicy.localOnly:
-        return '本地解析';
-      case SourceExecutionPolicy.preferLocalFallbackRemote:
-        return '本地优先';
-      case SourceExecutionPolicy.remoteOnly:
-        return '远端代理';
-    }
-  }
-
-  Color _policyColor(AppTokens tokens, SourceExecutionPolicy policy) {
-    switch (policy) {
-      case SourceExecutionPolicy.localOnly:
-        return tokens.accent;
-      case SourceExecutionPolicy.preferLocalFallbackRemote:
-        return const Color(0xFFD48B36);
-      case SourceExecutionPolicy.remoteOnly:
-        return tokens.inkMuted;
-    }
   }
 
   List<BookSource> get _filteredSources {
@@ -101,6 +81,36 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
         .toList(growable: false);
   }
 
+  Future<void> _openMoreMenu() async {
+    final action = await showFloatingMenu<_SourceMenuAction>(
+      context: context,
+      anchorKey: _moreMenuAnchor,
+      items: [
+        if (widget.onCreateSource != null)
+          const FloatingMenuItem(
+            value: _SourceMenuAction.create,
+            label: '新建书源',
+            icon: Icons.add_rounded,
+          ),
+        if (widget.onValidateSource != null)
+          const FloatingMenuItem(
+            value: _SourceMenuAction.validate,
+            label: '校验当前书源',
+            icon: Icons.fact_check_outlined,
+          ),
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case _SourceMenuAction.create:
+        widget.onCreateSource?.call();
+      case _SourceMenuAction.validate:
+        await _validateVisibleSources();
+      case null:
+        break;
+    }
+  }
+
   Future<void> _validateVisibleSources() async {
     final validator = widget.onValidateSource;
     final visible = _filteredSources;
@@ -112,6 +122,7 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
       _validatedDone = 0;
       _validatedTotal = visible.length;
     });
+    var passCount = 0;
     for (final source in visible) {
       bool ok = false;
       try {
@@ -122,14 +133,11 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
       if (!mounted) {
         return;
       }
-      setState(() {
-        _validationResults[source.url] = ok;
-        _validatedDone++;
-      });
+      if (ok) passCount++;
+      setState(() => _validatedDone++);
     }
     if (mounted) {
       setState(() => _validating = false);
-      final passCount = _validationResults.values.where((v) => v).length;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
@@ -155,35 +163,22 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
             selected: true,
             onTap: () => _showImportSheet(context),
           ),
-          PopupMenuButton<String>(
-            tooltip: '更多操作',
-            onSelected: (value) {
-              if (value == 'create') {
-                widget.onCreateSource?.call();
-              } else if (value == 'validate') {
-                unawaited(_validateVisibleSources());
-              }
-            },
-            itemBuilder: (context) => <PopupMenuEntry<String>>[
-              if (widget.onCreateSource != null)
-                const PopupMenuItem<String>(
-                  value: 'create',
-                  child: Text('新建书源'),
-                ),
-              if (widget.onValidateSource != null)
-                const PopupMenuItem<String>(
-                  value: 'validate',
-                  child: Text('校验当前书源'),
-                ),
-            ],
-          ),
+          if (widget.onCreateSource != null || widget.onValidateSource != null)
+            IconButton(
+              key: _moreMenuAnchor,
+              tooltip: '更多操作',
+              icon: const Icon(Icons.more_vert_rounded),
+              onPressed: _openMoreMenu,
+            ),
         ],
       ),
       body: Column(
         children: <Widget>[
           if (_validating) ...<Widget>[
             LinearProgressIndicator(
-              value: _validatedTotal > 0 ? _validatedDone / _validatedTotal : null,
+              value: _validatedTotal > 0
+                  ? _validatedDone / _validatedTotal
+                  : null,
               minHeight: 2,
               color: tokens.accent,
             ),
@@ -212,8 +207,10 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                           setState(() => _filter = value.trim()),
                       decoration: InputDecoration(
                         hintText: '筛选书源名称、分组或域名 (${widget.sources.length})',
-                        hintStyle:
-                            TextStyle(color: tokens.inkMuted, fontSize: 13),
+                        hintStyle: TextStyle(
+                          color: tokens.inkMuted,
+                          fontSize: 13,
+                        ),
                         border: InputBorder.none,
                         isDense: true,
                       ),
@@ -272,11 +269,8 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
                       final source = visible[index];
-                      final policyDotColor =
-                          _policyColor(tokens, source.executionPolicy);
-                      final hasSearch = source.searchUrl != null &&
-                          source.searchUrl!.isNotEmpty;
-
+                      final hasExplore =
+                          source.exploreUrl?.trim().isNotEmpty == true;
                       return FloatingCard(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 16,
@@ -288,94 +282,30 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Row(
-                                    children: <Widget>[
-                                      Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: BoxDecoration(
-                                          color: policyDotColor,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          source.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleSmall,
-                                        ),
-                                      ),
-                                    ],
+                                  Text(
+                                    source.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleSmall,
                                   ),
                                   const SizedBox(height: 6),
                                   Wrap(
                                     spacing: 6,
                                     runSpacing: 4,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: <Widget>[
-                                      if (source.isQysg)
-                                        const MinimalPill(
-                                          label: '轻悦时光',
-                                          selected: true,
-                                          padding: EdgeInsets.symmetric(
-                                            horizontal: 7,
-                                            vertical: 2.5,
-                                          ),
-                                        ),
+                                    children: [
                                       MinimalPill(
-                                        label: source.isQysg
-                                            ? 'WebView'
-                                            : _policyLabel(
-                                                source.executionPolicy,
-                                              ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                          vertical: 2.5,
-                                        ),
+                                        label: source.isQysg ? '轻悦时光' : '阅读',
+                                        padding: _sourceTagPadding,
                                       ),
-                                      if (hasSearch)
+                                      if (hasExplore)
                                         const MinimalPill(
-                                          label: '可搜索',
+                                          label: '发现',
                                           selected: true,
-                                          padding: EdgeInsets.symmetric(
-                                            horizontal: 7,
-                                            vertical: 2.5,
-                                          ),
-                                        ),
-                                      Text(
-                                        source.group,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall,
-                                      ),
-                                      if (_validationResults.containsKey(source.url))
-                                        MinimalPill(
-                                          label: _validationResults[source.url]!
-                                              ? '校验通过'
-                                              : '校验失败',
-                                          selected:
-                                              _validationResults[source.url]!,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 7,
-                                            vertical: 2,
-                                          ),
+                                          padding: _sourceTagPadding,
                                         ),
                                     ],
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    source.comment.isEmpty
-                                        ? source.url
-                                        : source.comment,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall,
                                   ),
                                 ],
                               ),
@@ -435,7 +365,7 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
     unawaited(
       showFloatingSheet<void>(
         context: context,
-        title: '导入 Legado 书源',
+        title: '导入书源',
         builder: (sheetContext) {
           return _ImportSourceSheetBody(
             onImportJsonText: widget.onImportJsonText,
@@ -486,7 +416,7 @@ class _ImportSourceSheetBodyState extends State<_ImportSourceSheetBody> {
       return error.message;
     }
     if (error is FormatException) {
-      return '格式不是有效的 Legado JSON (${error.message})';
+      return '书源格式无效 (${error.message})';
     }
     return '$error';
   }
@@ -514,7 +444,7 @@ class _ImportSourceSheetBodyState extends State<_ImportSourceSheetBody> {
       if (count == 0) {
         setState(() {
           _importing = false;
-          _errorText = '未识别到有效 bookSourceUrl';
+          _errorText = '未识别到有效书源';
         });
         return;
       }
@@ -562,41 +492,16 @@ class _ImportSourceSheetBodyState extends State<_ImportSourceSheetBody> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(
-          '支持粘贴书源直链 (http/https/legado)、标准 Legado JSON、轻悦时光 (.html) 脚本书源，或选择本地 JSON / HTML 文件。',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 12),
-        FloatingCard(
-          elevated: false,
-          backgroundColor: tokens.cardSurfaceSubtle,
-          padding: const EdgeInsets.all(12),
-          borderRadius: 14,
-          child: TextField(
-            controller: _textController,
-            maxLines: 6,
-            minLines: 4,
-            decoration: InputDecoration(
-              hintText:
-                  'https://.../shuyuan.json\n或 [{"bookSourceUrl": "https://...", "bookSourceName": "..."}]\n或直接粘贴轻悦时光 <!DOCTYPE html> 书源',
-              hintStyle: TextStyle(
-                color: tokens.inkMuted,
-                fontSize: 12,
-              ),
-              border: InputBorder.none,
-              isDense: true,
-            ),
-            style: TextStyle(
-              color: tokens.inkPrimary,
-              fontSize: 12.5,
-            ),
-          ),
+        FloatingInput(
+          controller: _textController,
+          hint: '支持阅读，轻悦时光书源',
+          maxLines: 6,
+          minLines: 4,
+          literal: true,
         ),
         if (_errorText != null) ...<Widget>[
           const SizedBox(height: 8),

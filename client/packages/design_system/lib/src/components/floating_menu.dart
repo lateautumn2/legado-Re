@@ -34,18 +34,25 @@ Future<T?> showFloatingMenu<T>({
     return Future<T?>.value();
   }
 
-  final overlayObject =
-      Navigator.of(context, rootNavigator: true).context.findRenderObject();
+  final overlayObject = Navigator.of(
+    context,
+    rootNavigator: true,
+  ).context.findRenderObject();
   final ancestor = overlayObject is RenderBox ? overlayObject : null;
   final origin = anchorObject.localToGlobal(Offset.zero, ancestor: ancestor);
   final anchorRect = origin & anchorObject.size;
 
+  final reduceMotion =
+      (MediaQuery.disableAnimationsOf(context) ||
+      MediaQuery.reduceMotionOf(context));
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: '关闭菜单',
     barrierColor: Colors.black.withValues(alpha: 0.08),
-    transitionDuration: const Duration(milliseconds: 160),
+    transitionDuration: reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 175),
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
       final tokens = dialogContext.tokens;
       final mediaSize = MediaQuery.sizeOf(dialogContext);
@@ -53,8 +60,10 @@ Future<T?> showFloatingMenu<T>({
       const margin = 12.0;
       const verticalGap = 6.0;
 
-      final availableWidth =
-          (mediaSize.width - margin * 2).clamp(120.0, double.infinity);
+      final availableWidth = (mediaSize.width - margin * 2).clamp(
+        120.0,
+        double.infinity,
+      );
       final effectiveMaxWidth = maxWidth.clamp(120.0, availableWidth);
       final effectiveMinWidth = minWidth.clamp(100.0, effectiveMaxWidth);
       final maxMenuHeight = mediaSize.height * 0.48;
@@ -65,27 +74,41 @@ Future<T?> showFloatingMenu<T>({
       final topBound = safePadding.top + margin;
       final spaceBelow = bottomBound - anchorRect.bottom - verticalGap;
       final spaceAbove = anchorRect.top - verticalGap - topBound;
-      final showAbove =
-          spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+      final showAbove = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
 
       final rightPos = alignRight
-          ? (mediaSize.width - anchorRect.right)
-              .clamp(margin, mediaSize.width - effectiveMinWidth - margin)
+          ? (mediaSize.width - anchorRect.right).clamp(
+              margin,
+              mediaSize.width - effectiveMinWidth - margin,
+            )
           : null;
       final leftPos = alignRight
           ? null
-          : anchorRect.left
-              .clamp(margin, mediaSize.width - effectiveMinWidth - margin);
+          : anchorRect.left.clamp(
+              margin,
+              mediaSize.width - effectiveMinWidth - margin,
+            );
 
       final topPos = showAbove
           ? null
-          : (anchorRect.bottom + verticalGap)
-              .clamp(topBound, bottomBound - 48.0);
+          : (anchorRect.bottom + verticalGap).clamp(
+              topBound,
+              bottomBound - 48.0,
+            );
       final bottomPos = showAbove
-          ? (mediaSize.height - anchorRect.top + verticalGap)
-              .clamp(margin, mediaSize.height - topBound - 48.0)
+          ? (mediaSize.height - anchorRect.top + verticalGap).clamp(
+              margin,
+              mediaSize.height - topBound - 48.0,
+            )
           : null;
 
+      final scale = animation.drive(
+        Tween<double>(
+          begin: 0.96,
+          end: 1.0,
+        ).chain(CurveTween(curve: Curves.easeOutCubic)),
+      );
+      final alignment = Alignment(alignRight ? 1 : -1, showAbove ? 1 : -1);
       return Stack(
         children: <Widget>[
           Positioned(
@@ -96,106 +119,117 @@ Future<T?> showFloatingMenu<T>({
             child: SafeArea(
               top: false,
               bottom: false,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minWidth: effectiveMinWidth,
-                  maxWidth: effectiveMaxWidth,
-                  maxHeight: maxMenuHeight,
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: tokens.cardSurface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: tokens.hairlineBorder,
-                      width: tokens.hairlineWidth,
-                    ),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: tokens.shadowColor,
-                        blurRadius: 24,
-                        spreadRadius: -4,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
+              child: ScaleTransition(
+                scale: reduceMotion ? const AlwaysStoppedAnimation(1.0) : scale,
+                alignment: alignment,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: effectiveMinWidth,
+                    maxWidth: effectiveMaxWidth,
+                    maxHeight: maxMenuHeight,
                   ),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    borderRadius: BorderRadius.circular(16),
-                    clipBehavior: Clip.antiAlias,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: List<Widget>.generate(items.length, (index) {
-                          final item = items[index];
-                          final fgColor = item.destructive
-                              ? Theme.of(dialogContext).colorScheme.error
-                              : (item.selected
-                                  ? tokens.accent
-                                  : tokens.inkPrimary);
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              if (index > 0)
-                                const HairlineDivider(indent: 14, endIndent: 14),
-                              InkWell(
-                                onTap: () => Navigator.of(dialogContext)
-                                    .pop(item.value),
-                                splashColor: tokens.accentSoft,
-                                highlightColor:
-                                    tokens.accentSoft.withValues(alpha: 0.4),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 11,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: tokens.cardSurface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: tokens.hairlineBorder,
+                        width: tokens.hairlineWidth,
+                      ),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: tokens.shadowColor,
+                          blurRadius: 24,
+                          spreadRadius: -4,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      borderRadius: BorderRadius.circular(16),
+                      clipBehavior: Clip.antiAlias,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: List<Widget>.generate(items.length, (
+                            index,
+                          ) {
+                            final item = items[index];
+                            final fgColor = item.destructive
+                                ? Theme.of(dialogContext).colorScheme.error
+                                : (item.selected
+                                      ? tokens.accent
+                                      : tokens.inkPrimary);
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                if (index > 0)
+                                  const HairlineDivider(
+                                    indent: 14,
+                                    endIndent: 14,
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      if (item.icon != null) ...<Widget>[
-                                        Icon(
-                                          item.icon,
-                                          size: 18,
-                                          color: item.destructive
-                                              ? fgColor
-                                              : (item.selected
-                                                  ? tokens.accent
-                                                  : tokens.inkSecondary),
-                                        ),
-                                        const SizedBox(width: 10),
-                                      ],
-                                      Expanded(
-                                        child: Text(
-                                          item.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: fgColor,
-                                            fontSize: 13.5,
-                                            fontWeight: item.selected
-                                                ? FontWeight.w600
-                                                : FontWeight.w500,
+                                InkWell(
+                                  onTap: () => Navigator.of(
+                                    dialogContext,
+                                  ).pop(item.value),
+                                  splashColor: tokens.accentSoft,
+                                  highlightColor: tokens.accentSoft.withValues(
+                                    alpha: 0.4,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 11,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        if (item.icon != null) ...<Widget>[
+                                          Icon(
+                                            item.icon,
+                                            size: 18,
+                                            color: item.destructive
+                                                ? fgColor
+                                                : (item.selected
+                                                      ? tokens.accent
+                                                      : tokens.inkSecondary),
+                                          ),
+                                          const SizedBox(width: 10),
+                                        ],
+                                        Expanded(
+                                          child: Text(
+                                            item.label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: fgColor,
+                                              fontSize: 13.5,
+                                              fontWeight: item.selected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      if (item.selected) ...<Widget>[
-                                        const SizedBox(width: 8),
-                                        Icon(
-                                          Icons.check_rounded,
-                                          size: 16,
-                                          color: tokens.accent,
-                                        ),
+                                        if (item.selected) ...<Widget>[
+                                          const SizedBox(width: 8),
+                                          Icon(
+                                            Icons.check_rounded,
+                                            size: 16,
+                                            color: tokens.accent,
+                                          ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          );
-                        }),
+                              ],
+                            );
+                          }),
+                        ),
                       ),
                     ),
                   ),
@@ -206,21 +240,12 @@ Future<T?> showFloatingMenu<T>({
         ],
       );
     },
-    transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
-      final alignRight = anchorRect.center.dx >=
-          MediaQuery.sizeOf(context).width * 0.5;
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          alignment: alignRight ? Alignment.topRight : Alignment.topLeft,
-          child: child,
-        ),
-      );
-    },
+    transitionBuilder: (context, animation, secondaryAnimation, child) =>
+        reduceMotion
+        ? child
+        : FadeTransition(
+            opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+            child: child,
+          ),
   );
 }

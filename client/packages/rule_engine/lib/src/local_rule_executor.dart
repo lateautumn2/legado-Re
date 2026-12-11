@@ -433,8 +433,9 @@ class LocalRuleExecutor implements SourceExecutor {
     String? keyword,
     int page = 1,
   }) async {
-    final prepared = LegadoJsRuntime.containsJs(templateUrl) ||
-            _hasDynamicJsTemplate(templateUrl)
+    final hasDynamicUrl = LegadoJsRuntime.containsJs(templateUrl) ||
+        _hasDynamicJsTemplate(templateUrl);
+    final prepared = hasDynamicUrl
         ? await _jsRuntime.resolveJsPlaceholders(
             template: templateUrl,
             source: source,
@@ -449,6 +450,11 @@ class LocalRuleExecutor implements SourceExecutor {
       keyword: keyword,
       page: page,
       sourceHeaderJson: headerJson,
+      coalescingScope: hasDynamicUrl ||
+              LegadoJsRuntime.containsJs(source.header ?? '') ||
+              _hasDynamicJsTemplate(source.header ?? '')
+          ? null
+          : jsonEncode([source.url, source.variable]),
     );
   }
 

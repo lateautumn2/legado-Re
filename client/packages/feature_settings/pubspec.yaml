@@ -1,4 +1,4 @@
-﻿name: feature_settings
+name: feature_settings
 description: Streamlined 4-card settings screen replacing legacy fragmented config pages.
 version: 0.1.0
 publish_to: none

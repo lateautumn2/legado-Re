@@ -244,13 +244,13 @@ class _ReplaceRuleEditBodyState extends State<_ReplaceRuleEditBody> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _FieldBox(controller: _nameController, hint: '规则名称 (例如: 过滤求收藏)'),
+        FloatingInput(controller: _nameController, hint: '规则名称 (例如: 过滤求收藏)'),
         const SizedBox(height: 10),
-        _FieldBox(controller: _patternController, hint: '匹配表达式'),
+        FloatingInput(controller: _patternController, hint: '匹配表达式'),
         const SizedBox(height: 10),
-        _FieldBox(controller: _replacementController, hint: '替换为 (留空则删除)'),
+        FloatingInput(controller: _replacementController, hint: '替换为 (留空则删除)'),
         const SizedBox(height: 10),
-        _FieldBox(controller: _scopeController, hint: '作用域书名/源 URL (可选)'),
+        FloatingInput(controller: _scopeController, hint: '作用域书名/源 URL (可选)'),
         const SizedBox(height: 8),
         MinimalSettingRow(
           title: '启用正则表达式',
@@ -282,34 +282,6 @@ class _ReplaceRuleEditBodyState extends State<_ReplaceRuleEditBody> {
         ),
         SizedBox(height: tokens.hairlineWidth),
       ],
-    );
-  }
-}
-
-class _FieldBox extends StatelessWidget {
-  const _FieldBox({required this.controller, required this.hint});
-
-  final TextEditingController controller;
-  final String hint;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return FloatingCard(
-      elevated: false,
-      backgroundColor: tokens.cardSurfaceSubtle,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      borderRadius: 12,
-      child: TextField(
-        controller: controller,
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: TextStyle(color: tokens.inkMuted, fontSize: 12.5),
-          border: InputBorder.none,
-          isDense: true,
-        ),
-        style: TextStyle(color: tokens.inkPrimary, fontSize: 13),
-      ),
     );
   }
 }

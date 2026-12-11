@@ -1,10 +1,11 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_reader/src/chinese_converter.dart';
+import 'package:feature_reader/src/reader_dictionary_sheet.dart';
 import 'package:feature_reader/src/reader_overlays.dart';
 import 'package:feature_reader/src/reader_platform_controller.dart';
 import 'package:feature_reader/src/reader_sheets.dart';
@@ -48,6 +49,8 @@ class ReaderScreen extends StatefulWidget {
     required this.accentPreset,
     required this.onUpdateReaderSettings,
     required this.onSelectThemePreset,
+    this.initialChapterIndex,
+    this.initialHighlight,
     this.matchedSource,
     this.sourceHeaders = const <String, String>{},
     this.bookmarks = const <Bookmark>[],
@@ -68,26 +71,12 @@ class ReaderScreen extends StatefulWidget {
     this.onResolveLoginUi,
     this.onResolveLoginWebUrl,
     this.onExecuteLoginAction,
-    this.dictRules = defaultDictRules,
+    this.dictRules = DictionaryRule.defaults,
+    this.onLookupDictionary,
+    this.onManageDictionaries,
     this.aiSheetBuilder,
     this.ttsOverlayBuilder,
   });
-
-  static const List<({String name, String urlTemplate})> defaultDictRules =
-      <({String name, String urlTemplate})>[
-    (
-      name: '汉典词典 (ZDIC)',
-      urlTemplate: 'https://www.zdic.net/hans/{{key}}',
-    ),
-    (
-      name: '百度汉语',
-      urlTemplate: 'https://hanyu.baidu.com/s?wd={{key}}',
-    ),
-    (
-      name: '海词词典 (Dict.cn)',
-      urlTemplate: 'https://dict.cn/{{key}}',
-    ),
-  ];
 
   final Book book;
   final List<BookChapter> chapters;
@@ -98,6 +87,8 @@ class ReaderScreen extends StatefulWidget {
   final AccentPreset accentPreset;
   final ValueChanged<ReaderSettings> onUpdateReaderSettings;
   final ValueChanged<ThemePreset> onSelectThemePreset;
+  final int? initialChapterIndex;
+  final ReadingHighlight? initialHighlight;
   final BookSource? matchedSource;
   final Map<String, String> sourceHeaders;
   final List<Bookmark> bookmarks;
@@ -108,7 +99,7 @@ class ReaderScreen extends StatefulWidget {
   final FutureOr<void> Function(String highlightId)? onRemoveHighlight;
   final ReaderProgressCallback? onProgressChanged;
   final Future<List<ReaderSearchMatch>> Function(String query)? onSearchInBook;
-  final VoidCallback? onOpenChangeSource;
+  final Future<void> Function()? onOpenChangeSource;
   final Future<void> Function()? onOpenBookInfo;
   final Future<void> Function()? onOpenReplaceRules;
   final Future<void> Function(ReplaceRule rule)? onAddReplaceRule;
@@ -131,7 +122,9 @@ class ReaderScreen extends StatefulWidget {
     String action,
     Map<String, String> formValues,
   )? onExecuteLoginAction;
-  final List<({String name, String urlTemplate})> dictRules;
+  final List<DictionaryRule> dictRules;
+  final Future<String> Function(DictionaryRule rule, String word)? onLookupDictionary;
+  final VoidCallback? onManageDictionaries;
   final Widget Function(BuildContext context, ReaderAiContext aiContext)?
       aiSheetBuilder;
   final ReaderTtsOverlayBuilder? ttsOverlayBuilder;
@@ -173,7 +166,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
   int _lastPaginatedContentVersion = -1;
 
   Timer? _autoTurnTimer;
-  int _autoTurnSeconds = 0;
+  Ticker? _autoTurnTicker;
+  final ValueNotifier<double> _autoTurnSweepProgress = ValueNotifier(0.0);
+  bool _isAutoTurnActive = false;
+  int get _autoTurnSeconds => widget.readerSettings.effectiveAutoTurnSeconds;
+  int? _autoTurnSweepCommitRevision;
+  int _sweepPageRevision = -1;
+  Duration _sweepLastTick = Duration.zero;
+  Duration _sweepElapsed = Duration.zero;
+
+  bool get _usesAutoTurnSweep =>
+      widget.readerSettings.autoTurnMode == ReaderAutoTurnMode.sweep &&
+      widget.readerSettings.pageTurnMode != PageTurnMode.scroll;
 
   late ThemePreset _lastLightThemePreset;
 
@@ -185,6 +189,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   ReaderSelectionInfo? _activeSelection;
   int _clearSelectionNonce = 0;
+  ReadingHighlight? _highlightAfterPagination;
   String? _flashingHighlightId;
   Timer? _flashTimer;
 
@@ -197,12 +202,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _lastLightThemePreset = widget.themePreset == ThemePreset.warmPaper
         ? ThemePreset.warmPaper
         : ThemePreset.paperLight;
-    _chapterIndex = _clampChapterIndex(widget.book.currentChapterIndex);
-    _pageIndex = widget.book.currentPageIndex < 0
-        ? 0
-        : widget.book.currentPageIndex;
+    final highlight = widget.initialHighlight;
+    final requestedChapter = highlight?.chapterIndex ?? widget.initialChapterIndex;
+    final targetChapter = requestedChapter != null &&
+            requestedChapter >= 0 &&
+            requestedChapter < widget.chapters.length
+        ? requestedChapter
+        : null;
+    _chapterIndex = _clampChapterIndex(targetChapter ?? widget.book.currentChapterIndex);
+    _pageIndex = targetChapter != null ? 0 : math.max(0, widget.book.currentPageIndex);
     _syncPlatformCapabilities();
-    unawaited(_loadChapter(_chapterIndex, initialPageIndex: _pageIndex));
+    unawaited(_loadChapter(
+      _chapterIndex,
+      initialPageIndex: _pageIndex,
+      highlightToLocate: targetChapter == null ? null : highlight,
+    ));
   }
 
   bool _chaptersStructureEquals(List<BookChapter> a, List<BookChapter> b) {
@@ -231,6 +245,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
     final bookIdentityChanged = oldWidget.book.id != widget.book.id ||
         oldWidget.book.sourceUrl != widget.book.sourceUrl ||
+        oldWidget.book.bookUrl != widget.book.bookUrl ||
         oldWidget.book.originUrl != widget.book.originUrl ||
         !_chaptersStructureEquals(oldWidget.chapters, widget.chapters);
 
@@ -246,12 +261,22 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
     if (oldWidget.readerSettings != widget.readerSettings) {
       _syncPlatformCapabilities();
+      if (_isAutoTurnActive &&
+          (oldWidget.readerSettings.effectiveAutoTurnSeconds != _autoTurnSeconds ||
+              oldWidget.readerSettings.autoTurnMode !=
+              widget.readerSettings.autoTurnMode ||
+              oldWidget.readerSettings.pageTurnMode !=
+                  widget.readerSettings.pageTurnMode)) {
+        _restartAutoTurnClock();
+      }
     }
   }
 
   @override
   void dispose() {
     _autoTurnTimer?.cancel();
+    _autoTurnTicker?.dispose();
+    _autoTurnSweepProgress.dispose();
     _flashTimer?.cancel();
     _platformController.dispose();
     super.dispose();
@@ -261,9 +286,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     unawaited(
       _platformController.setHideStatusBar(widget.readerSettings.hideStatusBar),
     );
-    unawaited(
-      _platformController.setKeepScreenOn(widget.readerSettings.keepScreenOn),
-    );
+    _platformController.setScreenWakeMode(widget.readerSettings.screenWakeMode);
     final allowVolumeKeys = widget.readerSettings.volumeKeyPageTurn &&
         !_isScreenLocked &&
         !_isModalSheetOpen &&
@@ -279,6 +302,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         !widget.readerSettings.volumeKeyPageTurn) {
       return;
     }
+    _platformController.noteReaderInteraction();
     final width = _lastViewportSize?.width ?? MediaQuery.sizeOf(context).width;
     if (direction < 0) {
       _previousPage(width);
@@ -310,33 +334,93 @@ class _ReaderScreenState extends State<ReaderScreen> {
       );
   }
 
-  void _setAutoTurnSeconds(int seconds) {
+  void _setAutoTurnActive(bool active) {
+    if (_isAutoTurnActive == active) return;
+    setState(() => _isAutoTurnActive = active);
+    _restartAutoTurnClock();
+  }
+
+  void _restartAutoTurnClock() {
     _autoTurnTimer?.cancel();
     _autoTurnTimer = null;
-    setState(() => _autoTurnSeconds = seconds);
-    if (seconds <= 0) {
+    _autoTurnTicker?.dispose();
+    _autoTurnTicker = null;
+    _sweepLastTick = Duration.zero;
+    _resetAutoTurnSweep();
+    if (!_isAutoTurnActive) {
       return;
     }
-    _autoTurnTimer = Timer.periodic(Duration(seconds: seconds), (_) {
-      if (!mounted ||
-          _loadingChapter ||
-          _loadError != null ||
-          _refreshingChapter ||
-          _showOverlay ||
-          _isScreenLocked ||
-          _isModalSheetOpen ||
-          _activeSelection != null) {
-        return;
-      }
-      final width = _lastViewportSize?.width ?? MediaQuery.sizeOf(context).width;
-      final atEnd = _isAtEndOfBook(width);
-      if (atEnd) {
-        _setAutoTurnSeconds(0);
-        _showToast('已读至全书末尾');
-        return;
-      }
-      _nextPage(width);
-    });
+    if (_usesAutoTurnSweep) {
+      _autoTurnTicker = Ticker(_tickAutoTurnSweep)..start();
+    } else {
+      _autoTurnTimer = Timer.periodic(Duration(seconds: _autoTurnSeconds), (_) {
+        if (_canAutoTurn) {
+          _advanceAutoTurn();
+        }
+      });
+    }
+  }
+
+  void _resetAutoTurnSweep() {
+    _sweepPageRevision = _pageRevision;
+    _sweepElapsed = Duration.zero;
+    _autoTurnSweepProgress.value = 0;
+  }
+
+  final Set<int> _readerPointers = <int>{};
+
+  bool get _canAutoTurn {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return mounted &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
+        ModalRoute.isCurrentOf(context) != false &&
+        !_loadingChapter &&
+        _loadError == null &&
+        !_refreshingChapter &&
+        !_showOverlay &&
+        !_isScreenLocked &&
+        !_isModalSheetOpen &&
+        _readerPointers.isEmpty &&
+        _activeSelection == null;
+  }
+
+  void _tickAutoTurnSweep(Duration elapsed) {
+    final tickDelta = elapsed - _sweepLastTick;
+    _sweepLastTick = elapsed;
+    if (_sweepPageRevision != _pageRevision) {
+      _resetAutoTurnSweep();
+      return;
+    }
+    if (!_canAutoTurn) {
+      return;
+    }
+    // Some platforms suspend all frames in the background. Don't catch up
+    // those missing frames as soon as the reader becomes visible again.
+    if (tickDelta > const Duration(milliseconds: 250)) {
+      return;
+    }
+    _sweepElapsed += tickDelta;
+    final interval = Duration(seconds: _autoTurnSeconds);
+    if (_sweepElapsed >= interval) {
+      _advanceAutoTurn(swept: true);
+      _resetAutoTurnSweep();
+      return;
+    }
+    _autoTurnSweepProgress.value =
+        _sweepElapsed.inMicroseconds / interval.inMicroseconds;
+  }
+
+  void _advanceAutoTurn({bool swept = false}) {
+    final width = _lastViewportSize?.width ?? MediaQuery.sizeOf(context).width;
+    if (_isAtEndOfBook(width)) {
+      _setAutoTurnActive(false);
+      _showToast('已读至全书末尾');
+      return;
+    }
+    if (swept) {
+      _autoTurnSweepCommitRevision = _pageRevision + 1;
+    }
+    _nextPage(width);
   }
 
   bool _isAtEndOfBook(double viewportWidth) {
@@ -423,6 +507,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     bool allowAutoVerify = true,
   }) async {
     final token = ++_loadToken;
+    _highlightAfterPagination = null;
     _loadError = null;
     _retryFailedLoad = null;
     _challengeUrl = null;
@@ -582,13 +667,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
         }
       } else {
         _pageIndex = initialPageIndex;
+        _highlightAfterPagination = highlightToLocate;
       }
     });
 
     if (highlightToLocate != null) {
       _triggerFlashHighlight(highlightToLocate.id);
     }
-    _emitProgress();
+    if (_highlightAfterPagination == null) _emitProgress();
   }
 
   Future<void> _refreshCurrentChapter({bool allowAutoVerify = true}) async {
@@ -748,6 +834,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
             (sizeChanged || settingsChanged || contentChanged) && !chapterChanged,
       );
     }
+    final highlight = _highlightAfterPagination;
+    if (highlight != null) {
+      _highlightAfterPagination = null;
+      final range = TextPaginator.resolveHighlightRange(
+        normalizedBodyText: _normalizedChapterBody,
+        highlight: highlight,
+      );
+      if (range != null) {
+        _pageIndex = TextPaginator.findPageIndexForOffset(_pages, range.start);
+      }
+      final token = _loadToken;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && token == _loadToken) _emitProgress();
+      });
+    }
   }
 
   int _pageStep(double width) {
@@ -839,8 +940,22 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return null;
   }
 
-  Future<bool> _toggleCurrentBookmark() async {
+  bool _bookmarkMutationPending = false;
+
+  Future<bool> _toggleCurrentBookmark() => _updateCurrentBookmark();
+
+  Future<bool> _updateCurrentBookmark({bool addOnly = false}) async {
     final existing = _currentChapterBookmark;
+    if (_bookmarkMutationPending) return existing != null;
+    if (addOnly && existing != null) {
+      _showToast('当前章已有书签');
+      return true;
+    }
+    if (existing == null && widget.onAddBookmark == null ||
+        existing != null && widget.onRemoveBookmark == null) {
+      return existing != null;
+    }
+    _bookmarkMutationPending = true;
     try {
       if (existing != null) {
         await widget.onRemoveBookmark?.call(existing.id);
@@ -876,7 +991,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
     } catch (_) {
       _showToast('书签操作失败');
       return existing != null;
+    } finally {
+      _bookmarkMutationPending = false;
     }
+  }
+
+  void _addSwipeBookmark() {
+    if (_showOverlay || _isModalSheetOpen || _loadingChapter ||
+        _refreshingChapter || _isScreenLocked || _loadError != null) {
+      return;
+    }
+    unawaited(_updateCurrentBookmark(addOnly: true));
   }
 
   void _clearSelection() {
@@ -908,7 +1033,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _showToast('本地书籍不支持换源');
       return;
     }
-    widget.onOpenChangeSource!();
+    unawaited(_runModalSheet(widget.onOpenChangeSource!));
   }
 
   Future<void> _handleOpenBookInfo() async {
@@ -1111,16 +1236,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _toggleAutoTurnFromDock() {
-    if (_autoTurnSeconds > 0) {
-      _setAutoTurnSeconds(0);
+    if (_isAutoTurnActive) {
+      _setAutoTurnActive(false);
       _showToast('已停止自动翻页');
       return;
     }
-    final sec = widget.readerSettings.autoTurnSeconds > 0
-        ? widget.readerSettings.autoTurnSeconds
-        : 5;
-    _setAutoTurnSeconds(sec);
-    _showToast('已开启自动翻页 ($sec秒)，点击停止或前往设置调速');
+    _setAutoTurnActive(true);
+    _showToast('已开启自动翻页 ($_autoTurnSeconds秒)，点击停止或前往设置调速');
   }
 
   void _openMoreSheet() {
@@ -1267,7 +1389,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
         () => showReaderSettingsSheet(
           context: context,
           initialSettings: widget.readerSettings,
-          activeAutoTurnSeconds: _autoTurnSeconds,
           onUpdateSettings: (next) {
             final prevVol = widget.readerSettings.volumeKeyPageTurn;
             widget.onUpdateReaderSettings(next);
@@ -1277,7 +1398,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
               _showToast('音量键翻页仅在移动端生效');
             }
           },
-          onSetAutoTurnSeconds: _setAutoTurnSeconds,
           onLockScreen: () {
             _clearSelection();
             setState(() {
@@ -1379,52 +1499,41 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _showToast('未选中可查询词句');
       return;
     }
-    if (word.length > 50) {
-      word = word.substring(0, 50);
+    if (word.runes.length > 50) {
+      word = String.fromCharCodes(word.runes.take(50));
       _showToast('已截取前 50 字查询词典');
     }
 
-    final rules = widget.dictRules.isNotEmpty
-        ? widget.dictRules
-        : ReaderScreen.defaultDictRules;
-    final encoded = Uri.encodeComponent(word);
-    final primaryUrl = rules.first.urlTemplate.replaceAll('{{key}}', encoded);
-
-    if (widget.onOpenBrowserUrl != null) {
-      unawaited(
-        widget.onOpenBrowserUrl!(
-          primaryUrl,
-          title: '词典释义 · $word',
-        ),
-      );
-      return;
-    }
-
+    final rules = widget.dictRules.where(
+      (rule) => rule.enabled && rule.isSupported &&
+          (rule.showRule.isNotEmpty || rule.browserUrl(word) != null),
+    ).toList(growable: false);
+    final browser = widget.onOpenBrowserUrl;
     unawaited(
-      _runModalSheet(
-        () => showFloatingSheet<void>(
+      _runModalSheet(() async {
+        final manage = await showFloatingSheet<bool>(
           context: context,
-          title: '词典查询 · $word',
-          builder: (sheetContext) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: rules.map((rule) {
-              final resolved = rule.urlTemplate.replaceAll('{{key}}', encoded);
-              return MinimalSettingRow(
-                icon: Icons.menu_book_outlined,
-                title: rule.name,
-                subtitle: resolved,
-                onTap: () async {
-                  await Clipboard.setData(ClipboardData(text: resolved));
-                  if (sheetContext.mounted) {
-                    Navigator.of(sheetContext).pop();
-                  }
-                  _showToast('已复制词典链接');
-                },
-              );
-            }).toList(growable: false),
+          title: '字典查询',
+          builder: (sheetContext) => ReaderDictionaryBody(
+            word: word,
+            rules: rules,
+            onLookup: widget.onLookupDictionary,
+            onOpen: browser == null
+                ? null
+                : (url) async {
+                    try {
+                      await browser(url.toString(), title: '词典释义');
+                    } catch (_) {
+                      if (mounted) _showToast('无法打开查询网页');
+                    }
+                  },
+            onManage: widget.onManageDictionaries == null
+                ? null
+                : () => Navigator.of(sheetContext).pop(true),
           ),
-        ),
-      ),
+        );
+        if (mounted && manage == true) widget.onManageDictionaries?.call();
+      }),
     );
   }
 
@@ -1552,6 +1661,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  Widget _observeReaderActivity(Widget child) => Listener(
+        onPointerDown: (event) {
+          _readerPointers.add(event.pointer);
+          _platformController.noteReaderInteraction();
+        },
+        onPointerUp: (event) {
+          _readerPointers.remove(event.pointer);
+          _platformController.noteReaderInteraction();
+        },
+        onPointerCancel: (event) => _readerPointers.remove(event.pointer),
+        onPointerSignal: (_) => _platformController.noteReaderInteraction(),
+        child: child,
+      );
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
@@ -1569,7 +1692,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
     return Scaffold(
       backgroundColor: tokens.canvasBg,
-      body: LayoutBuilder(
+      body: _observeReaderActivity(LayoutBuilder(
         builder: (context, constraints) {
           final viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
           final safeInsets = MediaQuery.paddingOf(context);
@@ -1594,6 +1717,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 chapterIndex: _chapterIndex,
                 turnDirection: _turnDirection,
                 pageRevision: _pageRevision,
+                autoTurnSweepProgress: _isAutoTurnActive && _usesAutoTurnSweep
+                    ? _autoTurnSweepProgress
+                    : null,
+                autoTurnSweepCommitRevision: _autoTurnSweepCommitRevision,
                 isLoadingChapter: _loadingChapter,
                 isLocked: _isScreenLocked,
                 chapterTitle: _displayChapterTitle,
@@ -1603,6 +1730,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 progressLabel:
                     '${(_computedProgress * 100).toStringAsFixed(1)}%',
                 isBookmarked: _currentChapterBookmark != null,
+                totalChapters: totalChapters,
+                onSwipeDownBookmark:
+                    widget.onAddBookmark == null ? null : _addSwipeBookmark,
                 hasPreviousPage: hasPrevPage,
                 hasNextPage: hasNextPage,
                 previewPreviousChapterTitle: prevChapterTitle,
@@ -1735,7 +1865,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   bottom: (_showTtsBar ? 226.0 : 162.0) + bottomSafeInset,
                   child: ReaderRightEdgeDock(
                     isTtsActive: _showTtsBar,
-                    isAutoTurnActive: _autoTurnSeconds > 0,
+                    isAutoTurnActive: _isAutoTurnActive,
                     autoTurnSeconds: _autoTurnSeconds,
                     isDarkTheme: isDarkTheme,
                     onToggleTts: () {
@@ -1907,7 +2037,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
             ],
           );
         },
-      ),
+      )),
     );
   }
 }

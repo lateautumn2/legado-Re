@@ -1,4 +1,4 @@
-﻿import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +14,14 @@ Future<T?> showFloatingSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
+    sheetAnimationStyle:
+        (MediaQuery.disableAnimationsOf(context) ||
+            MediaQuery.reduceMotionOf(context))
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: Duration(milliseconds: 290),
+            reverseDuration: Duration(milliseconds: 220),
+          ),
     backgroundColor: Colors.transparent,
     elevation: 0,
     barrierColor: Colors.black.withValues(alpha: 0.28),
@@ -85,7 +93,8 @@ Future<T?> showFloatingSheet<T>({
                     ],
                     Flexible(
                       child: SingleChildScrollView(
-                        padding: contentPadding ??
+                        padding:
+                            contentPadding ??
                             const EdgeInsets.fromLTRB(20, 16, 20, 20),
                         child: builder(sheetContext),
                       ),

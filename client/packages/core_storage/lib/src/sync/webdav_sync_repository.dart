@@ -8,6 +8,7 @@ import 'package:core_storage/src/sqlite/sqlite_book_group_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_book_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_book_source_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_bookmark_repository.dart';
+import 'package:core_storage/src/sqlite/sqlite_chapter_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_reading_highlight_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_replace_rule_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_settings_repository.dart';
@@ -18,10 +19,12 @@ class WebDavSyncRepository implements SyncRepository {
     required HttpClientPort httpClient,
     required AppSettings Function() readSettings,
     Future<void> Function(AppSettings settings)? onSettingsRestored,
-  })  : _db = database,
-        _httpClient = httpClient,
-        _readSettings = readSettings,
-        _onSettingsRestored = onSettingsRestored;
+    Future<void> Function()? onDataRestored,
+  }) : _db = database,
+       _httpClient = httpClient,
+       _readSettings = readSettings,
+       _onSettingsRestored = onSettingsRestored,
+       _onDataRestored = onDataRestored;
 
   static const String backupFileName = 'legado_flutter_backup.json';
 
@@ -29,6 +32,14 @@ class WebDavSyncRepository implements SyncRepository {
   final HttpClientPort _httpClient;
   final AppSettings Function() _readSettings;
   final Future<void> Function(AppSettings settings)? _onSettingsRestored;
+  final Future<void> Function()? _onDataRestored;
+  Future<void> _pendingSync = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final result = _pendingSync.then((_) => action());
+    _pendingSync = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   String _normalizeFolderUrl(String raw) {
     var trimmed = raw.trim();
@@ -51,25 +62,25 @@ class WebDavSyncRepository implements SyncRepository {
 
   Future<bool> testConnection() async {
     final settings = _readSettings();
-    final base = _normalizeFolderUrl(settings.webDavUrl);
-    if (base.isEmpty) {
-      throw ArgumentError('请先填写 WebDAV 服务器地址');
-    }
+    final base = _requiredBase(settings);
     final response = await _httpClient.send(
       NetworkRequest(
         url: '$base/',
         method: 'PROPFIND',
-        headers: <String, String>{
-          ..._authHeaders(settings),
-          'Depth': '0',
-        },
+        headers: <String, String>{..._authHeaders(settings), 'Depth': '0'},
         timeout: const Duration(seconds: 20),
+        followRedirects: false,
       ),
     );
     return response.statusCode == 200 || response.statusCode == 207;
   }
 
-  Future<String> exportLocalBackupJson() async {
+  Future<String> exportLocalBackupJson() async =>
+      const JsonEncoder.withIndent('  ').convert(await _exportSnapshot());
+
+  Future<Map<String, Object?>> _exportSnapshot({
+    bool includeLocalChapters = false,
+  }) async {
     final bookRepo = SqliteBookRepository(_db);
     final groupRepo = SqliteBookGroupRepository(_db);
     final sourceRepo = SqliteBookSourceRepository(_db);
@@ -101,17 +112,37 @@ class WebDavSyncRepository implements SyncRepository {
       'version': 1,
       'exportedAtEpochMs': DateTime.now().millisecondsSinceEpoch,
       'books': books.map(_bookToJson).toList(growable: false),
+      if (includeLocalChapters)
+        'localChapters': _db.raw
+            .select('''SELECT c.* FROM book_chapters c
+             JOIN books b ON c.book_id = b.id
+             WHERE b.is_local = 1 ORDER BY c.book_id, c.chapter_index;''')
+            .map((row) {
+              final data = Map<String, Object?>.from(row);
+              final content = data['content'];
+              if (content is String) {
+                data['content'] = content.replaceAllMapped(
+                  RegExp(r'\[IMG:[^\]\r\n]+\]'),
+                  (match) => '［图片］'.padRight(match[0]!.length),
+                );
+              }
+              return data;
+            })
+            .toList(growable: false),
       'bookGroups': groups.map(_groupToJson).toList(growable: false),
       'bookSources': sources
-          .map((s) => <String, Object?>{
-                ...s.toLegadoJson(),
-                'executionPolicy': s.executionPolicy.name,
-              })
+          .map(
+            (s) => <String, Object?>{
+              ...s.toLegadoJson(),
+              'executionPolicy': s.executionPolicy.name,
+            },
+          )
           .toList(growable: false),
       'sourceVariables': sourceVars,
       'bookmarks': bookmarks.map(_bookmarkToJson).toList(growable: false),
-      'readingHighlights':
-          highlights.map((h) => h.toJson()).toList(growable: false),
+      'readingHighlights': highlights
+          .map((h) => h.toJson())
+          .toList(growable: false),
       'replaceRules': rules.map(_replaceRuleToJson).toList(growable: false),
       'readRecords': readRecordRows
           .map(
@@ -136,15 +167,24 @@ class WebDavSyncRepository implements SyncRepository {
           .toList(growable: false),
       'settings': settings.toJson(),
     };
-    return const JsonEncoder.withIndent('  ').convert(payload);
+    return payload;
   }
 
-  Future<SyncSnapshotSummary> importLocalBackupJson(String jsonContent) async {
-    final decoded = jsonDecode(jsonContent);
-    if (decoded is! Map) {
-      throw const FormatException('备份 JSON 格式无效：根节点必须是 JSON 对象');
-    }
+  Future<SyncSnapshotSummary> importLocalBackupJson(String jsonContent) =>
+      _restoreSnapshot(_decodeSnapshot(jsonContent));
 
+  Map<String, Object?> _decodeSnapshot(String content) {
+    final snapshot = _asMap(jsonDecode(content));
+    if (snapshot == null) throw const FormatException('备份 JSON 格式无效');
+    return snapshot;
+  }
+
+  Future<SyncSnapshotSummary> _restoreSnapshot(
+    Map<String, Object?> decoded, {
+    bool cloud = false,
+    bool preserveLocalDefinitions = false,
+    bool includeReadingRecord = true,
+  }) async {
     final rawBooks = decoded['books'];
     final rawGroups = decoded['bookGroups'];
     final rawSources = decoded['bookSources'];
@@ -200,25 +240,108 @@ class WebDavSyncRepository implements SyncRepository {
     final replaceRepo = SqliteReplaceRuleRepository(_db);
     final settingsRepo = SqliteSettingsRepository(_db);
 
+    final existingGroups = preserveLocalDefinitions
+        ? (await groupRepo.listGroups()).map((group) => group.id).toSet()
+        : const <String>{};
     for (final group in groups) {
-      await groupRepo.upsertGroup(group);
+      if (!existingGroups.contains(group.id)) {
+        await groupRepo.upsertGroup(group);
+      }
     }
 
     final bookIds = <String>{};
-    for (final book in books) {
+    final chapterRepo = SqliteChapterRepository(_db);
+    final localChapters = <String, List<BookChapter>>{};
+    for (final item in _list(decoded['localChapters'])) {
+      final row = _asMap(item);
+      final id = row?['id'];
+      final bookId = row?['book_id'];
+      final index = row?['chapter_index'];
+      if (row == null ||
+          id is! String ||
+          id.isEmpty ||
+          bookId is! String ||
+          bookId.isEmpty ||
+          index is! int ||
+          index < 0) {
+        continue;
+      }
+      (localChapters[bookId] ??= []).add(
+        BookChapter(
+          id: id,
+          bookId: bookId,
+          index: index,
+          title: row['title'] is String ? row['title']! as String : '',
+          url: 'local://$bookId/$index',
+          startOffset: row['start_offset'] is int
+              ? row['start_offset'] as int?
+              : null,
+          endOffset: row['end_offset'] is int
+              ? row['end_offset'] as int?
+              : null,
+          isVolume: row['is_volume'] == 1,
+          content: row['content'] is String ? row['content'] as String? : null,
+        ),
+      );
+    }
+    for (var book in books) {
+      final existing = cloud ? await bookRepo.getBookById(book.id) : null;
+      if (existing != null && existing.isLocal != book.isLocal) continue;
+      final chapters = localChapters[book.id];
+      if (existing == null &&
+          cloud &&
+          book.isLocal &&
+          (chapters == null || chapters.isEmpty)) {
+        // Old WebDAV snapshots contained no readable local chapters.
+        continue;
+      }
       bookIds.add(book.id);
+      if (existing != null) {
+        if (book.isLocal) {
+          book = book.copyWith(
+            filePath: existing.filePath,
+            originUrl: existing.originUrl,
+            coverUrl: existing.coverUrl,
+          );
+        }
+        if (existing.lastReadAtEpochMs >= book.lastReadAtEpochMs) {
+          book = book.copyWith(
+            currentChapterIndex: existing.currentChapterIndex,
+            currentChapterTitle: existing.currentChapterTitle,
+            currentPageIndex: existing.currentPageIndex,
+            progress: existing.progress,
+            lastReadAtEpochMs: existing.lastReadAtEpochMs,
+          );
+        }
+        if (!includeReadingRecord || existing.readTimeMs > book.readTimeMs) {
+          book = book.copyWith(readTimeMs: existing.readTimeMs);
+        }
+      }
       await bookRepo.upsertBook(book);
+      if (book.isLocal &&
+          chapters != null &&
+          chapters.isNotEmpty &&
+          (await chapterRepo.listChapters(book.id)).isEmpty) {
+        await chapterRepo.replaceChapters(book.id, chapters);
+      }
     }
 
+    final existingSources = preserveLocalDefinitions
+        ? (await sourceRepo.listSources()).map((source) => source.url).toSet()
+        : const <String>{};
     if (sources.isNotEmpty) {
-      await sourceRepo.upsertSources(sources);
+      await sourceRepo.upsertSources(
+        sources
+            .where((source) => !existingSources.contains(source.url))
+            .toList(),
+      );
     }
 
     if (rawSourceVars is Map) {
       for (final entry in rawSourceVars.entries) {
         final key = entry.key?.toString() ?? '';
         final val = entry.value?.toString() ?? '';
-        if (key.isNotEmpty) {
+        if (key.isNotEmpty && !existingSources.contains(key)) {
           await sourceRepo.setSourceVariable(key, val);
         }
       }
@@ -230,12 +353,25 @@ class WebDavSyncRepository implements SyncRepository {
           .map((r) => r['id'] as String)
           .toSet();
       existingBookIds.addAll(bookIds);
+      final localBookmarkIds = preserveLocalDefinitions
+          ? (await bookmarkRepo.listAllBookmarks())
+                .map((bookmark) => bookmark.id)
+                .toSet()
+          : const <String>{};
+      final localHighlightTimes = preserveLocalDefinitions
+          ? {
+              for (final note in await highlightRepo.listAllHighlights())
+                note.id: note.updatedAtEpochMs,
+            }
+          : const <String, int>{};
       if (rawBookmarks is List) {
         for (final item in rawBookmarks) {
           final map = _asMap(item);
           if (map != null) {
             final bm = _bookmarkFromJson(map);
-            if (bm != null && existingBookIds.contains(bm.bookId)) {
+            if (bm != null &&
+                !localBookmarkIds.contains(bm.id) &&
+                existingBookIds.contains(bm.bookId)) {
               await bookmarkRepo.addBookmark(bm);
             }
           }
@@ -246,7 +382,9 @@ class WebDavSyncRepository implements SyncRepository {
           final map = _asMap(item);
           if (map != null) {
             final hl = ReadingHighlight.fromJson(map);
-            if (hl.id.isNotEmpty && existingBookIds.contains(hl.bookId)) {
+            if (hl.id.isNotEmpty &&
+                existingBookIds.contains(hl.bookId) &&
+                hl.updatedAtEpochMs > (localHighlightTimes[hl.id] ?? -1)) {
               await highlightRepo.upsertHighlight(hl);
             }
           }
@@ -333,6 +471,8 @@ class WebDavSyncRepository implements SyncRepository {
       await _onSettingsRestored?.call(restoredSettings);
     }
 
+    await _onDataRestored?.call();
+
     final totalBooks = await bookRepo.listBooks();
     final totalSources = await sourceRepo.listSources();
     return SyncSnapshotSummary(
@@ -342,74 +482,275 @@ class WebDavSyncRepository implements SyncRepository {
     );
   }
 
-  @override
-  Future<SyncSnapshotSummary?> pushToRemote() async {
-    final settings = _readSettings();
+  String _requiredBase(AppSettings settings) {
     final base = _normalizeFolderUrl(settings.webDavUrl);
-    if (base.isEmpty) {
-      throw ArgumentError('请先填写 WebDAV 服务器地址');
+    final uri = Uri.tryParse(base);
+    if (uri == null ||
+        !['https', 'http'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      throw ArgumentError('请填写有效的 WebDAV 文件夹地址（HTTP 或 HTTPS）');
     }
+    return base;
+  }
 
+  Future<NetworkResponse> _get(String base, Map<String, String> headers) =>
+      _httpClient.send(
+        NetworkRequest(
+          url: '$base/$backupFileName',
+          headers: headers,
+          timeout: const Duration(seconds: 20),
+          followRedirects: false,
+        ),
+      );
+
+  bool _isLocalBook(Object? row) => _asMap(row)?['isLocal'] == true;
+
+  List<Object?> _list(Object? raw) => raw is List ? raw : const [];
+
+  Map<String, Object?> _cloudBook(Object? raw, WebDavSyncSettings scope) {
+    final book = _asMap(raw) ?? <String, Object?>{};
+    if (_isLocalBook(book)) {
+      book.remove('filePath');
+      book['originUrl'] = '';
+      final cover = book['coverUrl'];
+      final uri = cover is String ? Uri.tryParse(cover) : null;
+      if (uri == null || !['https', 'http'].contains(uri.scheme)) {
+        book.remove('coverUrl');
+      }
+    }
+    if (!scope.readRecords) book.remove('readTimeMs');
+    return book;
+  }
+
+  Map<Object, Map<String, Object?>> _indexed(Object? rows, String key) => {
+    for (final raw in _list(rows))
+      if (_asMap(raw) case final row?)
+        if (row[key] case final Object id) id: row,
+  };
+
+  int _number(Object? raw) => raw is num ? raw.toInt() : 0;
+
+  Map<String, Object?> _mergeBook(
+    Map<String, Object?> local,
+    Map<String, Object?>? remote,
+    WebDavSyncSettings scope,
+  ) {
+    final result = _cloudBook(local, scope);
+    if (remote == null) return result;
+    if (_number(remote['lastReadAtEpochMs']) >
+        _number(local['lastReadAtEpochMs'])) {
+      for (final key in [
+        'lastReadAtEpochMs',
+        'progress',
+        'currentChapterIndex',
+        'currentChapterTitle',
+        'currentPageIndex',
+      ]) {
+        if (remote.containsKey(key)) result[key] = remote[key];
+      }
+    }
+    if (scope.readRecords) {
+      if (_number(remote['readTimeMs']) > _number(result['readTimeMs'])) {
+        result['readTimeMs'] = remote['readTimeMs'];
+      }
+    } else if (remote.containsKey('readTimeMs')) {
+      result['readTimeMs'] = remote['readTimeMs'];
+    }
+    return result;
+  }
+
+  Object? _mergeSection(String key, Object? local, Object? remote) {
+    if (local == null) return remote;
+    if (remote == null) return local;
+
+    if (key == 'localChapters') {
+      final localBooks = _list(
+        local,
+      ).map((row) => _asMap(row)?['book_id']).toSet();
+      return [
+        ..._list(
+          remote,
+        ).where((row) => !localBooks.contains(_asMap(row)?['book_id'])),
+        ..._list(local),
+      ];
+    }
+    final id = switch (key) {
+      'bookSources' => 'bookSourceUrl',
+      'readRecords' => 'book_id',
+      'readRecordDaily' => 'date',
+      _ => 'id',
+    };
+    final saved = _indexed(remote, id);
+    for (final entry in _indexed(local, id).entries) {
+      final incoming = entry.value;
+      final existing = saved[entry.key];
+      if (existing != null) {
+        if (key == 'readingHighlights' &&
+            _number(existing['updatedAtEpochMs']) >
+                _number(incoming['updatedAtEpochMs'])) {
+          continue;
+        }
+        if (key == 'readRecords' || key == 'readRecordDaily') {
+          final time = key == 'readRecords' ? 'last_read_at' : 'updated_at';
+          if (_number(existing[time]) > _number(incoming[time])) {
+            incoming[time] = existing[time];
+          }
+          if (_number(existing['read_time_ms']) >
+              _number(incoming['read_time_ms'])) {
+            incoming['read_time_ms'] = existing['read_time_ms'];
+          }
+        }
+      }
+      saved[entry.key] = incoming;
+    }
+    return saved.values.toList(growable: false);
+  }
+
+  static const _sourceFields = ['bookSources'];
+  static const _annotationFields = ['bookmarks', 'readingHighlights'];
+  static const _recordFields = ['readRecords', 'readRecordDaily'];
+
+  Map<String, Object?> _scopedSnapshot(
+    Map<String, Object?> local,
+    WebDavSyncSettings scope, {
+    Map<String, Object?> remote = const {},
+  }) {
+    final chosen = <String, Object?>{
+      // Preserve legacy remote variables in place without importing them or
+      // putting this device's runtime state/credentials into a cloud backup.
+      if (remote.containsKey('sourceVariables'))
+        'sourceVariables': remote['sourceVariables'],
+    };
+    for (final key in [
+      ..._sourceFields,
+      ..._annotationFields,
+      ..._recordFields,
+      'localChapters',
+      'bookGroups',
+    ]) {
+      final enabled = switch (key) {
+        'localChapters' => scope.localBooks,
+        'bookGroups' => scope.onlineBooks || scope.localBooks,
+        _ when _sourceFields.contains(key) => scope.bookSources,
+        _ when _annotationFields.contains(key) => scope.annotations,
+        _ => scope.readRecords,
+      };
+      final data = enabled
+          ? _mergeSection(key, local[key], remote[key])
+          : remote[key];
+      if (data != null) chosen[key] = data;
+    }
+    final books = <Object?>[];
+    final remoteBooks = _indexed(remote['books'], 'id');
+    final localBooks = _indexed(local['books'], 'id');
+    for (final entry in remoteBooks.entries) {
+      final row = entry.value;
+      final enabled = _isLocalBook(row) ? scope.localBooks : scope.onlineBooks;
+      if (!enabled || !localBooks.containsKey(entry.key)) books.add(row);
+    }
+    for (final entry in localBooks.entries) {
+      final row = entry.value;
+      final enabled = _isLocalBook(row) ? scope.localBooks : scope.onlineBooks;
+      if (enabled) books.add(_mergeBook(row, remoteBooks[entry.key], scope));
+    }
+    if (books.isNotEmpty ||
+        scope.onlineBooks ||
+        scope.localBooks ||
+        remote.containsKey('books')) {
+      chosen['books'] = books;
+    }
+    return chosen;
+  }
+
+  @override
+  Future<SyncSnapshotSummary?> pushToRemote() => _serialized(_push);
+
+  Future<SyncSnapshotSummary?> _push() async {
+    final settings = _readSettings();
+    final scope = settings.webDavSync;
+    if (!scope.hasSelectedContent) return null;
+    final base = _requiredBase(settings);
     final headers = _authHeaders(settings);
-    // Ensure directory exists on WebDAV servers that require explicit MKCOL.
-    await _httpClient.send(
-      NetworkRequest(
-        url: '$base/',
-        method: 'MKCOL',
-        headers: headers,
-        timeout: const Duration(seconds: 15),
-      ),
-    );
-
-    final jsonPayload = await exportLocalBackupJson();
-    final putResponse = await _httpClient.send(
+    final existing = await _get(base, headers);
+    if (!existing.isSuccessful && existing.statusCode != 404) {
+      throw StateError('WebDAV 读取失败 (${existing.statusCode})');
+    }
+    final remote = existing.isSuccessful
+        ? _decodeSnapshot(existing.body)
+        : <String, Object?>{};
+    if (existing.statusCode == 404) {
+      await _httpClient.send(
+        NetworkRequest(
+          url: '$base/',
+          method: 'MKCOL',
+          headers: headers,
+          timeout: const Duration(seconds: 8),
+          followRedirects: false,
+        ),
+      );
+    }
+    final local = await _exportSnapshot(includeLocalChapters: scope.localBooks);
+    final chosen = _scopedSnapshot(local, scope, remote: remote);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final etag = existing.headers['etag'] ?? existing.headers['ETag'];
+    final result = await _httpClient.send(
       NetworkRequest(
         url: '$base/$backupFileName',
         method: 'PUT',
-        headers: <String, String>{
+        headers: {
           ...headers,
           'Content-Type': 'application/json; charset=utf-8',
+          if (existing.statusCode == 404) 'If-None-Match': '*',
+          if (etag != null && etag.isNotEmpty && !etag.startsWith('W/'))
+            'If-Match': etag,
         },
-        body: jsonPayload,
-        timeout: const Duration(seconds: 40),
+        body: jsonEncode({'version': 2, 'exportedAtEpochMs': now, ...chosen}),
+        timeout: const Duration(seconds: 30),
+        followRedirects: false,
       ),
     );
-    if (!putResponse.isSuccessful) {
-      throw StateError(
-        'WebDAV 上传失败 (${putResponse.statusCode}): ${putResponse.body}',
-      );
+    if (result.statusCode == 412) throw StateError('云端备份刚刚发生变化，请重新同步');
+    if (!result.isSuccessful) {
+      throw StateError('WebDAV 上传失败 (${result.statusCode})');
     }
-
-    final books = await SqliteBookRepository(_db).listBooks();
-    final sources = await SqliteBookSourceRepository(_db).listSources();
     return SyncSnapshotSummary(
-      syncedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
-      bookCount: books.length,
-      sourceCount: sources.length,
+      syncedAtEpochMs: now,
+      bookCount: _list(local['books'])
+          .where(
+            (book) => _isLocalBook(book) ? scope.localBooks : scope.onlineBooks,
+          )
+          .length,
+      sourceCount: scope.bookSources ? _list(local['bookSources']).length : 0,
     );
   }
 
   @override
-  Future<SyncSnapshotSummary?> pullFromRemote() async {
+  Future<SyncSnapshotSummary?> pullFromRemote({
+    bool preserveLocalDefinitions = false,
+  }) => _serialized(() => _pull(preserveLocalDefinitions));
+
+  Future<SyncSnapshotSummary?> _pull(bool preserveLocalDefinitions) async {
     final settings = _readSettings();
-    final base = _normalizeFolderUrl(settings.webDavUrl);
-    if (base.isEmpty) {
-      throw ArgumentError('请先填写 WebDAV 服务器地址');
-    }
-    final getResponse = await _httpClient.send(
-      NetworkRequest(
-        url: '$base/$backupFileName',
-        method: 'GET',
-        headers: _authHeaders(settings),
-        timeout: const Duration(seconds: 40),
-      ),
+    final scope = settings.webDavSync;
+    if (!scope.hasSelectedContent) return null;
+    final response = await _get(
+      _requiredBase(settings),
+      _authHeaders(settings),
     );
-    if (!getResponse.isSuccessful) {
-      throw StateError(
-        'WebDAV 拉取失败 (${getResponse.statusCode}): ${getResponse.body}',
-      );
+    if (response.statusCode == 404) return null;
+    if (!response.isSuccessful) {
+      throw StateError('WebDAV 拉取失败 (${response.statusCode})');
     }
-    return importLocalBackupJson(getResponse.body);
+    final snapshot = _scopedSnapshot(_decodeSnapshot(response.body), scope);
+    return _restoreSnapshot(
+      snapshot,
+      cloud: true,
+      preserveLocalDefinitions: preserveLocalDefinitions,
+      includeReadingRecord: scope.readRecords,
+    );
   }
 
   Map<String, Object?>? _asMap(Object? raw) {
@@ -426,32 +767,32 @@ class WebDavSyncRepository implements SyncRepository {
   }
 
   Map<String, Object?> _bookToJson(Book b) => <String, Object?>{
-        'id': b.id,
-        'title': b.title,
-        'author': b.author,
-        'mediaType': b.mediaType.name,
-        'coverUrl': b.coverUrl,
-        'originUrl': b.originUrl,
-        'originName': b.originName,
-        'filePath': b.filePath,
-        'charset': b.charset,
-        'groupId': b.groupId,
-        'latestChapterTitle': b.latestChapterTitle,
-        'currentChapterIndex': b.currentChapterIndex,
-        'currentChapterTitle': b.currentChapterTitle,
-        'currentPageIndex': b.currentPageIndex,
-        'totalChapters': b.totalChapters,
-        'progress': b.progress,
-        'lastReadAtEpochMs': b.lastReadAtEpochMs,
-        'wordCount': b.wordCount,
-        'isLocal': b.isLocal,
-        'intro': b.intro,
-        'kind': b.kind,
-        'bookUrl': b.bookUrl,
-        'sourceUrl': b.sourceUrl,
-        'tocUrl': b.tocUrl,
-        'readTimeMs': b.readTimeMs,
-      };
+    'id': b.id,
+    'title': b.title,
+    'author': b.author,
+    'mediaType': b.mediaType.name,
+    'coverUrl': b.coverUrl,
+    'originUrl': b.originUrl,
+    'originName': b.originName,
+    'filePath': b.filePath,
+    'charset': b.charset,
+    'groupId': b.groupId,
+    'latestChapterTitle': b.latestChapterTitle,
+    'currentChapterIndex': b.currentChapterIndex,
+    'currentChapterTitle': b.currentChapterTitle,
+    'currentPageIndex': b.currentPageIndex,
+    'totalChapters': b.totalChapters,
+    'progress': b.progress,
+    'lastReadAtEpochMs': b.lastReadAtEpochMs,
+    'wordCount': b.wordCount,
+    'isLocal': b.isLocal,
+    'intro': b.intro,
+    'kind': b.kind,
+    'bookUrl': b.bookUrl,
+    'sourceUrl': b.sourceUrl,
+    'tocUrl': b.tocUrl,
+    'readTimeMs': b.readTimeMs,
+  };
 
   Book? _bookFromJson(Map<String, Object?> json) {
     final id = (json['id'] as String?)?.trim() ?? '';
@@ -497,13 +838,13 @@ class WebDavSyncRepository implements SyncRepository {
   }
 
   Map<String, Object?> _groupToJson(BookGroup g) => <String, Object?>{
-        'id': g.id,
-        'name': g.name,
-        'order': g.order,
-        'show': g.show,
-        'enableRefresh': g.enableRefresh,
-        'bookSort': g.bookSort,
-      };
+    'id': g.id,
+    'name': g.name,
+    'order': g.order,
+    'show': g.show,
+    'enableRefresh': g.enableRefresh,
+    'bookSort': g.bookSort,
+  };
 
   BookGroup? _groupFromJson(Map<String, Object?> json) {
     final id = (json['id'] as String?)?.trim() ?? '';
@@ -522,14 +863,14 @@ class WebDavSyncRepository implements SyncRepository {
   }
 
   Map<String, Object?> _bookmarkToJson(Bookmark b) => <String, Object?>{
-        'id': b.id,
-        'bookId': b.bookId,
-        'chapterIndex': b.chapterIndex,
-        'chapterTitle': b.chapterTitle,
-        'excerpt': b.excerpt,
-        'note': b.note,
-        'createdAtEpochMs': b.createdAtEpochMs,
-      };
+    'id': b.id,
+    'bookId': b.bookId,
+    'chapterIndex': b.chapterIndex,
+    'chapterTitle': b.chapterTitle,
+    'excerpt': b.excerpt,
+    'note': b.note,
+    'createdAtEpochMs': b.createdAtEpochMs,
+  };
 
   Bookmark? _bookmarkFromJson(Map<String, Object?> json) {
     final id = (json['id'] as String?)?.trim() ?? '';
@@ -549,14 +890,14 @@ class WebDavSyncRepository implements SyncRepository {
   }
 
   Map<String, Object?> _replaceRuleToJson(ReplaceRule r) => <String, Object?>{
-        'id': r.id,
-        'name': r.name,
-        'pattern': r.pattern,
-        'replacement': r.replacement,
-        'isRegex': r.isRegex,
-        'enabled': r.enabled,
-        'scope': r.scope,
-      };
+    'id': r.id,
+    'name': r.name,
+    'pattern': r.pattern,
+    'replacement': r.replacement,
+    'isRegex': r.isRegex,
+    'enabled': r.enabled,
+    'scope': r.scope,
+  };
 
   ReplaceRule? _replaceRuleFromJson(Map<String, Object?> json) {
     final id = (json['id'] as String?)?.trim() ?? '';

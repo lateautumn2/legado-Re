@@ -341,7 +341,6 @@ class _AiConfigScreenState extends State<AiConfigScreen> {
                 MinimalSettingRow(
                   icon: Icons.touch_app_outlined,
                   title: '长按右下角搜索键打开 AI 助手',
-                  subtitle: '与阅读R原项目一致的交互入口',
                   trailing: Switch.adaptive(
                     value: s.aiAssistantEnabled,
                     onChanged: (v) => widget.onUpdateSettings(
@@ -546,6 +545,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
   bool _obscurePassword = true;
   bool _busy = false;
   String? _statusMessage;
+  bool _webDavBusy = false;
 
   @override
   void initState() {
@@ -567,26 +567,37 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
     super.dispose();
   }
 
-  Future<void> _runAction(Future<String> Function() task) async {
+  Future<void> _runAction(
+    Future<String> Function() task, {
+    bool webDav = false,
+  }) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
-      _statusMessage = null;
+      _webDavBusy = webDav;
+      if (!webDav) _statusMessage = null;
     });
+    String message;
     try {
-      final msg = await task();
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _statusMessage = msg;
-        });
-      }
+      message = await task();
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _statusMessage = '操作失败: $error';
-        });
-      }
+      message = '操作失败: $error';
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _webDavBusy = false;
+      if (!webDav) _statusMessage = message;
+    });
+    if (webDav && ModalRoute.of(context)?.isCurrent != false) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(message),
+          ),
+        );
     }
   }
 
@@ -667,7 +678,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                                   return ok
                                       ? 'WebDAV 连接测试通过'
                                       : 'WebDAV 服务未返回成功状态';
-                                }),
+                                }, webDav: true),
                               ),
                     ),
                     MinimalPill(
@@ -675,15 +686,95 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                       selected: true,
                       onTap: _busy || widget.onPushWebDav == null
                           ? null
-                          : () => unawaited(_runAction(widget.onPushWebDav!)),
+                          : () => unawaited(_runAction(widget.onPushWebDav!, webDav: true)),
                     ),
                     MinimalPill(
                       label: '从 WebDAV 恢复',
                       onTap: _busy || widget.onPullWebDav == null
                           ? null
-                          : () => unawaited(_runAction(widget.onPullWebDav!)),
+                          : () => unawaited(_runAction(widget.onPullWebDav!, webDav: true)),
                     ),
                   ],
+                ),
+                if (_webDavBusy) ...<Widget>[
+                  const SizedBox(height: 12),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
+                const SizedBox(height: 16),
+                const HairlineDivider(),
+                const SizedBox(height: 12),
+                const MinimalSectionHeader(title: '同步时机'),
+                MinimalSettingRow(
+                  title: '打开应用时同步',
+                  subtitle: '启动后拉取已勾选的内容',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.syncOnOpen,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(webDavSync: s.webDavSync.copyWith(syncOnOpen: value)),
+                    ),
+                  ),
+                ),
+                MinimalSettingRow(
+                  title: '退出应用前同步',
+                  subtitle: '关闭时上传；移动端也会在进入后台时尝试上传',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.syncOnClose,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(webDavSync: s.webDavSync.copyWith(syncOnClose: value)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const MinimalSectionHeader(title: '同步内容'),
+                MinimalSettingRow(
+                  title: '同步在线书籍',
+                  subtitle: '书架与阅读进度，不上传在线章节缓存',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.onlineBooks,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(webDavSync: s.webDavSync.copyWith(onlineBooks: value)),
+                    ),
+                  ),
+                ),
+                MinimalSettingRow(
+                  title: '同步本地书籍',
+                  subtitle: '上传已导入的正文，不含原始文件和 EPUB 图片',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.localBooks,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(webDavSync: s.webDavSync.copyWith(localBooks: value)),
+                    ),
+                  ),
+                ),
+                MinimalSettingRow(
+                  title: '同步书源',
+                  subtitle: '仅同步书源规则，不同步运行变量',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.bookSources,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(webDavSync: s.webDavSync.copyWith(bookSources: value)),
+                    ),
+                  ),
+                ),
+                MinimalSettingRow(
+                  title: '同步书签与笔记',
+                  subtitle: '恢复时需要对应的书已在书架中',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.annotations,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(webDavSync: s.webDavSync.copyWith(annotations: value)),
+                    ),
+                  ),
+                ),
+                MinimalSettingRow(
+                  title: '同步阅读记录',
+                  subtitle: '书籍阅读时长和每日统计',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.readRecords,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(webDavSync: s.webDavSync.copyWith(readRecords: value)),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -719,7 +810,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                     ),
                   ],
                 ),
-                if (_busy) ...<Widget>[
+                if (_busy && !_webDavBusy) ...<Widget>[
                   const SizedBox(height: 12),
                   const LinearProgressIndicator(minHeight: 2),
                 ],
@@ -732,298 +823,6 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                         ),
                   ),
                 ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class OtherConfigScreen extends StatefulWidget {
-  const OtherConfigScreen({
-    super.key,
-    required this.settings,
-    required this.onUpdateSettings,
-  });
-
-  final AppSettings settings;
-  final ValueChanged<AppSettings> onUpdateSettings;
-
-  @override
-  State<OtherConfigScreen> createState() => _OtherConfigScreenState();
-}
-
-class _OtherConfigScreenState extends State<OtherConfigScreen> {
-  late final TextEditingController _remoteController;
-
-  @override
-  void initState() {
-    super.initState();
-    _remoteController =
-        TextEditingController(text: widget.settings.remoteParserEndpoint);
-  }
-
-  @override
-  void dispose() {
-    _remoteController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final s = widget.settings;
-
-    return Scaffold(
-      backgroundColor: tokens.canvasBg,
-      appBar: AppBar(title: const Text('其他设置')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-        children: <Widget>[
-          FloatingCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                MinimalSettingRow(
-                  icon: Icons.grid_view_outlined,
-                  title: '网格书架列数',
-                  subtitle: '竖屏网格每行展示 ${s.bookshelfGridColumns} 本',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      MinimalPill(
-                        label: '-1',
-                        onTap: s.bookshelfGridColumns > 2
-                            ? () => widget.onUpdateSettings(
-                                  s.copyWith(
-                                    bookshelfGridColumns:
-                                        s.bookshelfGridColumns - 1,
-                                  ),
-                                )
-                            : null,
-                      ),
-                      const SizedBox(width: 6),
-                      MinimalPill(
-                        label: '+1',
-                        onTap: s.bookshelfGridColumns < 5
-                            ? () => widget.onUpdateSettings(
-                                  s.copyWith(
-                                    bookshelfGridColumns:
-                                        s.bookshelfGridColumns + 1,
-                                  ),
-                                )
-                            : null,
-                      ),
-                    ],
-                  ),
-                ),
-                const HairlineDivider(),
-                MinimalSettingRow(
-                  icon: Icons.layers_outlined,
-                  title: '预加载章数',
-                  subtitle: '当前预加载 ${s.preloadChapterCount} 章',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      MinimalPill(
-                        label: '-1',
-                        onTap: s.preloadChapterCount > 1
-                            ? () => widget.onUpdateSettings(
-                                  s.copyWith(
-                                    preloadChapterCount:
-                                        s.preloadChapterCount - 1,
-                                  ),
-                                )
-                            : null,
-                      ),
-                      const SizedBox(width: 6),
-                      MinimalPill(
-                        label: '+1',
-                        onTap: s.preloadChapterCount < 10
-                            ? () => widget.onUpdateSettings(
-                                  s.copyWith(
-                                    preloadChapterCount:
-                                        s.preloadChapterCount + 1,
-                                  ),
-                                )
-                            : null,
-                      ),
-                    ],
-                  ),
-                ),
-                const HairlineDivider(),
-                MinimalSettingRow(
-                  icon: Icons.cleaning_services_outlined,
-                  title: '启用正文替换净化规则',
-                  trailing: Switch.adaptive(
-                    value: s.enableReplaceRules,
-                    onChanged: (v) => widget.onUpdateSettings(
-                      s.copyWith(enableReplaceRules: v),
-                    ),
-                  ),
-                ),
-                const HairlineDivider(),
-                MinimalSettingRow(
-                  icon: Icons.swap_horiz_rounded,
-                  title: '章节失败时自动尝试换源',
-                  trailing: Switch.adaptive(
-                    value: s.autoChangeSource,
-                    onChanged: (v) => widget.onUpdateSettings(
-                      s.copyWith(autoChangeSource: v),
-                    ),
-                  ),
-                ),
-                const HairlineDivider(),
-                const SizedBox(height: 12),
-                Text(
-                  '远端轻量解析代理地址 (可选)',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                const SizedBox(height: 6),
-                _ConfigTextField(
-                  controller: _remoteController,
-                  hint: 'https://your-parser.example.com',
-                  onChanged: (v) => widget.onUpdateSettings(
-                    s.copyWith(remoteParserEndpoint: v.trim()),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class TxtTocRulesScreen extends StatelessWidget {
-  const TxtTocRulesScreen({super.key});
-
-  static const List<({String name, String pattern})> _builtinRules =
-      <({String name, String pattern})>[
-    (
-      name: '标准中文章节 (第X章/回/节/集/部)',
-      pattern: r'^[第卷][零一二三四五六七八九十百千万0-9]+[章节回集卷部篇].*',
-    ),
-    (
-      name: '英文章节 (Chapter N)',
-      pattern: r'^Chapter\s+\d+.*',
-    ),
-    (
-      name: '序言 / 引子 / 楔子 / 尾声 / 后记',
-      pattern: r'^(?:序言|序章|引言|引子|楔子|尾声|后记|番外).*',
-    ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Scaffold(
-      backgroundColor: tokens.canvasBg,
-      appBar: AppBar(title: const Text('TXT 目录规则')),
-      body: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-        itemCount: _builtinRules.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 12),
-        itemBuilder: (context, index) {
-          final item = _builtinRules[index];
-          return FloatingCard(
-            child: MinimalSettingRow(
-              icon: Icons.format_list_bulleted_rounded,
-              title: item.name,
-              subtitle: item.pattern,
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class DictRulesScreen extends StatelessWidget {
-  const DictRulesScreen({super.key});
-
-  static const List<({String name, String urlTemplate})> builtinDicts =
-      <({String name, String urlTemplate})>[
-    (
-      name: '汉典词典 (ZDIC)',
-      urlTemplate: 'https://www.zdic.net/hans/{{key}}',
-    ),
-    (
-      name: '百度汉语',
-      urlTemplate: 'https://hanyu.baidu.com/s?wd={{key}}',
-    ),
-    (
-      name: '海词词典 (Dict.cn)',
-      urlTemplate: 'https://dict.cn/{{key}}',
-    ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Scaffold(
-      backgroundColor: tokens.canvasBg,
-      appBar: AppBar(title: const Text('字典规则')),
-      body: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-        itemCount: builtinDicts.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 12),
-        itemBuilder: (context, index) {
-          final item = builtinDicts[index];
-          return FloatingCard(
-            child: MinimalSettingRow(
-              icon: Icons.menu_book_outlined,
-              title: item.name,
-              subtitle: item.urlTemplate,
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class AboutScreen extends StatelessWidget {
-  const AboutScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Scaffold(
-      backgroundColor: tokens.canvasBg,
-      appBar: AppBar(title: const Text('关于阅读R')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-        children: const <Widget>[
-          FloatingCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                MinimalSectionHeader(
-                  title: '阅读R - Flutter 多平台重构版',
-                  subtitle: 'Floating Card + Minimalist Lines',
-                ),
-                SizedBox(height: 10),
-                MinimalSettingRow(
-                  icon: Icons.devices_outlined,
-                  title: '目标兼容平台',
-                  subtitle: '优先 Android + iOS，其次 Windows',
-                ),
-                HairlineDivider(),
-                MinimalSettingRow(
-                  icon: Icons.layers_clear_outlined,
-                  title: '已精简移除模块',
-                  subtitle: '弹幕功能、RSS、订阅源、本地 Web 服务',
-                ),
-                HairlineDivider(),
-                MinimalSettingRow(
-                  icon: Icons.check_circle_outline_rounded,
-                  title: '完整保留模块',
-                  subtitle: '书架分组管理、书源探索与搜索、本地阅读器、阅读记录、AI 助手与替换净化',
-                ),
               ],
             ),
           ),

@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:core_domain/core_domain.dart';
@@ -42,6 +42,133 @@ class _MockSourceHttpClient implements HttpClientPort {
 }
 
 void main() {
+  testWidgets('设置没有重复的阅读记录，关于页显示 Logo 并可打开协议和隐私声明', (tester) async {
+    tester.view.physicalSize = const Size(420, 880);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const ProviderScope(child: LegadoApp()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+
+    final search = find.descendant(
+      of: find.byType(MyScreen),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(search, '阅读记录');
+    await tester.pumpAndSettle();
+    expect(find.text('未找到匹配的设置项'), findsOneWidget);
+    final bottomReadingRecord = find.descendant(
+      of: find.byType(FloatingBottomDock),
+      matching: find.text('阅读记录'),
+    );
+    expect(bottomReadingRecord, findsOneWidget);
+    await tester.tap(bottomReadingRecord);
+    await tester.pumpAndSettle();
+    expect(find.byType(ReadRecordScreen), findsOneWidget);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.enterText(search, '关于');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(MinimalSettingRow, '关于'));
+    await tester.pumpAndSettle();
+    final about = find.byType(AboutScreen);
+    expect(about, findsOneWidget);
+    expect(find.text('阅读 Re'), findsOneWidget);
+    expect(find.text('目标平台：Android、iOS、Windows。'), findsOneWidget);
+    final logo = find.descendant(of: about, matching: find.byType(ReadingReLogo));
+    expect(logo, findsOneWidget);
+
+    await tester.ensureVisible(find.text('用户协议'));
+    await tester.tap(find.text('用户协议'));
+    await tester.pumpAndSettle();
+    expect(find.byType(UserAgreementScreen), findsOneWidget);
+    expect(find.text('开源许可'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('隐私声明'));
+    await tester.tap(find.text('隐私声明'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PrivacyStatementScreen), findsOneWidget);
+    expect(find.text('在线阅读、查词与 AI'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('我的仅保留主题设置入口，仍可切换主题', (tester) async {
+    tester.view.physicalSize = const Size(420, 880);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const ProviderScope(child: LegadoApp()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final themeEntry = find.text('主题设置');
+    await tester.ensureVisible(themeEntry);
+    expect(find.text('主题模式'), findsNothing);
+    await tester.tap(themeEntry);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ThemeConfigScreen), findsOneWidget);
+    expect(find.text('低饱和强调色'), findsOneWidget);
+    await tester.tap(find.text('护眼暖纸'));
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ThemeConfigScreen)),
+    );
+    expect(
+      container.read(appSettingsProvider).themePreset,
+      ThemePreset.warmPaper,
+    );
+  });
+
+  testWidgets('字典管理从我的入口保存规则，并在重新进入时保留', (tester) async {
+    tester.view.physicalSize = const Size(420, 880);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const ProviderScope(child: LegadoApp()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final entry = find.text('字典规则');
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(DictRulesScreen), findsOneWidget);
+
+    await tester.tap(find.byTooltip('新增字典规则'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), '样例词典');
+    await tester.enterText(fields.at(1), 'https://example.com/?q={{key}}');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(DictRulesScreen)),
+    );
+    expect(container.read(appSettingsProvider).effectiveDictionaryRules.last.name, '样例词典');
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(entry);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('样例词典'),
+      150,
+      scrollable: find.descendant(
+        of: find.byType(ReorderableListView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(find.text('样例词典'), findsOneWidget);
+  });
+
   testWidgets(
     'Fresh boot uses 4-Tab + detached Search Orb, empty Bookshelf, Search and long-press AI',
     (tester) async {
@@ -188,6 +315,11 @@ void main() {
             </body></html>
           ''',
         ),
+        'https://mock.book/book/88/2': const NetworkResponse(
+          statusCode: 200,
+          finalUrl: 'https://mock.book/book/88/2',
+          body: '<div id="chapter-body"><p>真实章节正文第二段。</p></div>',
+        ),
       });
 
       await tester.pumpWidget(
@@ -247,16 +379,19 @@ void main() {
       expect(find.text('我不是戏神'), findsAtLeastNWidgets(1));
       expect(find.text('已完结'), findsOneWidget);
 
-      // 4. Tap book -> BookInfoScreen -> TOC tab & Add/Read
+      // 4. Tap book -> BookInfoScreen -> catalog sheet & Add/Read
       await tester.tap(find.text('我不是戏神').last);
       await tester.pumpAndSettle();
       expect(find.byType(BookInfoScreen), findsOneWidget);
       expect(find.text('赤色流星划破夜空。'), findsOneWidget);
-      expect(find.text('目录 (2)'), findsOneWidget);
+      expect(find.text('共 2 章'), findsOneWidget);
 
-      await tester.tap(find.text('目录 (2)'));
+      await tester.tap(find.textContaining('目录：'));
       await tester.pumpAndSettle();
       expect(find.text('第 1 章 起点'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('进度：尚未开始阅读'), findsOneWidget);
 
       await tester.tap(find.text('放入书架'));
       await tester.pumpAndSettle();
@@ -268,6 +403,57 @@ void main() {
       expect(find.textContaining('真实章节正文第一段'), findsOneWidget);
 
       await tester.pump(const Duration(milliseconds: 120));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(BookInfoScreen)),
+        listen: false,
+      );
+      final book = container.read(booksProvider).single;
+      await container.read(bookmarkRepositoryProvider).addBookmark(
+        Bookmark(
+          id: 'details-bookmark',
+          bookId: book.id,
+          chapterIndex: 1,
+          chapterTitle: '第 2 章 红雨',
+          excerpt: '详情页书签摘录',
+        ),
+      );
+      await container.read(readingHighlightRepositoryProvider).upsertHighlight(
+        ReadingHighlight(
+          id: 'details-note',
+          bookId: book.id,
+          chapterIndex: 1,
+          chapterTitle: '第 2 章 红雨',
+          startOffset: 0,
+          endOffset: 4,
+          selectedText: '真实章节',
+          note: '详情页测试笔记',
+        ),
+      );
+      await tester.tap(find.textContaining('目录：'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('书签'));
+      await tester.pumpAndSettle();
+      expect(find.text('详情页书签摘录'), findsOneWidget);
+      await tester.tap(find.text('笔记'));
+      await tester.pumpAndSettle();
+      expect(find.text('详情页测试笔记'), findsOneWidget);
+      await tester.tap(find.text('详情页测试笔记'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderScreen), findsOneWidget);
+      expect(find.textContaining('真实章节正文第二段'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('目录：'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('书签'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('详情页书签摘录'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderScreen), findsOneWidget);
+      expect(find.textContaining('真实章节正文第二段'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
@@ -480,7 +666,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('书源管理'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.tap(find.byTooltip('更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('新建书源'));
       await tester.pumpAndSettle();
@@ -524,6 +710,7 @@ void main() {
       expect(find.byType(AiConfigScreen), findsOneWidget);
       expect(find.text('MCP 工具服务器'), findsOneWidget);
       expect(find.text('获取模型列表'), findsOneWidget);
+      expect(find.textContaining('与阅读R原项目一致'), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
@@ -536,6 +723,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BackupConfigScreen), findsOneWidget);
       expect(find.text('WebDAV 云端同步'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('导出备份 JSON'),
+        400,
+        scrollable: find.descendant(
+          of: find.byType(BackupConfigScreen),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
       expect(find.text('导出备份 JSON'), findsOneWidget);
       await tester.tap(find.text('导出备份 JSON'));
       for (var i = 0; i < 12; i++) {
@@ -1088,7 +1283,7 @@ void main() {
         isTrue,
       );
       expect(find.text('全链路详细介绍'), findsOneWidget);
-      expect(find.text('目录 (1)'), findsOneWidget);
+      expect(find.text('共 1 章'), findsOneWidget);
 
       // Tap 开始阅读 -> opens ReaderScreen -> auto-verifies CF on chapter & loads body!
       await tester.tap(find.text('开始阅读'));
@@ -1137,7 +1332,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('轻悦简介'), findsOneWidget);
-      expect(find.text('目录 (1)'), findsOneWidget);
+      expect(find.text('共 1 章'), findsOneWidget);
       await tester.tap(find.text('开始阅读'));
       await tester.pumpAndSettle();
       expect(find.textContaining('第1章 轻悦启程'), findsAtLeastNWidgets(1));

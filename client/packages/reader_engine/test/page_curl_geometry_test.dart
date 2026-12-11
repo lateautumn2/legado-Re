@@ -23,6 +23,69 @@ void main() {
     expect(clip(0.25, -1).contains(center), isFalse);
   });
 
+  test('corner folds expose or reveal only the grabbed corner at first', () {
+    Path cornerClip(double progress, int direction, SimulationCurlCorner corner) =>
+        SimulationCurlClipper(
+          progress: progress,
+          direction: direction,
+          touchYRatio: corner == SimulationCurlCorner.top ? 0.1 : 0.9,
+          corner: corner,
+        ).getClip(size);
+
+    const topRight = Offset(390, 14);
+    const bottomRight = Offset(390, 686);
+    const topLeft = Offset(10, 14);
+    const bottomLeft = Offset(10, 686);
+    const middle = Offset(200, 350);
+
+    final topForward = cornerClip(0.12, 1, SimulationCurlCorner.top);
+    expect(topForward.contains(topRight), isFalse);
+    expect(topForward.contains(bottomRight), isTrue);
+    expect(topForward.contains(middle), isTrue);
+    final bottomForward = cornerClip(0.12, 1, SimulationCurlCorner.bottom);
+    expect(bottomForward.contains(topRight), isTrue);
+    expect(bottomForward.contains(bottomRight), isFalse);
+    final topBackward = cornerClip(0.12, -1, SimulationCurlCorner.top);
+    expect(topBackward.contains(topLeft), isTrue);
+    expect(topBackward.contains(bottomLeft), isFalse);
+    expect(topBackward.contains(middle), isFalse);
+    final bottomBackward = cornerClip(0.12, -1, SimulationCurlCorner.bottom);
+    expect(bottomBackward.contains(topLeft), isFalse);
+    expect(bottomBackward.contains(bottomLeft), isTrue);
+    expect(cornerClip(0.999, 1, SimulationCurlCorner.top).contains(middle), isFalse);
+    expect(cornerClip(0.999, -1, SimulationCurlCorner.top).contains(middle), isTrue);
+  });
+
+  test('bottom curl starts compact, grows upward and mirrors the reflected flap',
+      () {
+    SimulationCurlGeometry at(double progress, double y, int direction) =>
+        SimulationCurlGeometry.compute(
+          size: size,
+          progress: progress,
+          direction: direction,
+          touchYRatio: y,
+          corner: SimulationCurlCorner.bottom,
+        );
+
+    final first = at(0.06, 1.0, 1);
+    final raised = at(0.06, 0.93, 1);
+    final advanced = at(0.45, 0.78, 1);
+    expect(first.visibleCrease.$1.dy, greaterThan(size.height - 50));
+    expect(raised.visibleCrease.$1.dy, lessThan(first.visibleCrease.$1.dy));
+    expect(advanced.visibleCrease.$1.dy, lessThan(size.height * 0.50));
+
+    final (front, frontWidth) = raised.cornerFlap();
+    final (back, backWidth) = at(0.06, 0.93, -1).cornerFlap();
+    final frontRect = front.getBounds();
+    final backRect = back.getBounds();
+    expect(frontWidth, greaterThan(4));
+    expect(frontWidth, closeTo(backWidth, 0.001));
+    expect(frontRect.left, closeTo(size.width - backRect.right, 0.01));
+    expect(frontRect.right, closeTo(size.width - backRect.left, 0.01));
+    expect(frontRect.top, closeTo(backRect.top, 0.01));
+    expect(frontRect.bottom, closeTo(backRect.bottom, 0.01));
+  });
+
   test(
     'crease follows top and bottom contact with a visible opposing tilt',
     () {

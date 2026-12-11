@@ -1,19 +1,80 @@
-﻿import 'package:design_system/design_system.dart';
+import 'dart:async';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:design_system/design_system.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/providers.dart';
 import 'package:reader_app/app/router.dart';
 
-class LegadoApp extends ConsumerWidget {
+class LegadoApp extends ConsumerStatefulWidget {
   const LegadoApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LegadoApp> createState() => _LegadoAppState();
+}
+
+class _LegadoAppState extends ConsumerState<LegadoApp> {
+  late final AppLifecycleListener _lifecycle;
+  Future<void>? _suspendedSync;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onPause: () {
+        if (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS) {
+          unawaited(_syncAtSuspend());
+        }
+      },
+      onResume: () => _suspendedSync = null,
+      onExitRequested: () async {
+        await _syncAtSuspend().timeout(
+          const Duration(seconds: 8),
+          onTimeout: () {},
+        );
+        return AppExitResponse.exit;
+      },
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(ref.read(startupWebDavSyncProvider.future));
+    });
+  }
+
+  Future<void> _syncAtSuspend() => _suspendedSync ??= _uploadOnClose();
+
+  Future<void> _uploadOnClose() async {
+    final settings = ref.read(appSettingsProvider);
+    final sync = settings.webDavSync;
+    if (settings.webDavUrl.trim().isEmpty ||
+        !sync.hasSelectedContent ||
+        !sync.syncOnClose) {
+      return;
+    }
+    try {
+      final repo = ref.read(webDavSyncRepositoryProvider);
+      await repo.pushToRemote();
+    } catch (_) {
+      // Never block opening or closing, and never log credentials or payloads.
+      debugPrint('Legado: automatic WebDAV sync failed.');
+    }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
     final router = ref.watch(goRouterProvider);
 
     return MaterialApp.router(
-      title: '阅读 Legado',
+      title: '阅读 Re',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.build(
         settings.themePreset,
@@ -26,6 +87,20 @@ class LegadoApp extends ConsumerWidget {
         platformBrightness: Brightness.dark,
       ),
       routerConfig: router,
+      builder: (context, child) {
+        final reduceMotion =
+            MediaQuery.disableAnimationsOf(context) ||
+            MediaQuery.reduceMotionOf(context);
+        final theme = Theme.of(context);
+        return Theme(
+          data: reduceMotion
+              ? theme.copyWith(
+                  pageTransitionsTheme: AppTheme.reducedMotionTransitions,
+                )
+              : theme,
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
     );
   }
 }

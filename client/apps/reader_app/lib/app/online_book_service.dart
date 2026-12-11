@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:core_domain/core_domain.dart';
@@ -6,8 +7,17 @@ import 'package:core_storage/core_storage.dart';
 import 'package:feature_discover/feature_discover.dart';
 import 'package:rule_engine/rule_engine.dart';
 
+class OnlineBookSearchException implements Exception {
+  const OnlineBookSearchException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class OnlineBookService {
-  const OnlineBookService({
+  OnlineBookService({
     required BookRepository bookRepo,
     required ChapterRepository chapterRepo,
     required BookSourceRepository sourceRepo,
@@ -19,6 +29,7 @@ class OnlineBookService {
     QysgSourceExecutorPort? qysgExecutor,
     HostUserAgentStore? userAgentStore,
     ReplaceRuleEngine replaceEngine = const ReplaceRuleEngine(),
+    this.sourceSettings = const SourceSettings(),
   })  : _bookRepo = bookRepo,
         _chapterRepo = chapterRepo,
         _sourceRepo = sourceRepo,
@@ -42,6 +53,17 @@ class OnlineBookService {
   final QysgSourceExecutorPort? _qysgExecutor;
   final HostUserAgentStore? _userAgentStore;
   final ReplaceRuleEngine _replaceEngine;
+  final SourceSettings sourceSettings;
+
+  final _activePrefetch = <(String, String, int)>{};
+  List<(Book, BookSource, BookChapter)> _pendingPrefetch = [];
+  bool _prefetchClosed = false;
+  int _prefetchGeneration = 0;
+
+  void stopPrefetch() {
+    _prefetchClosed = true;
+    _pendingPrefetch.clear();
+  }
 
   static const List<ReplaceRule> _defaultCleanupRules = <ReplaceRule>[
     ReplaceRule(
@@ -52,12 +74,16 @@ class OnlineBookService {
     ),
   ];
 
-  DiscoverSearchBook _mapResult(SearchResultItem item, String sourceName) {
+  DiscoverSearchBook _mapResult(
+    SearchResultItem item,
+    String sourceName, {
+    String? sourceUrl,
+  }) {
     return DiscoverSearchBook(
       title: item.title,
       author: item.author,
       bookUrl: item.bookUrl,
-      sourceUrl: item.sourceUrl,
+      sourceUrl: sourceUrl ?? item.sourceUrl,
       sourceName: sourceName,
       coverUrl: item.coverUrl,
       latestChapter: item.latestChapter,
@@ -72,57 +98,158 @@ class OnlineBookService {
     String exploreUrl, {
     int page = 1,
   }) async {
-    final timeout = source.isQysg
-        ? const Duration(seconds: 120)
-        : const Duration(seconds: 30);
-    final result = await _router
-        .explore(source, exploreUrl, page: page)
-        .timeout(timeout);
+    final result = await _router.explore(source, exploreUrl, page: page);
     return result.data
         .map((item) => _mapResult(item, source.name))
         .toList(growable: false);
   }
 
-  Future<List<AggregatedSearchBook>> searchAcrossEnabledSources(
+  Future<List<DiscoverSearchBook>> searchBookResults(
     String keyword, {
     String? groupFilter,
+    Set<String>? sourceUrls,
+    bool changingSource = false,
+    bool Function()? keepRunning,
   }) async {
+    bool current() => keepRunning?.call() ?? true;
     final trimmed = keyword.trim();
-    if (trimmed.isEmpty) {
-      return const <AggregatedSearchBook>[];
+    if (trimmed.isEmpty || !current()) {
+      return const <DiscoverSearchBook>[];
     }
 
-    final sources = await _sourceRepo.listSources();
-    final activeSearchSources = sources
+    final matchingSources = (await _sourceRepo.listSources())
         .where(
           (source) =>
               source.enabled &&
-              source.searchUrl != null &&
-              source.searchUrl!.trim().isNotEmpty &&
-              (groupFilter == null || source.group == groupFilter),
+              (sourceUrls == null || sourceUrls.contains(source.url)) &&
+              (groupFilter == null ||
+                  source.group == groupFilter ||
+                  source.group
+                      .split(RegExp(r'[,;，；]'))
+                      .any((group) => group.trim() == groupFilter)),
         )
-        .take(15)
         .toList(growable: false);
 
-    if (activeSearchSources.isEmpty) {
-      return const <AggregatedSearchBook>[];
+    if (matchingSources.isEmpty || !current()) {
+      return const <DiscoverSearchBook>[];
     }
 
-    final perSourceFutures = activeSearchSources.map((source) async {
-      try {
-        final result = await _router
-            .search(source, trimmed)
-            .timeout(const Duration(seconds: 12));
-        return result.data
-            .map((item) => _mapResult(item, source.name))
-            .toList(growable: false);
-      } catch (_) {
-        return const <DiscoverSearchBook>[];
-      }
-    });
+    // Limit concurrent work, not the number of enabled sources considered.
+    // Keep result order deterministic even when a lower-ranked source wins.
+    final perSource = List<List<DiscoverSearchBook>?>.filled(
+      matchingSources.length,
+      null,
+    );
+    var unsupported = 0;
+    var timedOut = 0;
+    var overloaded = 0;
+    var needsVerification = 0;
+    var failed = 0;
 
-    final nested = await Future.wait(perSourceFutures);
-    final rawItems = nested.expand((list) => list).toList(growable: false);
+    Future<void> searchSource(int index) async {
+      final source = matchingSources[index];
+      if (source.searchUrl?.trim().isNotEmpty != true) {
+        unsupported++;
+        return;
+      }
+      try {
+        final result = await _router.search(
+          source,
+          trimmed,
+          canStart: keepRunning,
+        );
+        if (!current()) return;
+        perSource[index] = [
+          for (final item in result.data)
+            _mapResult(item, source.name, sourceUrl: source.url),
+        ];
+      } on SourceRequestSupersededException {
+        return;
+      } on UnsupportedRuleException {
+        unsupported++;
+      } on RemoteExecutorUnavailableException {
+        unsupported++;
+      } on TimeoutException {
+        timedOut++;
+      } on SourceRequestQueueFullException {
+        overloaded++;
+      } on AntiBotChallengeException {
+        needsVerification++;
+      } catch (_) {
+        failed++;
+      }
+    }
+
+    List<Future<void>> runPool(List<int> indexes, int limit) {
+      var next = 0;
+      Future<void> worker() async {
+        while (next < indexes.length && current()) {
+          await searchSource(indexes[next++]);
+        }
+      }
+      return List.generate(indexes.length < limit ? indexes.length : limit,
+          (_) => worker());
+    }
+
+    final qysgIndexes = <int>[];
+    final otherIndexes = <int>[];
+    for (var i = 0; i < matchingSources.length; i++) {
+      (matchingSources[i].isQysg ? qysgIndexes : otherIndexes).add(i);
+    }
+    // The QYSG runtime only caches three WebViews. Keep a slot free for
+    // browsing/reading so bulk search doesn't evict its own active sessions.
+    final concurrency = (changingSource
+            ? sourceSettings.switchSourceConcurrency
+            : sourceSettings.searchConcurrency)
+        .clamp(1, 16);
+    if (concurrency == 1) {
+      await Future.wait(runPool([...qysgIndexes, ...otherIndexes], 1));
+    } else {
+      final budget = otherIndexes.isEmpty ? concurrency : concurrency - 1;
+      final qysgWorkers = qysgIndexes.length.clamp(0, budget.clamp(0, 2));
+      await Future.wait([
+        ...runPool(qysgIndexes, qysgWorkers),
+        ...runPool(otherIndexes, concurrency - qysgWorkers),
+      ]);
+    }
+    if (!current()) return const <DiscoverSearchBook>[];
+    final rawItems = perSource.whereType<List<DiscoverSearchBook>>().expand(
+      (items) => items,
+    );
+    if (rawItems.isEmpty &&
+        unsupported + timedOut + overloaded + needsVerification + failed > 0) {
+      final details = [
+        if (unsupported > 0) '$unsupported 个书源没有可执行的搜索规则',
+        if (timedOut > 0) '$timedOut 个书源搜索超时',
+        if (overloaded > 0) '$overloaded 个书源请求繁忙，请稍后重试',
+        if (needsVerification > 0) '$needsVerification 个书源需要站点验证',
+        if (failed > 0) '$failed 个书源请求或解析失败',
+      ];
+      throw OnlineBookSearchException(details.join('，'));
+    }
+    final seen = <(String, String)>{};
+    return [
+      for (final item in rawItems)
+        if (item.bookUrl.trim().isEmpty ||
+            seen.add((item.sourceUrl.trim(), item.bookUrl.trim())))
+          item,
+    ];
+  }
+
+
+  // Aggregation remains available to callers such as the AI tool.
+  Future<List<AggregatedSearchBook>> searchAcrossEnabledSources(
+    String keyword, {
+    String? groupFilter,
+    Set<String>? sourceUrls,
+    bool changingSource = false,
+  }) async {
+    final rawItems = await searchBookResults(
+      keyword,
+      groupFilter: groupFilter,
+      sourceUrls: sourceUrls,
+      changingSource: changingSource,
+    );
     final grouped = <String, List<DiscoverSearchBook>>{};
 
     for (final item in rawItems) {
@@ -142,6 +269,156 @@ class OnlineBookService {
 
     aggregated.sort((a, b) => b.candidates.length.compareTo(a.candidates.length));
     return aggregated;
+  }
+
+  Future<List<BookSourceCandidate>> findChangeSourceCandidates(Book current) async {
+    if (current.isLocal || current.title.trim().isEmpty) return const [];
+    final available = {
+      for (final source in await _sourceRepo.listSources())
+        if (source.enabled && _sourceMatchesMedia(source, current.mediaType))
+          source.url,
+    };
+    if (available.isEmpty) return const [];
+    final results = await searchBookResults(
+      current.title,
+      sourceUrls: available,
+      changingSource: true,
+    );
+    final seen = <(String, String)>{};
+    final candidates = <BookSourceCandidate>[];
+    for (final item in results) {
+      final candidate = BookSourceCandidate(
+        title: item.title,
+        author: item.author,
+        bookUrl: item.bookUrl,
+        sourceUrl: item.sourceUrl,
+        sourceName: item.sourceName,
+        coverUrl: item.coverUrl,
+        latestChapter: item.latestChapter,
+        intro: item.intro,
+      );
+      if (candidate.bookUrl.trim().isNotEmpty &&
+          available.contains(candidate.sourceUrl) &&
+          !candidate.isCurrentFor(current) &&
+          candidate.matchFor(current) != null &&
+          seen.add((candidate.sourceUrl, candidate.bookUrl))) {
+        candidates.add(candidate);
+      }
+    }
+    return candidates;
+  }
+
+  bool _sourceMatchesMedia(BookSource source, BookMediaType target) =>
+      switch (source.type) {
+        BookSourceType.text => target == BookMediaType.text,
+        BookSourceType.manga => target == BookMediaType.manga,
+        BookSourceType.video => target == BookMediaType.video,
+        BookSourceType.audio => target == BookMediaType.audio,
+      };
+
+  Future<({Book book, List<BookChapter> chapters})> changeBookSource(
+    Book current,
+    BookSourceCandidate candidate, {
+    required bool saveOnShelf,
+  }) async {
+    if (current.isLocal ||
+        candidate.isCurrentFor(current) ||
+        candidate.matchFor(current) == null) {
+      throw StateError('此条目不能用于换源。');
+    }
+    final source = await _findSourceByUrlOrName(
+      sourceUrl: candidate.sourceUrl,
+      sourceName: '',
+    );
+    if (source == null ||
+        source.url != candidate.sourceUrl ||
+        !source.enabled ||
+        !_sourceMatchesMedia(source, current.mediaType)) {
+      throw StateError('此书源已停用或与书籍类型不符。');
+    }
+    final fetched = await fetchBookDetailsAndChapters(DiscoverSearchBook(
+      title: candidate.title.trim().isEmpty ? current.title : candidate.title,
+      author: candidate.author.trim().isEmpty ? current.author : candidate.author,
+      bookUrl: candidate.bookUrl,
+      sourceUrl: candidate.sourceUrl,
+      sourceName: source.name,
+      coverUrl: current.coverUrl,
+      latestChapter: candidate.latestChapter,
+      intro: candidate.intro,
+    ));
+    final chapters = fetched.chapters
+        .map((chapter) => chapter.copyWith(bookId: current.id))
+        .toList(growable: false);
+    final readable = [
+      for (final (index, chapter) in chapters.indexed)
+        if (!chapter.isVolume && chapter.url.trim().isNotEmpty) index,
+    ];
+    if (readable.isEmpty) {
+      throw StateError('新书源没有可读章节，当前书源未改变。');
+    }
+
+    Book latest = current;
+    Future<void> refreshBase() async {
+      if (!saveOnShelf) return;
+      final saved = await _bookRepo.getBookById(current.id);
+      if (saved == null ||
+          saved.sourceUrl != current.sourceUrl ||
+          saved.bookUrl != current.bookUrl ||
+          saved.originUrl != current.originUrl) {
+        throw StateError('当前书籍已变化，请重新打开换源。');
+      }
+      latest = saved;
+    }
+
+    (int, bool) positionFor(Book book) {
+      final chapterTitle = BookSourceCandidate.normalize(book.currentChapterTitle);
+      if (chapterTitle.isNotEmpty) {
+        final matches = readable.where((i) =>
+            BookSourceCandidate.normalize(chapters[i].title) == chapterTitle).toList();
+        if (matches.length == 1) return (matches.single, true);
+      }
+      final oldIndex = book.currentChapterIndex.clamp(0, chapters.length - 1);
+      var closest = readable.first;
+      for (final idx in readable.skip(1)) {
+        if ((idx - oldIndex).abs() < (closest - oldIndex).abs()) closest = idx;
+      }
+      return (closest, false);
+    }
+
+    await refreshBase();
+    final (previewIndex, _) = positionFor(latest);
+    if (current.mediaType == BookMediaType.text) {
+      final preview = await _router.getContent(
+        source,
+        fetched.book,
+        fetched.chapters[previewIndex],
+      );
+      if (preview.data.trim().isEmpty) {
+        throw StateError('新书源未返回正文，当前书源未改变。');
+      }
+      chapters[previewIndex] = chapters[previewIndex].copyWith(content: preview.data);
+      await refreshBase();
+    }
+
+    final (chapterIndex, chapterMatched) = positionFor(latest);
+    // Keep shelf identity and annotations; only replace the reading source.
+    final updated = latest.copyWith(
+      coverUrl: fetched.book.coverUrl ?? latest.coverUrl,
+      originUrl: fetched.book.originUrl,
+      originName: source.name,
+      bookUrl: fetched.book.bookUrl.isEmpty ? candidate.bookUrl : fetched.book.bookUrl,
+      sourceUrl: source.url,
+      tocUrl: fetched.book.tocUrl,
+      intro: fetched.book.intro.isEmpty ? latest.intro : fetched.book.intro,
+      kind: fetched.book.kind.isEmpty ? latest.kind : fetched.book.kind,
+      latestChapterTitle: chapters.last.title,
+      totalChapters: chapters.length,
+      currentChapterIndex: chapterIndex,
+      currentChapterTitle: chapters[chapterIndex].title,
+      currentPageIndex: chapterMatched ? latest.currentPageIndex : 0,
+    );
+    if (saveOnShelf) await addOrUpdateBookOnShelf(updated, chapters);
+    return (book: updated, chapters: chapters);
   }
 
   Future<({Book book, List<BookChapter> chapters})> fetchBookDetailsAndChapters(
@@ -393,8 +670,11 @@ class OnlineBookService {
   }
 
   Future<({Book book, List<BookChapter> chapters})> refreshBookToc(
-    Book book,
-  ) async {
+    Book book, {
+    bool requireExistingBook = false,
+    bool enabledSourceOnly = false,
+    bool Function()? shouldApply,
+  }) async {
     if (book.isLocal) {
       final existing = await _chapterRepo.listChapters(book.id);
       return (book: book, chapters: existing);
@@ -405,8 +685,14 @@ class OnlineBookService {
       sourceName: book.originName,
     );
     if (source == null || (!source.isQysg && source.ruleToc == null)) {
-      final existing = await _chapterRepo.listChapters(book.id);
+      final existing = enabledSourceOnly
+          ? const <BookChapter>[]
+          : await _chapterRepo.listChapters(book.id);
       return (book: book, chapters: existing);
+    }
+
+    if (enabledSourceOnly && !source.enabled) {
+      return (book: book, chapters: const <BookChapter>[]);
     }
 
     final effectiveBook = book.tocUrl.isNotEmpty
@@ -415,37 +701,76 @@ class OnlineBookService {
             tocUrl: book.bookUrl.isNotEmpty ? book.bookUrl : book.originUrl,
           );
     final result = await _router.getChapterList(source, effectiveBook);
+    if (shouldApply?.call() == false) {
+      return (book: book, chapters: const <BookChapter>[]);
+    }
     final chapters = result.data
         .map((ch) => ch.copyWith(bookId: book.id))
         .toList(growable: false);
     var updatedBook = book;
     if (chapters.isNotEmpty) {
-      updatedBook = book.copyWith(
+      final current = await _bookRepo.getBookById(book.id);
+      if (shouldApply?.call() == false ||
+          (current == null && requireExistingBook) ||
+          (current != null &&
+              (current.sourceUrl != book.sourceUrl ||
+                  current.bookUrl != book.bookUrl ||
+                  current.originUrl != book.originUrl))) {
+        return (book: current ?? book, chapters: const <BookChapter>[]);
+      }
+      await _chapterRepo.replaceChapters(
+        book.id,
+        chapters,
+        preserveCachedContent: true,
+      );
+      // Reading or group edits may have happened while the TOC was fetched.
+      final latest = await _bookRepo.getBookById(book.id);
+      if (latest == null && requireExistingBook) {
+        return (book: book, chapters: const <BookChapter>[]);
+      }
+      final base = latest ?? book;
+      updatedBook = base.copyWith(
         totalChapters: chapters.length,
         latestChapterTitle: chapters.last.title,
-        currentChapterTitle: book.currentChapterTitle.isEmpty
+        currentChapterTitle: base.currentChapterTitle.isEmpty
             ? chapters.first.title
-            : book.currentChapterTitle,
+            : base.currentChapterTitle,
       );
-      await _chapterRepo.replaceChapters(book.id, chapters, preserveCachedContent: true);
       await _bookRepo.upsertBook(updatedBook);
     }
     return (book: updatedBook, chapters: chapters);
   }
 
-  Future<int> refreshAllOnlineBooksToc(List<Book> books) async {
+  Future<int> refreshAllOnlineBooksToc(
+    List<Book> books, {
+    bool automatic = false,
+    bool Function()? keepRunning,
+  }) async {
+    final online = books.where((book) => !book.isLocal).toList();
+    var next = 0;
     var updated = 0;
-    for (final book in books) {
-      if (book.isLocal) {
-        continue;
-      }
-      try {
-        await refreshBookToc(book);
-        updated++;
-      } catch (_) {
-        // Continue checking remaining online books.
+    Future<void> worker() async {
+      while (next < online.length && (keepRunning?.call() ?? true)) {
+        final book = online[next++];
+        try {
+          final result = await refreshBookToc(
+            book,
+            requireExistingBook: true,
+            enabledSourceOnly: automatic,
+            shouldApply: keepRunning,
+          );
+          if (result.chapters.isNotEmpty) updated++;
+        } catch (_) {
+          // One failed book does not block the remaining updates.
+        }
       }
     }
+
+    final count = online.length.clamp(
+      0,
+      sourceSettings.updateConcurrency.clamp(1, 16),
+    );
+    await Future.wait(List.generate(count, (_) => worker()));
     return updated;
   }
 
@@ -530,10 +855,86 @@ class OnlineBookService {
     return processed;
   }
 
+  Future<void> prefetchNextChapters(
+    Book book,
+    BookChapter current, {
+    required int count,
+  }) async {
+    if (_prefetchClosed ||
+        book.isLocal ||
+        book.mediaType != BookMediaType.text ||
+        count <= 0) {
+      return;
+    }
+    final generation = ++_prefetchGeneration;
+    final source = await _findSourceByUrlOrName(
+      sourceUrl: book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl,
+      sourceName: book.originName,
+    );
+    if (source == null || !source.enabled || _prefetchClosed) return;
+    final chapters = await _chapterRepo.listChapters(book.id);
+    if (_prefetchClosed || generation != _prefetchGeneration) return;
+    final index = chapters.indexWhere(
+      (chapter) => chapter.id == current.id && chapter.url == current.url,
+    );
+    if (index < 0) return;
+    _pendingPrefetch = [
+      for (final chapter in chapters
+          .skip(index + 1)
+          .where((chapter) => !chapter.isVolume && chapter.url.trim().isNotEmpty)
+          .take(count.clamp(0, 20)))
+        if (!_activePrefetch.contains((book.id, chapter.url, chapter.index)))
+          (book, source, chapter),
+    ];
+    _drainPrefetch();
+  }
+
+  void _drainPrefetch() {
+    while (!_prefetchClosed && _pendingPrefetch.isNotEmpty) {
+      final (book, source, chapter) = _pendingPrefetch.first;
+      // QYSG shares the WebView pool with normal reading.
+      final limit = source.isQysg ? 1 : sourceSettings.cacheConcurrency.clamp(1, 8);
+      if (_activePrefetch.length >= limit) return;
+      _pendingPrefetch.removeAt(0);
+      final key = (book.id, chapter.url, chapter.index);
+      if (!_activePrefetch.add(key)) continue;
+      unawaited(() async {
+        try {
+          final stored = await _chapterRepo.getChapter(book.id, chapter.index);
+          if (_prefetchClosed ||
+              stored == null ||
+              stored.id != chapter.id ||
+              stored.url != chapter.url ||
+              stored.content?.trim().isNotEmpty == true) {
+            return;
+          }
+          final result = await _router.getContent(
+            source,
+            book,
+            chapter,
+            timeout: Duration(seconds: source.isQysg ? 45 : 20),
+          );
+          if (!_prefetchClosed && result.data.trim().isNotEmpty) {
+            await _chapterRepo.savePrefetchedChapter(chapter, result.data);
+          }
+        } catch (_) {
+          // Background caching must not interrupt the reading page.
+        } finally {
+          _activePrefetch.remove(key);
+          _drainPrefetch();
+        }
+      }());
+    }
+  }
+
   Future<List<ExploreKind>> resolveExploreKinds(BookSource source) async {
     final local = _router.localExecutor;
     if (local is LocalRuleExecutor) {
-      return local.resolveExploreKinds(source);
+      return _router.runSourceWork(
+        source,
+        Duration(seconds: source.isQysg ? 45 : 20),
+        () => local.resolveExploreKinds(source),
+      );
     }
     return BookSource.parseExploreKinds(source.exploreUrl);
   }
@@ -601,7 +1002,11 @@ class OnlineBookService {
   }) async {
     final local = _router.localExecutor;
     if (local is LocalRuleExecutor) {
-      return local.validateSource(source, keyword: keyword);
+      return _router.runSourceWork(
+        source,
+        Duration(seconds: source.isQysg ? 90 : 30),
+        () => local.validateSource(source, keyword: keyword),
+      );
     }
     final res = await _router.search(source, keyword);
     return res.data.isNotEmpty;

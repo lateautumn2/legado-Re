@@ -10,25 +10,29 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     Dio? dio,
     CookieStorePort? cookieStore,
     HostUserAgentStore? userAgentStore,
-  })  : _dio = dio ??
-            Dio(
-              BaseOptions(
-                responseType: ResponseType.bytes,
-                connectTimeout: const Duration(seconds: 15),
-                sendTimeout: const Duration(seconds: 15),
-                receiveTimeout: const Duration(seconds: 15),
-                followRedirects: true,
-                maxRedirects: 5,
-                validateStatus: (status) => status != null && status < 600,
-              ),
-            ),
-        _cookieStore = cookieStore,
-        _userAgentStore = userAgentStore;
+  }) : _dio =
+           dio ??
+           Dio(
+             BaseOptions(
+               responseType: ResponseType.bytes,
+               connectTimeout: const Duration(seconds: 15),
+               sendTimeout: const Duration(seconds: 15),
+               receiveTimeout: const Duration(seconds: 15),
+               followRedirects: true,
+               maxRedirects: 5,
+               validateStatus: (status) => status != null && status < 600,
+             ),
+           ),
+       _allowCoalescing = dio == null,
+       _cookieStore = cookieStore,
+       _userAgentStore = userAgentStore;
 
   static const String defaultUserAgent =
       'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 
   final Dio _dio;
+  final bool _allowCoalescing;
+  final _inFlightReads = <String, Future<NetworkResponse>>{};
   final CookieStorePort? _cookieStore;
   final HostUserAgentStore? _userAgentStore;
 
@@ -63,14 +67,14 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     final normalizedUrl = normalizeUrlScheme(request.url);
     final uri = Uri.parse(normalizedUrl);
     final verifiedUa = _userAgentStore?.getForUri(uri);
-    final mergedHeaders = <String, String>{
-      ...request.headers,
-    };
+    final mergedHeaders = <String, String>{...request.headers};
 
     if (verifiedUa != null && verifiedUa.isNotEmpty) {
       mergedHeaders.removeWhere((k, _) => k.toLowerCase() == 'user-agent');
       mergedHeaders['User-Agent'] = verifiedUa;
-    } else if (!mergedHeaders.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+    } else if (!mergedHeaders.keys.any(
+      (k) => k.toLowerCase() == 'user-agent',
+    )) {
       mergedHeaders['User-Agent'] = defaultUserAgent;
     }
 
@@ -102,10 +106,61 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
       final bodyText = (request.body as String).trim();
       mergedHeaders['Content-Type'] =
           bodyText.startsWith('{') || bodyText.startsWith('[')
-              ? Headers.jsonContentType
-              : Headers.formUrlEncodedContentType;
+          ? Headers.jsonContentType
+          : Headers.formUrlEncodedContentType;
     }
 
+    final scope = request.coalescingScope;
+    if (_allowCoalescing &&
+        scope != null &&
+        (methodUpper == 'GET' || methodUpper == 'HEAD') &&
+        request.body == null &&
+        !request.useWebView) {
+      // Cookie and verified UA are already resolved. Never reuse across
+      // different source configs or credential snapshots.
+      final headerKeys = mergedHeaders.keys.toList()..sort();
+      final key = jsonEncode([
+        scope,
+        normalizedUrl,
+        methodUpper,
+        request.charset,
+        request.followRedirects,
+        request.timeout.inMicroseconds,
+        for (final name in headerKeys) [name, mergedHeaders[name]],
+      ]);
+      final existing = _inFlightReads[key];
+      if (existing != null) return existing;
+      final pending =
+          _sendResolved(
+            request,
+            uri,
+            normalizedUrl,
+            methodUpper,
+            mergedHeaders,
+          ).whenComplete(() {
+            _inFlightReads.remove(key);
+          });
+      _inFlightReads[key] = pending;
+      return pending;
+    }
+    return _sendResolved(
+      request,
+      uri,
+      normalizedUrl,
+      methodUpper,
+      mergedHeaders,
+    );
+  }
+
+  Future<NetworkResponse> _sendResolved(
+    NetworkRequest request,
+    Uri uri,
+    String normalizedUrl,
+    String methodUpper,
+    Map<String, String> mergedHeaders,
+  ) async {
+    final hasBody = methodUpper != 'GET' && methodUpper != 'HEAD';
+    final cookieStore = _cookieStore;
     final response = await _dio.request<List<int>>(
       normalizedUrl,
       data: hasBody ? request.body : null,
@@ -148,9 +203,10 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
       responseHeaders['content-type'],
     );
     final preferredCharset =
-        request.charset.trim().isNotEmpty && request.charset.toLowerCase() != 'utf-8'
-            ? request.charset
-            : headerCharset;
+        request.charset.trim().isNotEmpty &&
+            request.charset.toLowerCase() != 'utf-8'
+        ? request.charset
+        : headerCharset;
 
     final bytes = response.data ?? const <int>[];
     final body = decode(bytes, declaredCharset: preferredCharset);
@@ -158,10 +214,16 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     return NetworkResponse(
       statusCode: response.statusCode ?? 0,
       body: body,
-      headers: responseHeaders,
+      headers: request.coalescingScope == null
+          ? responseHeaders
+          : Map.unmodifiable(responseHeaders),
       finalUrl: response.realUri.toString(),
-      rawBytes: bytes,
-      rawHeaders: rawHeadersMap,
+      rawBytes: request.coalescingScope == null
+          ? bytes
+          : List.unmodifiable(bytes),
+      rawHeaders: request.coalescingScope == null
+          ? rawHeadersMap
+          : Map.unmodifiable(rawHeadersMap),
     );
   }
 
@@ -220,8 +282,11 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
       for (var i = 1; i < segments.length; i++) {
         final attr = segments[i].trim();
         if (attr.toLowerCase().startsWith('domain=')) {
-          final rawDom =
-              attr.substring(7).trim().toLowerCase().replaceFirst(RegExp(r'^\.+'), '');
+          final rawDom = attr
+              .substring(7)
+              .trim()
+              .toLowerCase()
+              .replaceFirst(RegExp(r'^\.+'), '');
           if (rawDom.isNotEmpty) {
             cookieDomain = rawDom;
           }
@@ -232,8 +297,10 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
       byHost.putIfAbsent(targetHost, () => <String, String>{})[name] = value;
       if (cookieDomain != null &&
           cookieDomain != targetHost &&
-          (targetHost == cookieDomain || targetHost.endsWith('.$cookieDomain'))) {
-        byHost.putIfAbsent(cookieDomain, () => <String, String>{})[name] = value;
+          (targetHost == cookieDomain ||
+              targetHost.endsWith('.$cookieDomain'))) {
+        byHost.putIfAbsent(cookieDomain, () => <String, String>{})[name] =
+            value;
       }
     }
 
@@ -252,9 +319,10 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     if (contentType == null) {
       return null;
     }
-    final match =
-        RegExp(r'charset=([A-Za-z0-9_\-]+)', caseSensitive: false)
-            .firstMatch(contentType);
+    final match = RegExp(
+      r'charset=([A-Za-z0-9_\-]+)',
+      caseSensitive: false,
+    ).firstMatch(contentType);
     return match?.group(1);
   }
 }

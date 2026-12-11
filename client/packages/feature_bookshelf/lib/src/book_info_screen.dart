@@ -5,37 +5,26 @@ import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-class BookSourceCandidate {
-  const BookSourceCandidate({
-    required this.bookUrl,
-    required this.sourceUrl,
-    required this.sourceName,
-    this.latestChapter = '',
-    this.intro = '',
-  });
-
-  final String bookUrl;
-  final String sourceUrl;
-  final String sourceName;
-  final String latestChapter;
-  final String intro;
-}
-
 class BookInfoScreen extends StatefulWidget {
   const BookInfoScreen({
     super.key,
     required this.initialBook,
     required this.initialChapters,
     required this.isInBookshelf,
-    required this.userGroups,
+    this.savedBook,
     this.initialCandidates = const <BookSourceCandidate>[],
     this.onRefreshDetail,
     this.onLoadCandidates,
     this.onSwitchSource,
-    this.onChangeGroup,
     this.onAddToBookshelf,
     this.onRemoveFromBookshelf,
     this.onStartReading,
+    this.onLoadAnnotations,
+    this.onSelectBookmark,
+    this.onDeleteBookmark,
+    this.onSelectHighlight,
+    this.onEditHighlight,
+    this.onDeleteHighlight,
     this.onVerifyInWebView,
     this.initialError,
     this.initialChallengeUrl,
@@ -46,29 +35,39 @@ class BookInfoScreen extends StatefulWidget {
   final Book initialBook;
   final List<BookChapter> initialChapters;
   final bool isInBookshelf;
-  final List<BookGroup> userGroups;
+  final Book? savedBook;
   final List<BookSourceCandidate> initialCandidates;
   final Future<({Book book, List<BookChapter> chapters})> Function(Book book)?
-      onRefreshDetail;
+  onRefreshDetail;
   final Future<List<BookSourceCandidate>> Function(Book book)? onLoadCandidates;
   final Future<({Book book, List<BookChapter> chapters})> Function(
     Book currentBook,
     BookSourceCandidate candidate,
-  )? onSwitchSource;
-  final Future<void> Function(Book book, String groupId)? onChangeGroup;
+  )?
+  onSwitchSource;
   final Future<void> Function(Book book, List<BookChapter> chapters)?
-      onAddToBookshelf;
+  onAddToBookshelf;
   final Future<void> Function(Book book)? onRemoveFromBookshelf;
   final Future<void> Function(
     Book book,
     List<BookChapter> chapters, {
     int? chapterIndex,
-  })? onStartReading;
+  })?
+  onStartReading;
   final Future<bool> Function(
     String url,
     String title,
     Map<String, String> headers,
-  )? onVerifyInWebView;
+  )?
+  onVerifyInWebView;
+  final Future<({List<Bookmark> bookmarks, List<ReadingHighlight> highlights})>
+  Function(Book book)?
+  onLoadAnnotations;
+  final ValueChanged<Bookmark>? onSelectBookmark;
+  final void Function(Book book, String id)? onDeleteBookmark;
+  final ValueChanged<ReadingHighlight>? onSelectHighlight;
+  final Future<void> Function(ReadingHighlight highlight)? onEditHighlight;
+  final void Function(Book book, String id)? onDeleteHighlight;
   final String? initialError;
   final String? initialChallengeUrl;
   final Map<String, String> initialChallengeHeaders;
@@ -82,10 +81,11 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
   late Book _book;
   late List<BookChapter> _chapters;
   late bool _inBookshelf;
-  int _selectedTab = 0; // 0: 简介, 1: 目录
+
   bool _loadingDetail = false;
   bool _verifyingWebView = false;
   bool _busyAction = false;
+  bool _choosingSource = false;
   String? _errorText;
   String? _challengeUrl;
   Map<String, String> _challengeHeaders = const <String, String>{};
@@ -93,7 +93,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
   @override
   void initState() {
     super.initState();
-    _book = widget.initialBook;
+    _book = _withSavedProgress(widget.initialBook);
     _chapters = widget.initialChapters;
     _inBookshelf = widget.isInBookshelf;
     _errorText = widget.initialError;
@@ -120,6 +120,164 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
         }
       });
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant BookInfoScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isInBookshelf != oldWidget.isInBookshelf) {
+      _inBookshelf = widget.isInBookshelf;
+    }
+    if (widget.savedBook != oldWidget.savedBook) {
+      _book = _withSavedProgress(_book);
+    }
+  }
+
+  Book _withSavedProgress(Book book) {
+    final saved = widget.savedBook;
+    if (saved == null || saved.id != book.id) {
+      return book;
+    }
+    return book.copyWith(
+      currentChapterIndex: saved.currentChapterIndex,
+      currentChapterTitle: saved.currentChapterTitle,
+      currentPageIndex: saved.currentPageIndex,
+      progress: saved.progress,
+      lastReadAtEpochMs: saved.lastReadAtEpochMs,
+      readTimeMs: saved.readTimeMs,
+    );
+  }
+
+  // Online book discovery also sets lastReadAtEpochMs before any reading.
+  bool get _hasReadingProgress =>
+      _book.readTimeMs > 0 ||
+      _book.currentChapterIndex > 0 ||
+      _book.currentPageIndex > 0 ||
+      _book.progress > 0;
+
+  String get _readingPosition {
+    final index = _book.currentChapterIndex;
+    if (!_hasReadingProgress || index < 0) {
+      return '尚未开始阅读';
+    }
+    final catalogTitle = index < _chapters.length
+        ? _chapters[index].title.trim()
+        : '';
+    final chapterTitle = catalogTitle.isEmpty
+        ? _book.currentChapterTitle.trim()
+        : catalogTitle;
+    return _chapterLabel(index + 1, chapterTitle);
+  }
+
+  int get _chapterCount => _chapters.isNotEmpty
+      ? _chapters.length
+      : (_book.totalChapters > 1 ? _book.totalChapters : 0);
+
+  String get _latestChapter {
+    final metadataTitle = _book.latestChapterTitle.trim();
+    final title = metadataTitle.isNotEmpty
+        ? metadataTitle
+        : _chapters.isNotEmpty
+        ? _chapters.last.title.trim()
+        : '';
+    if (_chapterCount == 0) {
+      return title.isEmpty ? '暂无章节' : _displayChapterTitle(title);
+    }
+    return _chapterLabel(_chapterCount, title);
+  }
+
+  static final _chapterMarker = RegExp(
+    r'(^|[\s（(【\[·｜|:：])第\s*([0-9０-９〇零一二三四五六七八九十百千万两]+)\s*([章节回话集])',
+  );
+
+  String _displayChapterTitle(String title) {
+    final trimmed = title.trim();
+    final first = _chapterMarker.firstMatch(trimmed);
+    if (first == null || first.group(1)!.isNotEmpty) return trimmed;
+
+    // Some sources join two title snippets. Remove only an identical
+    // chapter marker, leaving the rest of both snippets untouched.
+    final duplicate = RegExp(
+      r'\s+第\s*' +
+          RegExp.escape(first.group(2)!) +
+          r'\s*' +
+          RegExp.escape(first.group(3)!) +
+          r'(?=\s|$)',
+    );
+    final prefix = trimmed.substring(0, first.end);
+    final rest = trimmed.substring(first.end).replaceAll(duplicate, '');
+    return '$prefix$rest';
+  }
+
+  String _chapterLabel(int number, String title) {
+    final chapterNumber = '第 $number 章';
+    final displayTitle = _displayChapterTitle(title);
+    if (displayTitle.isEmpty) return chapterNumber;
+    if (_chapterMarker.hasMatch(displayTitle)) return displayTitle;
+    return '$chapterNumber · $displayTitle';
+  }
+
+  Future<void> _openCatalog() async {
+    if (_busyAction) return;
+    final book = _book;
+    final chapters = _chapters;
+    var bookmarks = const <Bookmark>[];
+    var highlights = const <ReadingHighlight>[];
+    final load = widget.onLoadAnnotations;
+    if (load != null) {
+      setState(() => _busyAction = true);
+      try {
+        final annotations = await load(book);
+        bookmarks = annotations.bookmarks;
+        highlights = annotations.highlights;
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('书签和笔记加载失败，可重新打开目录重试')));
+        }
+      } finally {
+        if (mounted) setState(() => _busyAction = false);
+      }
+    }
+    if (!mounted || !identical(chapters, _chapters)) return;
+    final position = _book.currentChapterIndex;
+    final currentIndex =
+        _hasReadingProgress && position >= 0 && position < chapters.length
+        ? chapters[position].index
+        : null;
+    BookChapter? selected;
+    await showChapterTocSheet(
+      context: context,
+      chapters: chapters,
+      bookmarks: bookmarks,
+      highlights: highlights,
+      onSelectBookmark: widget.onSelectBookmark,
+      onDeleteBookmark: widget.onDeleteBookmark == null
+          ? null
+          : (id) => widget.onDeleteBookmark!(book, id),
+      onSelectHighlight: widget.onSelectHighlight,
+      onEditHighlight: widget.onEditHighlight,
+      onDeleteHighlight: widget.onDeleteHighlight == null
+          ? null
+          : (id) => widget.onDeleteHighlight!(book, id),
+      currentChapterIndex: currentIndex,
+      emptyMessage: _loadingDetail
+          ? '正在加载目录…'
+          : _errorText != null
+          ? '目录加载失败，请返回详情页重试或完成验证'
+          : '暂无章节目录',
+      chapterTitle: (chapter) => _displayChapterTitle(chapter.title),
+      onSelectChapter: _busyAction || widget.onStartReading == null
+          ? null
+          : (chapter) => selected = chapter,
+    );
+    final chapter = selected;
+    if (!mounted || chapter == null || !identical(chapters, _chapters)) {
+      return;
+    }
+    final index = chapters.indexOf(chapter);
+    if (index >= 0) await _startReading(index);
   }
 
   Future<void> _verifyAndRefresh() async {
@@ -164,7 +322,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
         return;
       }
       setState(() {
-        _book = refreshed.book;
+        _book = _withSavedProgress(refreshed.book);
         _chapters = refreshed.chapters;
         _errorText = null;
         _challengeUrl = null;
@@ -200,100 +358,26 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
     }
   }
 
-  Future<void> _openGroupPicker() async {
-    await showFloatingSheet<void>(
-      context: context,
-      title: '修改分组',
-      builder: (sheetContext) {
-        final tokens = sheetContext.tokens;
-        final options = <({String id, String name})>[
-          (id: 'default', name: '默认'),
-          for (final g in widget.userGroups) (id: g.id, name: g.name),
-        ];
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: options.map((opt) {
-            final selected = _book.groupId == opt.id;
-            return MinimalSettingRow(
-              title: opt.name,
-              trailing: selected
-                  ? Icon(Icons.check_rounded, size: 18, color: tokens.accent)
-                  : null,
-              onTap: () async {
-                Navigator.of(sheetContext).pop();
-                final next = _book.copyWith(groupId: opt.id);
-                setState(() => _book = next);
-                if (widget.onChangeGroup != null && _inBookshelf) {
-                  await widget.onChangeGroup!(next, opt.id);
-                }
-              },
-            );
-          }).toList(growable: false),
-        );
-      },
-    );
-  }
-
   Future<void> _openChangeSourceSheet() async {
-    List<BookSourceCandidate> candidates = widget.initialCandidates;
-    if (widget.onLoadCandidates != null) {
-      setState(() => _loadingDetail = true);
-      try {
-        final fetched = await widget.onLoadCandidates!(_book);
-        if (fetched.isNotEmpty) {
-          candidates = fetched;
-        }
-      } finally {
-        if (mounted) {
-          setState(() => _loadingDetail = false);
-        }
+    if (_book.isLocal || _choosingSource) return;
+    _choosingSource = true;
+    final book = _book;
+    final loader = widget.onLoadCandidates;
+    try {
+      final candidate = await showChangeSourceSheet(
+        context: context,
+        book: book,
+        initialCandidates: widget.initialCandidates,
+        findCandidates: loader == null ? null : () => loader(book),
+      );
+      if (!mounted || candidate == null || _book.id != book.id ||
+          _book.bookUrl != book.bookUrl || _book.sourceUrl != book.sourceUrl) {
+        return;
       }
+      await _switchToCandidate(candidate);
+    } finally {
+      _choosingSource = false;
     }
-    if (!mounted) {
-      return;
-    }
-
-    await showFloatingSheet<void>(
-      context: context,
-      title: '切换书源 (${candidates.length})',
-      builder: (sheetContext) {
-        if (candidates.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              '未在其他已启用书源中匹配到同名书籍',
-              style: Theme.of(sheetContext).textTheme.bodySmall,
-            ),
-          );
-        }
-        return ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 360),
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: candidates.length,
-            separatorBuilder: (_, _) => const HairlineDivider(),
-            itemBuilder: (context, index) {
-              final cand = candidates[index];
-              final isCurrent = cand.sourceUrl == _book.sourceUrl ||
-                  cand.sourceName == _book.originName;
-              return MinimalSettingRow(
-                title: cand.sourceName,
-                subtitle: cand.latestChapter.isEmpty
-                    ? cand.bookUrl
-                    : '最新: ${cand.latestChapter}',
-                trailing: isCurrent
-                    ? const MinimalPill(label: '当前', selected: true)
-                    : const MinimalPill(label: '切换'),
-                onTap: () async {
-                  Navigator.of(sheetContext).pop();
-                  await _switchToCandidate(cand);
-                },
-              );
-            },
-          ),
-        );
-      },
-    );
   }
 
   Future<void> _switchToCandidate(BookSourceCandidate cand) async {
@@ -371,15 +455,6 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
         setState(() => _busyAction = false);
       }
     }
-  }
-
-  String _groupName(String id) {
-    for (final g in widget.userGroups) {
-      if (g.id == id) {
-        return g.name;
-      }
-    }
-    return '默认';
   }
 
   String _formatReadTime(int ms) {
@@ -474,9 +549,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                                   _book.title,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
+                                  style: Theme.of(context).textTheme.titleMedium
                                       ?.copyWith(fontWeight: FontWeight.w700),
                                 ),
                                 const SizedBox(height: 6),
@@ -485,15 +558,6 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  _book.latestChapterTitle.isEmpty
-                                      ? '共 ${_chapters.length} 章'
-                                      : '最新: ${_book.latestChapterTitle}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
@@ -527,7 +591,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    // Middle info panel (ll_info_page: 分组 + 换源)
+                    // Book actions and reading progress.
                     FloatingCard(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -535,16 +599,6 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                       ),
                       child: Column(
                         children: <Widget>[
-                          MinimalSettingRow(
-                            icon: Icons.groups_outlined,
-                            title: '分组: ${_groupName(_book.groupId)}',
-                            trailing: MinimalPill(
-                              label: '换分组',
-                              selected: true,
-                              onTap: _openGroupPicker,
-                            ),
-                          ),
-                          const HairlineDivider(),
                           MinimalSettingRow(
                             icon: Icons.swap_horiz_rounded,
                             title: '来源: ${_book.originName}',
@@ -555,6 +609,34 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                                     selected: true,
                                     onTap: _openChangeSourceSheet,
                                   ),
+                          ),
+                          const HairlineDivider(),
+                          MinimalSettingRow(
+                            icon: Icons.format_list_bulleted_rounded,
+                            title: '目录：$_latestChapter',
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _chapterCount == 0
+                                      ? '章数未知'
+                                      : '共 $_chapterCount 章',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color: tokens.inkMuted,
+                                ),
+                              ],
+                            ),
+                            onTap: _openCatalog,
+                          ),
+                          const HairlineDivider(),
+                          MinimalSettingRow(
+                            icon: Icons.bookmark_outline_rounded,
+                            title: '进度：$_readingPosition',
                           ),
                         ],
                       ),
@@ -587,7 +669,8 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                                   ),
                                 MinimalPill(
                                   label: '重试',
-                                  selected: _challengeUrl == null ||
+                                  selected:
+                                      _challengeUrl == null ||
                                       widget.onVerifyInWebView == null,
                                   onTap: _loadingDetail
                                       ? null
@@ -600,56 +683,24 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                       ),
                       const SizedBox(height: 14),
                     ],
-                    // Bottom detail tabs (简介 / 目录)
                     FloatingCard(
                       padding: const EdgeInsets.all(14),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: MinimalPill(
-                                  label: '简介',
-                                  selected: _selectedTab == 0,
-                                  onTap: () =>
-                                      setState(() => _selectedTab = 0),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: MinimalPill(
-                                  label: '目录 (${_chapters.length})',
-                                  selected: _selectedTab == 1,
-                                  onTap: () =>
-                                      setState(() => _selectedTab = 1),
-                                ),
-                              ),
-                            ],
+                          Text(
+                            '简介',
+                            style: Theme.of(context).textTheme.titleSmall,
                           ),
-                          const SizedBox(height: 14),
-                          if (_selectedTab == 0)
-                            Text(
-                              _book.intro.trim().isEmpty
-                                  ? '暂无简介内容'
-                                  : _book.intro.trim(),
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodyMedium
-                                  ?.copyWith(height: 1.65),
-                            )
-                          else if (_chapters.isEmpty)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              child: Text(
-                                _loadingDetail
-                                    ? '正在加载目录...'
-                                    : (_errorText != null
-                                        ? '目录加载失败，请点击上方重试或完成验证'
-                                        : '暂无目录数据'),
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
+                          const SizedBox(height: 10),
+                          Text(
+                            _book.intro.trim().isEmpty
+                                ? '暂无简介内容'
+                                : _book.intro.trim(),
+                            style: Theme.of(
+                              context,
+                            ).textTheme.bodyMedium?.copyWith(height: 1.65),
+                          ),
                         ],
                       ),
                     ),
@@ -657,112 +708,63 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                 ),
               ),
             ),
-            if (_selectedTab == 1 && _chapters.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                sliver: SliverList.separated(
-                  itemCount: _chapters.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 6),
-                  itemBuilder: (context, index) {
-                    final chapter = _chapters[index];
-                    final isCurrent = index == _book.currentChapterIndex;
-                    return FloatingCard(
-                      elevated: false,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      backgroundColor: isCurrent
-                          ? tokens.accentSoft
-                          : tokens.cardSurface,
-                      onTap: () => _startReading(index),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              chapter.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: isCurrent
-                                    ? tokens.accent
-                                    : tokens.inkPrimary,
-                                fontSize: 13.5,
-                                fontWeight: isCurrent
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                          if (isCurrent)
-                            const MinimalPill(
-                              label: '当前',
-                              selected: true,
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
           ],
         ),
       ),
       bottomNavigationBar: SafeArea(
         top: false,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-          decoration: BoxDecoration(
-            color: tokens.cardSurface,
-            border: Border(
-              top: BorderSide(
-                color: tokens.hairlineBorder,
-                width: tokens.hairlineWidth,
+        minimum: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: FloatingCard(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed:
+                          _busyAction ||
+                              (_inBookshelf
+                                  ? widget.onRemoveFromBookshelf == null
+                                  : widget.onAddToBookshelf == null)
+                          ? null
+                          : _toggleBookshelf,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                        side: BorderSide(
+                          color: tokens.hairlineBorder,
+                          width: tokens.hairlineWidth,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(_inBookshelf ? '移出书架' : '放入书架'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _busyAction || widget.onStartReading == null
+                          ? null
+                          : () => _startReading(),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                        backgroundColor: tokens.accent,
+                        foregroundColor: tokens.cardSurface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(_hasReadingProgress ? '继续阅读' : '开始阅读'),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _busyAction ? null : _toggleBookshelf,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    side: BorderSide(
-                      color: tokens.hairlineBorder,
-                      width: tokens.hairlineWidth,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: Text(_inBookshelf ? '移出书架' : '放入书架'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton(
-                  onPressed: _busyAction ? null : () => _startReading(),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    backgroundColor: tokens.accent,
-                    foregroundColor: tokens.cardSurface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: Text(
-                    _book.currentChapterIndex > 0 || _book.progress > 0
-                        ? '继续阅读'
-                        : '开始阅读',
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
       ),

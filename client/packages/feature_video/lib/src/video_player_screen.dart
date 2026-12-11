@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
@@ -241,7 +241,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 ),
               )
             else if (_loadingStream)
-              const CircularProgressIndicator(color: Colors.white)
+              const Positioned.fill(
+                child: CenteredLoading(
+                  color: Colors.white,
+                  semanticLabel: '正在加载视频',
+                ),
+              )
             else
               Padding(
                 padding: const EdgeInsets.all(20),

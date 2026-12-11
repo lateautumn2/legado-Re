@@ -1,3 +1,9 @@
+import 'package:core_domain/src/models/dictionary_rule.dart';
+import 'package:core_domain/src/models/library_reading_settings.dart';
+import 'package:core_domain/src/models/source_settings.dart';
+import 'package:core_domain/src/models/txt_toc_rule.dart';
+import 'package:core_domain/src/models/webdav_sync_settings.dart';
+
 enum ThemePreset {
   system,
   paperLight,
@@ -31,9 +37,27 @@ enum PageTurnMode {
   none,
 }
 
+enum ReaderScreenWakeMode {
+  system(null),
+  oneMinute(Duration(minutes: 1)),
+  twoMinutes(Duration(minutes: 2)),
+  fiveMinutes(Duration(minutes: 5)),
+  tenMinutes(Duration(minutes: 10)),
+  always(null);
+
+  const ReaderScreenWakeMode(this.duration);
+
+  final Duration? duration;
+}
+
 enum ReaderTitleAlignment {
   left,
   center,
+}
+
+enum ReaderAutoTurnMode {
+  timed,
+  sweep,
 }
 
 enum ReaderMenuSliderMode {
@@ -83,13 +107,19 @@ class ReaderSettings {
     this.traditionalChinese = false,
     this.twoColumnOnWideScreen = true,
     this.hideStatusBar = false,
-    this.keepScreenOn = false,
+    bool keepScreenOn = false,
+    ReaderScreenWakeMode? screenWakeMode,
     this.showProgress = true,
+    this.showPageDividers = true,
     this.titleAlignment = ReaderTitleAlignment.left,
     this.volumeKeyPageTurn = false,
     this.autoTurnSeconds = 5,
+    this.autoTurnMode = ReaderAutoTurnMode.timed,
     this.menuSliderMode = ReaderMenuSliderMode.chapter,
-  });
+  }) : screenWakeMode = screenWakeMode ??
+            (keepScreenOn
+                ? ReaderScreenWakeMode.always
+                : ReaderScreenWakeMode.system);
 
   factory ReaderSettings.fromJson(Map<String, Object?> json) {
     final parsedAutoTurn = _asInt(json['autoTurnSeconds'], 5);
@@ -106,15 +136,27 @@ class ReaderSettings {
       traditionalChinese: _asBool(json['traditionalChinese'], false),
       twoColumnOnWideScreen: _asBool(json['twoColumnOnWideScreen'], true),
       hideStatusBar: _asBool(json['hideStatusBar'], false),
-      keepScreenOn: _asBool(json['keepScreenOn'], false),
+      screenWakeMode: _enumByName(
+        ReaderScreenWakeMode.values,
+        json['screenWakeMode'],
+        _asBool(json['keepScreenOn'], false)
+            ? ReaderScreenWakeMode.always
+            : ReaderScreenWakeMode.system,
+      ),
       showProgress: _asBool(json['showProgress'], true),
+      showPageDividers: _asBool(json['showPageDividers'], true),
       titleAlignment: _enumByName(
         ReaderTitleAlignment.values,
         json['titleAlignment'],
         ReaderTitleAlignment.left,
       ),
       volumeKeyPageTurn: _asBool(json['volumeKeyPageTurn'], false),
-      autoTurnSeconds: parsedAutoTurn >= 0 ? parsedAutoTurn : 5,
+      autoTurnSeconds: parsedAutoTurn > 0 ? parsedAutoTurn : 5,
+      autoTurnMode: _enumByName(
+        ReaderAutoTurnMode.values,
+        json['autoTurnMode'],
+        ReaderAutoTurnMode.timed,
+      ),
       menuSliderMode: _enumByName(
         ReaderMenuSliderMode.values,
         json['menuSliderMode'],
@@ -131,11 +173,17 @@ class ReaderSettings {
   final bool traditionalChinese;
   final bool twoColumnOnWideScreen;
   final bool hideStatusBar;
-  final bool keepScreenOn;
+  final ReaderScreenWakeMode screenWakeMode;
+  bool get keepScreenOn => screenWakeMode == ReaderScreenWakeMode.always;
   final bool showProgress;
+  final bool showPageDividers;
   final ReaderTitleAlignment titleAlignment;
   final bool volumeKeyPageTurn;
   final int autoTurnSeconds;
+
+  // Older settings may carry zero from a mode that bundled interval and state.
+  int get effectiveAutoTurnSeconds => autoTurnSeconds > 0 ? autoTurnSeconds : 5;
+  final ReaderAutoTurnMode autoTurnMode;
   final ReaderMenuSliderMode menuSliderMode;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -148,10 +196,13 @@ class ReaderSettings {
         'twoColumnOnWideScreen': twoColumnOnWideScreen,
         'hideStatusBar': hideStatusBar,
         'keepScreenOn': keepScreenOn,
+        'screenWakeMode': screenWakeMode.name,
         'showProgress': showProgress,
+        'showPageDividers': showPageDividers,
         'titleAlignment': titleAlignment.name,
         'volumeKeyPageTurn': volumeKeyPageTurn,
         'autoTurnSeconds': autoTurnSeconds,
+        'autoTurnMode': autoTurnMode.name,
         'menuSliderMode': menuSliderMode.name,
       };
 
@@ -165,10 +216,13 @@ class ReaderSettings {
     bool? twoColumnOnWideScreen,
     bool? hideStatusBar,
     bool? keepScreenOn,
+    ReaderScreenWakeMode? screenWakeMode,
     bool? showProgress,
+    bool? showPageDividers,
     ReaderTitleAlignment? titleAlignment,
     bool? volumeKeyPageTurn,
     int? autoTurnSeconds,
+    ReaderAutoTurnMode? autoTurnMode,
     ReaderMenuSliderMode? menuSliderMode,
   }) {
     return ReaderSettings(
@@ -181,11 +235,18 @@ class ReaderSettings {
       twoColumnOnWideScreen:
           twoColumnOnWideScreen ?? this.twoColumnOnWideScreen,
       hideStatusBar: hideStatusBar ?? this.hideStatusBar,
-      keepScreenOn: keepScreenOn ?? this.keepScreenOn,
+      screenWakeMode: screenWakeMode ??
+          (keepScreenOn == null
+              ? this.screenWakeMode
+              : keepScreenOn
+                  ? ReaderScreenWakeMode.always
+                  : ReaderScreenWakeMode.system),
       showProgress: showProgress ?? this.showProgress,
+      showPageDividers: showPageDividers ?? this.showPageDividers,
       titleAlignment: titleAlignment ?? this.titleAlignment,
       volumeKeyPageTurn: volumeKeyPageTurn ?? this.volumeKeyPageTurn,
       autoTurnSeconds: autoTurnSeconds ?? this.autoTurnSeconds,
+      autoTurnMode: autoTurnMode ?? this.autoTurnMode,
       menuSliderMode: menuSliderMode ?? this.menuSliderMode,
     );
   }
@@ -202,11 +263,13 @@ class ReaderSettings {
             other.traditionalChinese == traditionalChinese &&
             other.twoColumnOnWideScreen == twoColumnOnWideScreen &&
             other.hideStatusBar == hideStatusBar &&
-            other.keepScreenOn == keepScreenOn &&
+            other.screenWakeMode == screenWakeMode &&
             other.showProgress == showProgress &&
+            other.showPageDividers == showPageDividers &&
             other.titleAlignment == titleAlignment &&
             other.volumeKeyPageTurn == volumeKeyPageTurn &&
             other.autoTurnSeconds == autoTurnSeconds &&
+            other.autoTurnMode == autoTurnMode &&
             other.menuSliderMode == menuSliderMode;
   }
 
@@ -220,11 +283,13 @@ class ReaderSettings {
         traditionalChinese,
         twoColumnOnWideScreen,
         hideStatusBar,
-        keepScreenOn,
+        screenWakeMode,
         showProgress,
+        showPageDividers,
         titleAlignment,
         volumeKeyPageTurn,
         autoTurnSeconds,
+        autoTurnMode,
         menuSliderMode,
       );
 }
@@ -314,14 +379,17 @@ class AppSettings {
     this.accentPreset = AccentPreset.slateTeal,
     this.bookshelfLayout = BookshelfLayout.grid,
     this.bookshelfSort = BookshelfSort.recentRead,
+    this.libraryReading = const LibraryReadingSettings(),
     this.bookshelfGridColumns = 3,
     this.preloadChapterCount = 3,
     this.enableReplaceRules = true,
     this.autoChangeSource = true,
+    this.sourceSettings = const SourceSettings(),
     this.remoteParserEndpoint = '',
     this.webDavUrl = '',
     this.webDavAccount = '',
     this.webDavPassword = '',
+    this.webDavSync = const WebDavSyncSettings(),
     this.aiAssistantEnabled = true,
     this.aiBaseUrl = '',
     this.aiApiKey = '',
@@ -329,6 +397,8 @@ class AppSettings {
     this.mcpServers = const <AiMcpServerConfig>[],
     this.dailyReadGoalMinutes = 30,
     this.reader = const ReaderSettings(),
+    this.txtTocRules,
+    this.dictionaryRules,
   });
 
   factory AppSettings.fromJson(Map<String, Object?> json) {
@@ -382,19 +452,24 @@ class AppSettings {
       ),
       bookshelfGridColumns:
           (json['bookshelfGridColumns'] as num?)?.toInt().clamp(2, 5) ?? 3,
+      libraryReading: LibraryReadingSettings.fromJson(json['libraryReading']),
       preloadChapterCount: (json['preloadChapterCount'] as num?)?.toInt() ?? 3,
       enableReplaceRules: (json['enableReplaceRules'] as bool?) ?? true,
       autoChangeSource: (json['autoChangeSource'] as bool?) ?? true,
+      sourceSettings: SourceSettings.fromJson(json['sourceSettings']),
       remoteParserEndpoint:
           (json['remoteParserEndpoint'] as String?) ?? '',
       webDavUrl: (json['webDavUrl'] as String?) ?? '',
       webDavAccount: (json['webDavAccount'] as String?) ?? '',
       webDavPassword: (json['webDavPassword'] as String?) ?? '',
+      webDavSync: WebDavSyncSettings.fromJson(json['webDavSync']),
       aiAssistantEnabled: (json['aiAssistantEnabled'] as bool?) ?? true,
       aiBaseUrl: (json['aiBaseUrl'] as String?) ?? '',
       aiApiKey: (json['aiApiKey'] as String?) ?? '',
       aiModel: (json['aiModel'] as String?) ?? 'gpt-4o-mini',
       mcpServers: servers,
+      txtTocRules: _readTxtTocRules(json['txtTocRules']),
+      dictionaryRules: _readDictionaryRules(json['dictionaryRules']),
       dailyReadGoalMinutes:
           (json['dailyReadGoalMinutes'] as num?)?.toInt() ?? 30,
       reader: readerMap.isEmpty
@@ -407,14 +482,17 @@ class AppSettings {
   final AccentPreset accentPreset;
   final BookshelfLayout bookshelfLayout;
   final BookshelfSort bookshelfSort;
+  final LibraryReadingSettings libraryReading;
   final int bookshelfGridColumns;
   final int preloadChapterCount;
   final bool enableReplaceRules;
   final bool autoChangeSource;
+  final SourceSettings sourceSettings;
   final String remoteParserEndpoint;
   final String webDavUrl;
   final String webDavAccount;
   final String webDavPassword;
+  final WebDavSyncSettings webDavSync;
   final bool aiAssistantEnabled;
   final String aiBaseUrl;
   final String aiApiKey;
@@ -423,19 +501,59 @@ class AppSettings {
   final int dailyReadGoalMinutes;
   final ReaderSettings reader;
 
+  // Null uses bundled defaults; an empty list means the user removed all rules.
+  final List<TxtTocRule>? txtTocRules;
+  List<TxtTocRule> get effectiveTxtTocRules => txtTocRules ?? TxtTocRule.defaults;
+
+  final List<DictionaryRule>? dictionaryRules;
+  List<DictionaryRule> get effectiveDictionaryRules =>
+      dictionaryRules ?? DictionaryRule.defaults;
+
+  static List<DictionaryRule>? _readDictionaryRules(Object? value) {
+    if (value is! List) return null;
+    final rules = <DictionaryRule>[];
+    for (final entry in value) {
+      if (entry is Map<String, dynamic>) {
+        try {
+          rules.add(DictionaryRule.fromJson(entry));
+        } on FormatException {
+          // Skip malformed entries without dropping the other settings.
+        }
+      }
+    }
+    return DictionaryRule.upgradeSavedDefaults(rules);
+  }
+
+  static List<TxtTocRule>? _readTxtTocRules(Object? value) {
+    if (value is! List) return null;
+    final rules = <TxtTocRule>[];
+    for (final row in value) {
+      if (row is! Map<String, Object?>) continue;
+      try {
+        rules.add(TxtTocRule.fromJson(row));
+      } on FormatException {
+        // Preserve the rest of the settings if one saved rule is invalid.
+      }
+    }
+    return List.unmodifiable(rules);
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
         'themePreset': themePreset.name,
         'accentPreset': accentPreset.name,
         'bookshelfLayout': bookshelfLayout.name,
         'bookshelfSort': bookshelfSort.name,
+        'libraryReading': libraryReading.toJson(),
         'bookshelfGridColumns': bookshelfGridColumns,
         'preloadChapterCount': preloadChapterCount,
         'enableReplaceRules': enableReplaceRules,
         'autoChangeSource': autoChangeSource,
+        'sourceSettings': sourceSettings.toJson(),
         'remoteParserEndpoint': remoteParserEndpoint,
         'webDavUrl': webDavUrl,
         'webDavAccount': webDavAccount,
         'webDavPassword': webDavPassword,
+        'webDavSync': webDavSync.toJson(),
         'aiAssistantEnabled': aiAssistantEnabled,
         'aiBaseUrl': aiBaseUrl,
         'aiApiKey': aiApiKey,
@@ -443,6 +561,10 @@ class AppSettings {
         'mcpServers': mcpServers.map((s) => s.toJson()).toList(growable: false),
         'dailyReadGoalMinutes': dailyReadGoalMinutes,
         'reader': reader.toJson(),
+        if (txtTocRules != null)
+          'txtTocRules': txtTocRules!.map((rule) => rule.toJson()).toList(),
+        if (dictionaryRules != null)
+          'dictionaryRules': dictionaryRules!.map((rule) => rule.toJson()).toList(),
       };
 
   AppSettings copyWith({
@@ -450,14 +572,17 @@ class AppSettings {
     AccentPreset? accentPreset,
     BookshelfLayout? bookshelfLayout,
     BookshelfSort? bookshelfSort,
+    LibraryReadingSettings? libraryReading,
     int? bookshelfGridColumns,
     int? preloadChapterCount,
     bool? enableReplaceRules,
     bool? autoChangeSource,
+    SourceSettings? sourceSettings,
     String? remoteParserEndpoint,
     String? webDavUrl,
     String? webDavAccount,
     String? webDavPassword,
+    WebDavSyncSettings? webDavSync,
     bool? aiAssistantEnabled,
     String? aiBaseUrl,
     String? aiApiKey,
@@ -465,21 +590,26 @@ class AppSettings {
     List<AiMcpServerConfig>? mcpServers,
     int? dailyReadGoalMinutes,
     ReaderSettings? reader,
+    List<TxtTocRule>? txtTocRules,
+    List<DictionaryRule>? dictionaryRules,
   }) {
     return AppSettings(
       themePreset: themePreset ?? this.themePreset,
       accentPreset: accentPreset ?? this.accentPreset,
       bookshelfLayout: bookshelfLayout ?? this.bookshelfLayout,
       bookshelfSort: bookshelfSort ?? this.bookshelfSort,
+      libraryReading: libraryReading ?? this.libraryReading,
       bookshelfGridColumns:
           bookshelfGridColumns ?? this.bookshelfGridColumns,
       preloadChapterCount: preloadChapterCount ?? this.preloadChapterCount,
       enableReplaceRules: enableReplaceRules ?? this.enableReplaceRules,
       autoChangeSource: autoChangeSource ?? this.autoChangeSource,
+      sourceSettings: sourceSettings ?? this.sourceSettings,
       remoteParserEndpoint: remoteParserEndpoint ?? this.remoteParserEndpoint,
       webDavUrl: webDavUrl ?? this.webDavUrl,
       webDavAccount: webDavAccount ?? this.webDavAccount,
       webDavPassword: webDavPassword ?? this.webDavPassword,
+      webDavSync: webDavSync ?? this.webDavSync,
       aiAssistantEnabled: aiAssistantEnabled ?? this.aiAssistantEnabled,
       aiBaseUrl: aiBaseUrl ?? this.aiBaseUrl,
       aiApiKey: aiApiKey ?? this.aiApiKey,
@@ -487,6 +617,8 @@ class AppSettings {
       mcpServers: mcpServers ?? this.mcpServers,
       dailyReadGoalMinutes: dailyReadGoalMinutes ?? this.dailyReadGoalMinutes,
       reader: reader ?? this.reader,
+      txtTocRules: txtTocRules ?? this.txtTocRules,
+      dictionaryRules: dictionaryRules ?? this.dictionaryRules,
     );
   }
 
@@ -498,37 +630,45 @@ class AppSettings {
             other.accentPreset == accentPreset &&
             other.bookshelfLayout == bookshelfLayout &&
             other.bookshelfSort == bookshelfSort &&
+            other.libraryReading == libraryReading &&
             other.bookshelfGridColumns == bookshelfGridColumns &&
             other.preloadChapterCount == preloadChapterCount &&
             other.enableReplaceRules == enableReplaceRules &&
             other.autoChangeSource == autoChangeSource &&
+            other.sourceSettings == sourceSettings &&
             other.remoteParserEndpoint == remoteParserEndpoint &&
             other.webDavUrl == webDavUrl &&
             other.webDavAccount == webDavAccount &&
             other.webDavPassword == webDavPassword &&
+            other.webDavSync == webDavSync &&
             other.aiAssistantEnabled == aiAssistantEnabled &&
             other.aiBaseUrl == aiBaseUrl &&
             other.aiApiKey == aiApiKey &&
             other.aiModel == aiModel &&
             _mcpListEquals(other.mcpServers, mcpServers) &&
             other.dailyReadGoalMinutes == dailyReadGoalMinutes &&
-            other.reader == reader;
+            other.reader == reader &&
+            _ruleListsEqual(other.txtTocRules, txtTocRules) &&
+            _ruleListsEqual(other.dictionaryRules, dictionaryRules);
   }
 
   @override
   int get hashCode => Object.hash(
         themePreset,
         accentPreset,
-        bookshelfLayout,
-        bookshelfSort,
-        bookshelfGridColumns,
+        Object.hash(
+          bookshelfLayout,
+          bookshelfSort,
+          bookshelfGridColumns,
+          libraryReading,
+        ),
         preloadChapterCount,
         enableReplaceRules,
         autoChangeSource,
-        remoteParserEndpoint,
+        Object.hash(remoteParserEndpoint, sourceSettings),
         webDavUrl,
         webDavAccount,
-        webDavPassword,
+        Object.hash(webDavPassword, webDavSync),
         aiAssistantEnabled,
         aiBaseUrl,
         aiApiKey,
@@ -536,5 +676,18 @@ class AppSettings {
         Object.hashAll(mcpServers),
         dailyReadGoalMinutes,
         reader,
+        Object.hash(
+          txtTocRules == null ? null : Object.hashAll(txtTocRules!),
+          dictionaryRules == null ? null : Object.hashAll(dictionaryRules!),
+        ),
       );
+}
+
+bool _ruleListsEqual<T>(List<T>? a, List<T>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

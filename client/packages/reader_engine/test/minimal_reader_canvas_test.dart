@@ -1,5 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_engine/reader_engine.dart';
@@ -34,6 +37,195 @@ void main() {
         ),
       ),
     );
+  }
+
+  testWidgets('chapter loading chip is centered on the reading canvas',
+      (tester) async {
+    tester.view.physicalSize = const Size(420, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final surface = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            key: surface,
+            width: 390,
+            height: 700,
+            child: MinimalReaderCanvas(
+              pages: buildChapterPages('Chapter', 'Text', 0),
+              chapterIndex: 0,
+              currentPageIndex: 0,
+              chapterTitle: 'Chapter',
+              scrollParagraphs: const [],
+              settings: const ReaderSettings(fontSize: 18),
+              progressLabel: '0%',
+              bookTitle: 'Book',
+              isLoadingChapter: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(
+      tester.getCenter(find.byKey(const ValueKey('reader-chapter-loading'))),
+      tester.getCenter(find.byKey(surface)),
+    );
+  });
+
+  for (final dividers in [true, false]) {
+    testWidgets('page chrome follows divider setting: $dividers', (tester) async {
+      tester.view.physicalSize = const Size(420, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final first = buildChapterPages('Old chapter', 'ONE', 0);
+      final second = buildChapterPages('New chapter', 'TWO', 1);
+      Future<void> show(int chapter) => tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 390,
+                  height: 700,
+                  child: MinimalReaderCanvas(
+                    pages: chapter == 0 ? first : second,
+                    chapterIndex: chapter,
+                    pageRevision: chapter,
+                    currentPageIndex: 0,
+                    chapterTitle: chapter == 0 ? 'Old chrome' : 'New chrome',
+                    scrollParagraphs: const [],
+                    settings: ReaderSettings(
+                      pageTurnMode: PageTurnMode.simulation,
+                      showPageDividers: dividers,
+                    ),
+                    progressLabel: chapter == 0 ? '14.0%' : '82.0%',
+                    bookTitle: 'Book',
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      await show(0);
+      await tester.pumpAndSettle();
+      final originalBody = tester.getRect(
+        find.byKey(const ValueKey('reader-page-0:0')),
+      );
+      if (dividers) {
+        expect(originalBody.top, greaterThan(30));
+      } else {
+        expect(originalBody.top, 0);
+      }
+      await show(1);
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(find.text('New chrome'), findsOneWidget);
+      expect(find.text('82.0%'), findsOneWidget);
+      expect(find.text('Old chrome'), dividers ? findsNothing : findsOneWidget);
+      expect(find.text('14.0%'), dividers ? findsNothing : findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('Old chrome'), findsNothing);
+    });
+  }
+
+  for (final dividers in [true, false]) {
+    for (final direction in [1, -1]) {
+      testWidgets('footer curl paints the lower corner: dividers=$dividers direction=$direction',
+          (tester) async {
+        tester.view.physicalSize = const Size(420, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final pages = buildChapterPages('Synthetic chapter', 'CURL', 0);
+        const boundaryKey = ValueKey('footer-curl-frame');
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.slateTeal),
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: boundaryKey,
+              child: SizedBox(
+                width: 390,
+                height: 700,
+                child: MinimalReaderCanvas(
+                  pages: pages,
+                  currentPageIndex: 1,
+                  chapterIndex: 0,
+                  chapterTitle: 'Synthetic chapter',
+                  scrollParagraphs: const [],
+                  settings: ReaderSettings(
+                    pageTurnMode: PageTurnMode.simulation,
+                    showPageDividers: dividers,
+                  ),
+                  progressLabel: '71.5%',
+                  bookTitle: 'Synthetic pages',
+                  hasPreviousPage: true,
+                  hasNextPage: true,
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(boundaryKey),
+        );
+        Future<ui.Image?> capture() => tester.runAsync(boundary.toImage);
+        final resting = (await capture())!;
+        final footer = tester.getRect(find.text('71.5%'));
+        final drag = await tester.startGesture(Offset(195, footer.center.dy));
+        await drag.moveBy(Offset(-31.0 * direction, 0));
+        await tester.pump();
+        await drag.moveBy(Offset(-18.0 * direction, -20));
+        await tester.pump();
+
+        final clipFinder = find.byWidgetPredicate(
+          (widget) => widget is ClipPath && widget.clipper is SimulationCurlClipper,
+        );
+        final clipper = tester.widget<ClipPath>(clipFinder).clipper!
+            as SimulationCurlClipper;
+        expect(clipper.corner, SimulationCurlCorner.bottom);
+        expect(clipper.direction, direction);
+        expect(clipper.touchYRatio, lessThan(1.0));
+        final moving = (await capture())!;
+        await tester.runAsync(() async {
+          final oldPixels = (await resting.toByteData())!;
+          final newPixels = (await moving.toByteData())!;
+          var changedLower = 0;
+          var changedTop = 0;
+          var changedFooter = 0;
+          for (var y = 0; y < moving.height; y++) {
+            for (var x = 0; x < moving.width; x++) {
+              final i = (y * moving.width + x) * 4;
+              if (oldPixels.getUint32(i) == newPixels.getUint32(i)) continue;
+              if (y < moving.height * 0.55) changedTop++;
+              if (y >= moving.height * 0.73) changedLower++;
+              if (y >= footer.top.floor()) changedFooter++;
+            }
+          }
+          expect(changedTop, 0);
+          expect(changedLower, greaterThan(400));
+          if (dividers) {
+            expect(changedFooter, 0, reason: 'split footer must stay in place');
+          } else {
+            expect(changedFooter, greaterThan(100), reason: 'whole footer rolls');
+          }
+        });
+        resting.dispose();
+        moving.dispose();
+        await drag.moveBy(Offset(-120.0 * direction, -85));
+        await tester.pump();
+        final midClipper = tester.widget<ClipPath>(clipFinder).clipper!
+            as SimulationCurlClipper;
+        expect(midClipper.progress, greaterThan(0.4));
+        expect(midClipper.touchYRatio, lessThan(clipper.touchYRatio));
+        await drag.cancel();
+        await tester.pumpAndSettle();
+        expect(clipFinder, findsNothing);
+      });
+    }
   }
 
   group('MinimalReaderCanvas regression (AC-10, AC-11, R6)', () {
@@ -187,6 +379,7 @@ void main() {
 
       final pages = buildChapterPages('第一章', 'SIM', 0);
       var nextCount = 0;
+      var bookmarks = 0;
 
       await tester.pumpWidget(
         MaterialApp(
@@ -205,12 +398,37 @@ void main() {
                 bookTitle: '测试书',
                 hasNextPage: true,
                 onTapNext: () => nextCount++,
+                onSwipeDownBookmark: () => bookmarks++,
               ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
+
+      final cornerClip = find.byWidgetPredicate(
+        (widget) => widget is ClipPath && widget.clipper is SimulationCurlClipper,
+      );
+      for (final (start, corner) in [
+        (const Offset(380, 24), SimulationCurlCorner.top),
+        (const Offset(380, 674), SimulationCurlCorner.bottom),
+      ]) {
+        final cornerDrag = await tester.startGesture(start);
+        final dy = corner == SimulationCurlCorner.top ? 38.0 : -38.0;
+        await cornerDrag.moveBy(Offset(-12, dy));
+        await tester.pump();
+        await cornerDrag.moveBy(Offset(-30, dy));
+        await tester.pump();
+        await cornerDrag.moveBy(const Offset(-23, 0));
+        await tester.pump();
+        final clipper =
+            tester.widget<ClipPath>(cornerClip).clipper! as SimulationCurlClipper;
+        expect(clipper.corner, corner);
+        expect(bookmarks, 0);
+        await cornerDrag.cancel();
+        await tester.pumpAndSettle();
+        expect(nextCount, 0);
+      }
 
       // Short slow drag (< 25% of 400 = 100px) -> rebounds
       await tester.timedDragFrom(
