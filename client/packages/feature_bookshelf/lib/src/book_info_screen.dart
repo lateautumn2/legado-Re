@@ -19,6 +19,7 @@ class BookInfoScreen extends StatefulWidget {
     this.onAddToBookshelf,
     this.onRemoveFromBookshelf,
     this.onStartReading,
+    this.onDownload,
     this.onLoadAnnotations,
     this.onSelectBookmark,
     this.onDeleteBookmark,
@@ -68,6 +69,13 @@ class BookInfoScreen extends StatefulWidget {
   final ValueChanged<ReadingHighlight>? onSelectHighlight;
   final Future<void> Function(ReadingHighlight highlight)? onEditHighlight;
   final void Function(Book book, String id)? onDeleteHighlight;
+  final Future<String?> Function(
+    Book book,
+    List<BookChapter> chapters,
+    ValueChanged<({int completed, int total})> onProgress,
+    bool Function() isCancelled,
+  )?
+  onDownload;
   final String? initialError;
   final String? initialChallengeUrl;
   final Map<String, String> initialChallengeHeaders;
@@ -86,6 +94,10 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
   bool _verifyingWebView = false;
   bool _busyAction = false;
   bool _choosingSource = false;
+  bool _downloading = false;
+  bool _cancelDownload = false;
+  ({int completed, int total})? _downloadProgress;
+  String? _downloadMessage;
   String? _errorText;
   String? _challengeUrl;
   Map<String, String> _challengeHeaders = const <String, String>{};
@@ -359,7 +371,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
   }
 
   Future<void> _openChangeSourceSheet() async {
-    if (_book.isLocal || _choosingSource) return;
+    if (_book.isLocal || _choosingSource || _downloading) return;
     _choosingSource = true;
     final book = _book;
     final loader = widget.onLoadCandidates;
@@ -370,8 +382,11 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
         initialCandidates: widget.initialCandidates,
         findCandidates: loader == null ? null : () => loader(book),
       );
-      if (!mounted || candidate == null || _book.id != book.id ||
-          _book.bookUrl != book.bookUrl || _book.sourceUrl != book.sourceUrl) {
+      if (!mounted ||
+          candidate == null ||
+          _book.id != book.id ||
+          _book.bookUrl != book.bookUrl ||
+          _book.sourceUrl != book.sourceUrl) {
         return;
       }
       await _switchToCandidate(candidate);
@@ -382,7 +397,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
 
   Future<void> _switchToCandidate(BookSourceCandidate cand) async {
     final switcher = widget.onSwitchSource;
-    if (switcher == null) {
+    if (switcher == null || _downloading) {
       return;
     }
     setState(() => _loadingDetail = true);
@@ -394,6 +409,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
       setState(() {
         _book = result.book;
         _chapters = result.chapters;
+        _downloadMessage = null;
       });
     } catch (error) {
       if (!mounted) {
@@ -483,6 +499,31 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
         .where((s) => s.isNotEmpty)
         .take(5)
         .toList(growable: false);
+  }
+
+  Future<void> _downloadBook() async {
+    final download = widget.onDownload;
+    if (download == null || _downloading) return;
+    setState(() {
+      _downloading = true;
+      _cancelDownload = false;
+      _downloadProgress = null;
+      _downloadMessage = null;
+    });
+
+    try {
+      final path = await download(_book, _chapters, (progress) {
+        if (mounted && !_cancelDownload) {
+          setState(() => _downloadProgress = progress);
+        }
+      }, () => !mounted || _cancelDownload);
+      if (!mounted) return;
+      setState(() => _downloadMessage = path == null ? '下载已取消' : '已下载：$path');
+    } catch (error) {
+      if (mounted) setState(() => _downloadMessage = '下载失败：$error');
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
   }
 
   @override
@@ -607,7 +648,9 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                                 : MinimalPill(
                                     label: '换源',
                                     selected: true,
-                                    onTap: _openChangeSourceSheet,
+                                    onTap: _downloading
+                                        ? null
+                                        : _openChangeSourceSheet,
                                   ),
                           ),
                           const HairlineDivider(),
@@ -638,6 +681,42 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                             icon: Icons.bookmark_outline_rounded,
                             title: '进度：$_readingPosition',
                           ),
+                          if (widget.onDownload != null &&
+                              !_book.isLocal &&
+                              _book.mediaType == BookMediaType.text) ...[
+                            const HairlineDivider(),
+                            MinimalSettingRow(
+                              icon: Icons.download_outlined,
+                              title: '下载书籍',
+                              subtitle: _downloading
+                                  ? _cancelDownload
+                                        ? '正在取消…'
+                                        : _downloadProgress == null
+                                        ? '正在获取目录…'
+                                        : '${_downloadProgress!.completed} / ${_downloadProgress!.total} 章'
+                                  : _downloadMessage ?? '保存当前目录中的章节为 TXT',
+                              trailing: _downloading
+                                  ? TextButton(
+                                      onPressed: _cancelDownload
+                                          ? null
+                                          : () => setState(
+                                              () => _cancelDownload = true,
+                                            ),
+                                      child: const Text('取消'),
+                                    )
+                                  : null,
+                              onTap: _downloading || _loadingDetail
+                                  ? null
+                                  : _downloadBook,
+                            ),
+                            if (_downloading)
+                              LinearProgressIndicator(
+                                value: _downloadProgress == null
+                                    ? null
+                                    : _downloadProgress!.completed /
+                                          _downloadProgress!.total,
+                              ),
+                          ],
                         ],
                       ),
                     ),

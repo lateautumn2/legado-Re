@@ -52,6 +52,7 @@ void main() {
       ProviderScope(
         overrides: [
           initialBooksProvider.overrideWithValue(const [_novel, _video]),
+          bookFileStoragePathProvider.overrideWith((ref) async => '测试书库目录'),
           initialSettingsProvider.overrideWithValue(
             const AppSettings(enableReplaceRules: false),
           ),
@@ -69,6 +70,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(entry.hitTestable(), findsOneWidget);
     await tester.tap(entry);
+    await tester.pumpAndSettle();
+
+    final storage = find.text('书籍存储目录');
+    await tester.ensureVisible(storage);
+    expect(find.text('测试书库目录'), findsOneWidget);
+    await tester.tap(storage);
+    await tester.pumpAndSettle();
+    expect(find.text('选择存储目录'), findsOneWidget);
+    expect(find.text('复制当前路径'), findsOneWidget);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     final purificationSwitch = find.descendant(
@@ -136,6 +147,7 @@ void main() {
             AppSettings(libraryReading: preferences),
           ),
           initialBooksProvider.overrideWithValue(const [_novel, _video]),
+          bookFileStoragePathProvider.overrideWith((ref) async => '测试书库目录'),
           chapterRepositoryProvider.overrideWithValue(chapters),
         ],
         child: const LegadoApp(),

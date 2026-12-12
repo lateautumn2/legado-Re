@@ -7,9 +7,13 @@ class LibraryReadingSettingsScreen extends StatefulWidget {
     super.key,
     required this.settings,
     required this.onChanged,
+    this.bookStoragePath,
+    this.onBookStorageTap,
   });
 
   final AppSettings settings;
+  final String? bookStoragePath;
+  final ValueChanged<GlobalKey>? onBookStorageTap;
   final ValueChanged<AppSettings> onChanged;
 
   @override
@@ -20,6 +24,7 @@ class LibraryReadingSettingsScreen extends StatefulWidget {
 class _LibraryReadingSettingsScreenState
     extends State<LibraryReadingSettingsScreen> {
   final _sort = GlobalKey();
+  final _bookStorage = GlobalKey();
 
   String _sortLabel(BookshelfSort sort) => switch (sort) {
     BookshelfSort.recentRead => '最近阅读',
@@ -106,6 +111,16 @@ class _LibraryReadingSettingsScreenState
                     ),
                   ),
                 ),
+                if (widget.onBookStorageTap != null) ...[
+                  const HairlineDivider(),
+                  MinimalSettingRow(
+                    key: _bookStorage,
+                    icon: Icons.folder_outlined,
+                    title: '书籍存储目录',
+                    subtitle: widget.bookStoragePath ?? '应用默认目录',
+                    onTap: () => widget.onBookStorageTap!(_bookStorage),
+                  ),
+                ],
               ],
             ),
           ),

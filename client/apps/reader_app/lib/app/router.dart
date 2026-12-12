@@ -15,12 +15,15 @@ import 'package:feature_source/feature_source.dart';
 import 'package:feature_tts/feature_tts.dart';
 import 'package:feature_video/feature_video.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
+import 'package:reader_app/app/book_download.dart';
+import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/cache_management.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
 import 'package:reader_app/app/providers.dart';
@@ -948,6 +951,33 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         }
         return refreshed;
       },
+      onDownload: (book, chapters, onProgress, isCancelled) async {
+        final storage = ref.read(bookFileStorageProvider);
+        try {
+          final file = await ref.read(bookDownloadServiceProvider).download(
+                book: book,
+                storage: storage,
+                loadChapters: () async => chapters.isNotEmpty
+                    ? chapters
+                    : await onlineService.loadCatalogForDownload(
+                        book,
+                        isCancelled: isCancelled,
+                      ),
+                loadContent: (chapter) => onlineService.loadChapterForDownload(
+                  book,
+                  chapter,
+                  isCancelled: isCancelled,
+                ),
+                onProgress: onProgress,
+                isCancelled: isCancelled,
+              );
+          return file.path;
+        } on BookDownloadCancelled {
+          return null;
+        } on FileSystemException {
+          throw const BookDownloadException('无法写入书籍存储目录，请在阅读设置中检查');
+        }
+      },
       onLoadCandidates: onlineService.findChangeSourceCandidates,
       onSwitchSource: (currentBook, candidate) async {
         final saveOnShelf = shelfBooks.any((b) => b.id == currentBook.id);
@@ -1314,14 +1344,96 @@ class _BackupConfigRoute extends ConsumerWidget {
   }
 }
 
-class _LibraryReadingSettingsRoute extends ConsumerWidget {
+enum _BookDirectoryAction { choose, open, copy, reset }
+
+class _LibraryReadingSettingsRoute extends ConsumerStatefulWidget {
   const _LibraryReadingSettingsRoute();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_LibraryReadingSettingsRoute> createState() =>
+      _LibraryReadingSettingsRouteState();
+}
+
+class _LibraryReadingSettingsRouteState
+    extends ConsumerState<_LibraryReadingSettingsRoute> {
+  bool _working = false;
+
+  Future<void> _editBookStorage(GlobalKey anchor) async {
+    if (_working) return;
+    setState(() => _working = true);
+    try {
+      final storage = ref.read(bookFileStorageProvider);
+      final path = ref.read(bookFileStoragePathProvider).asData?.value;
+      final action = await showFloatingMenu<_BookDirectoryAction>(
+        context: context,
+        anchorKey: anchor,
+        items: [
+          const FloatingMenuItem(
+            value: _BookDirectoryAction.choose,
+            label: '选择存储目录',
+          ),
+          if (path != null && Platform.isWindows)
+            const FloatingMenuItem(
+              value: _BookDirectoryAction.open,
+              label: '打开当前目录',
+            ),
+          if (path != null)
+            const FloatingMenuItem(
+              value: _BookDirectoryAction.copy,
+              label: '复制当前路径',
+            ),
+          if (storage.customPath != null)
+            const FloatingMenuItem(
+              value: _BookDirectoryAction.reset,
+              label: '恢复默认目录',
+            ),
+        ],
+      );
+      if (!mounted || action == null) return;
+      switch (action) {
+        case _BookDirectoryAction.choose:
+          final selected = await FilePicker.platform.getDirectoryPath(
+            dialogTitle: '选择书籍存储目录',
+          );
+          if (!mounted || selected == null) return;
+          final newPath = await BookFileStorage.validateSelection(selected);
+          if (!mounted) return;
+          ref.read(bookFileDirectoryProvider.notifier)
+              .selectValidatedDirectory(newPath);
+          _message('已更新书籍目录。已有书籍保留在原位置。');
+        case _BookDirectoryAction.open:
+          final dir = await storage.directory();
+          if (storage.customPath == null) await dir.create(recursive: true);
+          if (!await dir.exists()) {
+            throw const FileSystemException('书籍目录不存在');
+          }
+          await Process.start('explorer.exe', [dir.path]);
+        case _BookDirectoryAction.copy:
+          await Clipboard.setData(ClipboardData(text: path!));
+          if (mounted) _message('已复制当前路径');
+        case _BookDirectoryAction.reset:
+          ref.read(bookFileDirectoryProvider.notifier)
+              .selectValidatedDirectory(null);
+          _message('已恢复默认目录。已有书籍保留在原位置。');
+      }
+    } catch (_) {
+      if (mounted) _message('无法访问此目录，请选择应用可写的本地文件夹。');
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  void _message(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return LibraryReadingSettingsScreen(
       settings: ref.watch(appSettingsProvider),
       onChanged: ref.read(appSettingsProvider.notifier).updateSettings,
+      bookStoragePath: ref.watch(bookFileStoragePathProvider).asData?.value,
+      onBookStorageTap: _editBookStorage,
     );
   }
 }

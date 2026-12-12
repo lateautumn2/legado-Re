@@ -995,6 +995,74 @@ class OnlineBookService {
     return processed;
   }
 
+  /// Fetch a fresh catalog only if the detail page and cache have none.
+  /// Exporting a file must not implicitly add a search result to the shelf.
+  Future<List<BookChapter>> loadCatalogForDownload(
+    Book book, {
+    required bool Function() isCancelled,
+  }) async {
+    final existing = await _chapterRepo.listChapters(book.id);
+    if (existing.isNotEmpty || isCancelled()) return existing;
+    final scopeUrl = book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl;
+    final source = await _findSourceByUrlOrName(
+      sourceUrl: scopeUrl,
+      sourceName: book.originName,
+    );
+    if (source == null || !source.enabled) {
+      throw StateError('当前书源不可用');
+    }
+    final effectiveBook = book.tocUrl.isNotEmpty
+        ? book
+        : book.copyWith(
+            tocUrl: book.bookUrl.isNotEmpty ? book.bookUrl : book.originUrl,
+          );
+    final result = await _router.getChapterList(
+      source,
+      effectiveBook,
+      canStart: () => !isCancelled(),
+    );
+    return result.data
+        .map((chapter) => chapter.copyWith(bookId: book.id))
+        .toList(growable: false);
+  }
+
+  /// Lookup must match the download's catalog snapshot, not just its index.
+  /// Background refresh/change-source may make a stored index point elsewhere.
+  Future<String> loadChapterForDownload(
+    Book book,
+    BookChapter chapter, {
+    required bool Function() isCancelled,
+  }) async {
+    final existing = await _chapterRepo.getChapter(book.id, chapter.index);
+    if (existing != null &&
+        existing.id == chapter.id &&
+        existing.url == chapter.url &&
+        existing.content?.trim().isNotEmpty == true) {
+      return existing.content!;
+    }
+    final inline = chapter.content;
+    if (inline != null && inline.trim().isNotEmpty) return inline;
+    final scopeUrl = book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl;
+    final source = await _findSourceByUrlOrName(
+      sourceUrl: scopeUrl,
+      sourceName: book.originName,
+    );
+    if (source == null || !source.enabled || chapter.url.trim().isEmpty) {
+      throw StateError('本章没有可用的书源或链接');
+    }
+    final result = await _router.getContent(
+      source,
+      book,
+      chapter,
+      canStart: () => !isCancelled(),
+    );
+    final content = result.data;
+    if (!isCancelled() && content.trim().isNotEmpty) {
+      await _chapterRepo.savePrefetchedChapter(chapter, content);
+    }
+    return content;
+  }
+
   Future<void> prefetchNextChapters(
     Book book,
     BookChapter current, {

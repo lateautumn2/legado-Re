@@ -10,6 +10,7 @@ import 'package:feature_ai/feature_ai.dart';
 import 'package:feature_tts/feature_tts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/local_book_importer.dart';
 import 'package:reader_app/app/online_book_service.dart';
 import 'package:reader_app/app/webview/flutter_inappwebview_bridge.dart';
@@ -185,10 +186,52 @@ final Provider<List<ReplaceRule>> initialReplaceRulesProvider =
 final Provider<List<Bookmark>> initialAllBookmarksProvider =
     Provider<List<Bookmark>>((ref) => const <Bookmark>[]);
 
+final bookFileDirectoryProvider =
+    NotifierProvider<BookFileDirectoryNotifier, String?>(
+      BookFileDirectoryNotifier.new,
+    );
+
+class BookFileDirectoryNotifier extends Notifier<String?> {
+  static const _key = 'book_file_directory';
+
+  @override
+  String? build() {
+    final db = ref.watch(databaseProvider);
+    final rows = db?.raw.select(
+      'SELECT value FROM app_kv WHERE key = ?;',
+      [_key],
+    );
+    return rows == null || rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  void selectValidatedDirectory(String? path) {
+    final db = ref.read(databaseProvider);
+    if (path == null) {
+      db?.raw.execute('DELETE FROM app_kv WHERE key = ?;', [_key]);
+    } else {
+      db?.raw.execute(
+        'INSERT INTO app_kv (key, value) VALUES (?, ?) '
+        'ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+        [_key, path],
+      );
+    }
+    state = path;
+  }
+}
+
+final bookFileStorageProvider = Provider<BookFileStorage>(
+  (ref) => BookFileStorage(customPath: ref.watch(bookFileDirectoryProvider)),
+);
+
+final bookFileStoragePathProvider = FutureProvider<String>(
+  (ref) async => (await ref.watch(bookFileStorageProvider).directory()).path,
+);
+
 final Provider<LocalBookImporter> localBookImporterProvider =
     Provider<LocalBookImporter>((ref) {
   final rules = ref.watch(appSettingsProvider.select((s) => s.effectiveTxtTocRules));
   return LocalBookImporter(
+    storage: ref.watch(bookFileStorageProvider),
     bookRepository: ref.watch(bookRepositoryProvider),
     chapterRepository: ref.watch(chapterRepositoryProvider),
     parserFacade: LocalBookParserFacade(txtParser: TxtBookParser(rules: rules)),
