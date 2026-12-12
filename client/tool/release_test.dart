@@ -94,5 +94,11 @@ void main() {
     ).contains('--export-options-plist=/tmp/export.plist'),
     'Release export forwards explicit signing configuration',
   );
+  check(
+    flutterBuildArguments(version, 'windows').join(' ') ==
+        'build windows --release --build-name=3.26.121101 '
+            '--build-number=26121101',
+    'Windows release uses the same human-readable tag',
+  );
   stdout.writeln('Reading Re release validation passed.');
 }

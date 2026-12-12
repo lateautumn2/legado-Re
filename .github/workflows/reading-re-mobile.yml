@@ -1,4 +1,4 @@
-name: Reading Re mobile builds
+name: Reading Re builds
 
 on:
   push:
@@ -196,10 +196,62 @@ jobs:
           path: Reading-Re-*-ios-arm64-unsigned.ipa
           if-no-files-found: error
 
+  windows:
+    name: Windows x64 portable ZIP
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up pinned Flutter and Windows tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Join-Path $env:RUNNER_TEMP 'reading-re-flutter'
+          git clone --depth 1 --branch $env:FLUTTER_TAG https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -ne 0 -or (git -C $sdk rev-parse HEAD) -cne $env:FLUTTER_COMMIT) {
+            throw 'Unexpected Flutter SDK commit'
+          }
+          if (!(Get-Command nuget -ErrorAction SilentlyContinue)) {
+            throw 'NuGet is required for the Windows WebView2 plugin'
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $sdk 'bin') -Encoding utf8
+      - name: Validate release version
+        shell: pwsh
+        env:
+          GIT_REF_NAME: ${{ github.ref_name }}
+          GIT_REF_TYPE: ${{ github.ref_type }}
+        run: |
+          dart client/tool/release_test.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:GIT_REF_TYPE -eq 'tag') {
+            $tag = $env:GIT_REF_NAME
+          } else {
+            $tag = dart client/tool/release.dart current-tag
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          dart client/tool/release.dart verify $tag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "BUILD_TAG=$tag" -Encoding utf8
+      - name: Resolve locked dependencies
+        working-directory: client
+        run: flutter pub get --enforce-lockfile
+      - name: Build Windows and verify portable ZIP
+        shell: pwsh
+        run: |
+          dart client/tool/release.dart build windows $env:BUILD_TAG
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./client/tool/package_windows.ps1 -Tag $env:BUILD_TAG -OutputDirectory . -BuildDirectory client/apps/reader_app/build/windows/x64/runner/Release
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: Reading-Re-windows-x64
+          path: Reading-Re-*-windows-x64.zip
+          if-no-files-found: error
+
   publish:
-    name: Publish verified APK and/or IPA
-    needs: [android, ios]
-    if: ${{ !cancelled() && github.ref_type == 'tag' && (needs.ios.result == 'success' || (needs.android.result == 'success' && vars.READING_RE_ANDROID_CERT_SHA256 != '')) }}
+    name: Publish verified release packages
+    needs: [android, ios, windows]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && (needs.windows.result == 'success' || needs.ios.result == 'success' || (needs.android.result == 'success' && vars.READING_RE_ANDROID_CERT_SHA256 != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -216,6 +268,11 @@ jobs:
         with:
           name: Reading-Re-android-arm64-release
           path: release-assets
+      - uses: actions/download-artifact@v8
+        if: needs.windows.result == 'success'
+        with:
+          name: Reading-Re-windows-x64
+          path: release-assets
       - name: Publish verified packages for the existing tag
         shell: bash
         env:
@@ -223,8 +280,10 @@ jobs:
           BUILD_TAG: ${{ github.ref_name }}
           EXPECT_APK: ${{ needs.android.result == 'success' && vars.READING_RE_ANDROID_CERT_SHA256 != '' }}
           EXPECT_IPA: ${{ needs.ios.result == 'success' }}
+          EXPECT_WINDOWS: ${{ needs.windows.result == 'success' }}
         run: |
           set -euo pipefail
           if [ "$EXPECT_APK" = true ]; then test -s "release-assets/Reading-Re-$BUILD_TAG-android-arm64.apk"; fi
           if [ "$EXPECT_IPA" = true ]; then test -s "release-assets/Reading-Re-$BUILD_TAG-ios-arm64-unsigned.ipa"; fi
+          if [ "$EXPECT_WINDOWS" = true ]; then test -s "release-assets/Reading-Re-$BUILD_TAG-windows-x64.zip"; fi
           bash client/tool/publish_mobile_release.sh "$BUILD_TAG" release-assets

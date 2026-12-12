@@ -17,7 +17,7 @@ if [[ "$tag_commit" != "$(git rev-parse HEAD)" ]]; then
 fi
 
 files=()
-for suffix in android-arm64.apk ios-arm64-unsigned.ipa; do
+for suffix in android-arm64.apk ios-arm64-unsigned.ipa windows-x64.zip; do
   file="$assets/Reading-Re-$tag-$suffix"
   if [ -s "$file" ]; then files+=("$file"); fi
 done

@@ -19,10 +19,10 @@
 
 ## GitHub Actions
 
-[Reading Re mobile builds](../.github/workflows/reading-re-mobile.yml) 读取提交中的锁文件并校验版本：
+[Reading Re builds](../.github/workflows/reading-re-mobile.yml) 读取提交中的锁文件并校验版本：
 
-- 在 Actions 中选择 `main` 手动运行，或向 `main` / `refactor/flutter` 提 PR：构建 Android ARM64 调试 APK 和 iOS ARM64 未签名 IPA，验证版本但不创建 Release。手动运行可在 Artifacts 下载产物。
-- 推送符合格式的 tag（或在 Actions 手动选择这个 tag）：校验 tag 与 `pubspec` 一致，将成功构建的 iOS ARM64 未签名 IPA 和 Android ARM64 签名 APK 发布到 [GitHub Releases](https://github.com/lateautumn2/legado-Re/releases)。任一平台失败不阻挡另一平台发布，重跑后只补传缺失的安装包。未配置 Android 签名时，调试包只在 Actions 的 Artifacts 提供。
+- 在 Actions 中选择 `main` 手动运行，或向 `main` / `refactor/flutter` 提 PR：构建 Android ARM64 调试 APK、iOS ARM64 未签名 IPA 和 Windows x64 便携 ZIP，验证版本但不创建 Release。手动运行可在 Artifacts 下载产物。
+- 推送符合格式的 tag（或在 Actions 手动选择这个 tag）：校验 tag 与 `pubspec` 一致，将成功构建的 iOS ARM64 未签名 IPA、Android ARM64 签名 APK 和 Windows x64 便携 ZIP 发布到 [GitHub Releases](https://github.com/lateautumn2/legado-Re/releases)。任一平台失败不阻挡另一平台发布，重跑后只补传缺失的安装包。未配置 Android 签名时，调试包只在 Actions 的 Artifacts 提供。
 
 发布前，确认将要打 tag 的提交包含正确的版本号，以及本次的版本说明（如有）。完成分支检查后，再给这个提交打 tag，并确认推送的是 [阅读 Re 仓库](https://github.com/lateautumn2/legado-Re)。
 
@@ -30,6 +30,7 @@
 | --- | --- | --- | --- |
 | Android `arm64-v8a` | `Reading-Re-android-arm64-release` | `Reading-Re-<tag>-android-arm64.apk` | ARM64 Android，独立签名验证通过才会公开发布 |
 | Android 调试 | `Reading-Re-android-arm64-debug` | `Reading-Re-<tag>-android-arm64-debug.apk` | 仅供测试；不同构建的调试证书未必相同 |
+| Windows x64 | Reading-Re-windows-x64 | Reading-Re-<tag>-windows-x64.zip | 完整解压后启动 reader_app.exe |
 | iOS 真机 ARM64 | `Reading-Re-ios-arm64-unsigned` | `Reading-Re-<tag>-ios-arm64-unsigned.ipa` | 自行签名后侧载，不能直接安装 |
 
 工作流只给已存在且指向构建提交的 tag 创建 Release，不移动旧 tag，也不覆盖已发布的文件。iOS IPA 可独立发布，不等待 Android 签名材料。工作流不上传 App Store Connect。
@@ -88,4 +89,4 @@ dart client/tool/release.dart build windows 3.26.121101
 
 - `apk-arm64` 仅生成 ARM64 包。仍可以用 `apk` 或 `appbundle` 作为本地构建目标。
 - `ios` 生成无签名的真机 `.app`，GitHub 通过 `client/tool/package_unsigned_ios.sh` 将它打包成 IPA；`ipa` 则用于本地签名导出，需要 macOS、Xcode 和签名。按需设置 `READING_RE_IOS_EXPORT_OPTIONS_PLIST` 指向本地导出配置。不要直接用默认的 `flutter build ipa` 沿用 Android 构建号。
-- Windows 生成便携程序而非自动更新安装器；退出应用后替换整套程序文件，保留原数据路径。Windows 代码签名不在当前移动端 Actions 工作流中。
+- Windows 生成便携程序而非自动更新安装器；退出应用后替换整套程序文件，保留原数据路径。Windows 便携包未签名。完整解压再启动 reader_app.exe，不要只拷贝 EXE；WebView 书源需要系统的 Microsoft Edge WebView2 Runtime。
