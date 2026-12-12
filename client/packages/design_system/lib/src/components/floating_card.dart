@@ -1,4 +1,4 @@
-﻿import 'package:design_system/src/tokens/app_tokens.dart';
+import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
 class FloatingCard extends StatelessWidget {
@@ -51,6 +51,7 @@ class FloatingCard extends StatelessWidget {
       margin: margin,
       decoration: BoxDecoration(
         color: backgroundColor ?? tokens.cardSurface,
+        gradient: backgroundColor == null ? tokens.surfaceGradient : null,
         borderRadius: resolvedRadius,
         border: Border.all(
           color: borderColor ?? tokens.hairlineBorder,

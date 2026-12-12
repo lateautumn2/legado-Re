@@ -13,6 +13,7 @@ class MinimalBookCover extends StatelessWidget {
     this.compact = false,
     this.borderRadius,
     this.showMediaBadge = true,
+    this.showEditorialText = true,
   });
 
   final String title;
@@ -24,6 +25,7 @@ class MinimalBookCover extends StatelessWidget {
   final bool compact;
   final double? borderRadius;
   final bool showMediaBadge;
+  final bool showEditorialText;
 
   static const List<Color> _lightTints = <Color>[
     Color(0xFFF3EFE6),
@@ -147,79 +149,88 @@ class MinimalBookCover extends StatelessWidget {
                   child: ColoredBox(color: spineColor),
                 ),
               ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  spineLeft + (compact ? 6 : 9),
-                  compact ? 6 : 9,
-                  compact ? 6 : 9,
-                  compact ? 6 : 9,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (showMediaBadge)
-                      Align(
-                        alignment: Alignment.topRight,
-                        child: Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: compact ? 4 : 6,
-                            vertical: compact ? 1.5 : 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.cardSurface.withValues(alpha: 0.78),
-                            borderRadius: BorderRadius.circular(5),
-                            border: Border.all(
-                              color: tokens.hairlineBorder,
-                              width: tokens.hairlineWidth,
+              if (!showEditorialText)
+                Center(
+                  child: Icon(
+                    Icons.auto_stories_outlined,
+                    color: tokens.inkMuted,
+                    size: compact ? 18 : 24,
+                  ),
+                )
+              else
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    spineLeft + (compact ? 6 : 9),
+                    compact ? 6 : 9,
+                    compact ? 6 : 9,
+                    compact ? 6 : 9,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (showMediaBadge)
+                        Align(
+                          alignment: Alignment.topRight,
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 4 : 6,
+                              vertical: compact ? 1.5 : 2,
                             ),
-                          ),
-                          child: Text(
-                            mediaLabel,
-                            style: TextStyle(
-                              color: tokens.inkSecondary,
-                              fontSize: compact ? 7.5 : 9,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.4,
+                            decoration: BoxDecoration(
+                              color: tokens.cardSurface.withValues(alpha: 0.78),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: tokens.hairlineBorder,
+                                width: tokens.hairlineWidth,
+                              ),
+                            ),
+                            child: Text(
+                              mediaLabel,
+                              style: TextStyle(
+                                color: tokens.inkSecondary,
+                                fontSize: compact ? 7.5 : 9,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.4,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    const Spacer(),
-                    if (!compact) ...<Widget>[
-                      Container(
-                        width: 18,
-                        height: 1.2,
-                        color: tokens.accent.withValues(alpha: 0.7),
-                      ),
-                      const SizedBox(height: 6),
-                    ],
-                    Text(
-                      title,
-                      maxLines: compact ? 2 : 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tokens.inkPrimary,
-                        fontSize: compact ? 9.5 : 13,
-                        fontWeight: FontWeight.w600,
-                        height: 1.22,
-                        letterSpacing: -0.1,
-                      ),
-                    ),
-                    if (!compact && author.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 4),
+                      const Spacer(),
+                      if (!compact) ...<Widget>[
+                        Container(
+                          width: 18,
+                          height: 1.2,
+                          color: tokens.accent.withValues(alpha: 0.7),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                       Text(
-                        author,
-                        maxLines: 1,
+                        title,
+                        maxLines: compact ? 2 : 3,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: tokens.inkMuted,
-                          fontSize: 10.5,
+                          color: tokens.inkPrimary,
+                          fontSize: compact ? 9.5 : 13,
+                          fontWeight: FontWeight.w600,
+                          height: 1.22,
+                          letterSpacing: -0.1,
                         ),
                       ),
+                      if (!compact && author.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 4),
+                        Text(
+                          author,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.inkMuted,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
             ],
           );
         },

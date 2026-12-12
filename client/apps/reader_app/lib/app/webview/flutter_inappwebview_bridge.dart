@@ -169,6 +169,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     String? ajaxRegex,
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    SourceTransportMetrics.recordWebView();
     final normalizedUrl = DioHttpClient.normalizeUrlScheme(url);
     final parsedUri = Uri.tryParse(normalizedUrl);
     final defaultUa = await getDefaultUserAgent();

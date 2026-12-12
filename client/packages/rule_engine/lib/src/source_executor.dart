@@ -39,6 +39,15 @@ class RuleExecutionResult<T> {
   final RuleExecutionOrigin origin;
 }
 
+class TocHttpStatusException implements Exception {
+  const TocHttpStatusException(this.statusCode);
+
+  final int statusCode;
+
+  @override
+  String toString() => '书源返回 HTTP $statusCode，无法获取目录';
+}
+
 class UnsupportedRuleException implements Exception {
   const UnsupportedRuleException(this.message);
 

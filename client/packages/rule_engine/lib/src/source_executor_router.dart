@@ -1,4 +1,5 @@
 import 'package:core_domain/core_domain.dart';
+import 'package:core_network/core_network.dart';
 import 'package:rule_engine/src/source_executor.dart';
 import 'package:rule_engine/src/source_request_scheduler.dart';
 
@@ -20,18 +21,30 @@ class SourceExecutorRouter {
     Duration timeout,
     Future<T> Function() execute, {
     bool Function()? canStart,
-  }) =>
-      scheduler?.run(
+  }) async {
+    final queue = scheduler;
+    if (queue != null) {
+      return queue.run(
         usesWebView: source.isQysg,
         // The cached QYSG page carries per-source session state.
         exclusiveKey: source.isQysg ? source.url : null,
         canStart: canStart,
         timeout: timeout,
         execute: execute,
-      ) ??
-      (canStart?.call() == false
-          ? Future<T>.error(const SourceRequestSupersededException())
-          : execute().timeout(timeout));
+      );
+    }
+    if (canStart?.call() == false) {
+      throw const SourceRequestSupersededException();
+    }
+    final deadline = SourceRequestDeadline(timeout, canContinue: canStart);
+    try {
+      return await deadline.run(execute).timeout(timeout);
+    } on SourceRequestDiscardedException {
+      throw const SourceRequestSupersededException();
+    } finally {
+      deadline.expire();
+    }
+  }
 
   Future<RuleExecutionResult<List<SearchResultItem>>> search(
     BookSource source,
@@ -54,6 +67,7 @@ class SourceExecutorRouter {
     BookSource source,
     String exploreUrl, {
     int page = 1,
+    bool Function()? canStart,
   }) {
     return runSourceWork(
       source,
@@ -62,6 +76,7 @@ class SourceExecutorRouter {
         source,
         (executor) => executor.explore(source, exploreUrl, page: page),
       ),
+      canStart: canStart,
     );
   }
 
@@ -81,8 +96,9 @@ class SourceExecutorRouter {
 
   Future<RuleExecutionResult<List<BookChapter>>> getChapterList(
     BookSource source,
-    Book book,
-  ) {
+    Book book, {
+    bool Function()? canStart,
+  }) {
     return runSourceWork(
       source,
       Duration(seconds: source.isQysg ? 90 : 30),
@@ -90,6 +106,7 @@ class SourceExecutorRouter {
         source,
         (executor) => executor.getChapterList(source, book),
       ),
+      canStart: canStart,
     );
   }
 
@@ -98,6 +115,7 @@ class SourceExecutorRouter {
     Book book,
     BookChapter chapter, {
     Duration? timeout,
+    bool Function()? canStart,
   }) {
     return runSourceWork(
       source,
@@ -106,6 +124,7 @@ class SourceExecutorRouter {
         source,
         (executor) => executor.getContent(source, book, chapter),
       ),
+      canStart: canStart,
     );
   }
 

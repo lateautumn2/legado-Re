@@ -1,4 +1,6 @@
 import 'package:core_domain/core_domain.dart';
+import 'package:design_system/src/theme/app_motion.dart';
+import 'package:design_system/src/theme/app_style_palette.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,46 +19,46 @@ class AppTheme {
         },
       );
 
-  static final PageTransitionsTheme _pageTransitions = PageTransitionsTheme(
-    builders: {
-      ...const PageTransitionsTheme().builders,
-      TargetPlatform.fuchsia: const _LegadoDesktopPageTransitions(),
-      TargetPlatform.linux: const _LegadoDesktopPageTransitions(),
-      TargetPlatform.macOS: const _LegadoDesktopPageTransitions(),
-      TargetPlatform.windows: const _LegadoDesktopPageTransitions(),
-    },
-  );
+  static final PageTransitionsTheme _pageTransitions =
+      AppMotion.pageTransitions;
 
   static AppTokens resolveTokens(
     ThemePreset preset,
     AccentPreset accent, {
+    AppStyle appStyle = AppStyle.classic,
     Brightness? platformBrightness,
   }) {
-    switch (preset) {
-      case ThemePreset.system:
-        return platformBrightness == Brightness.dark
-            ? AppTokens.inkDark(accent)
-            : AppTokens.paperLight(accent);
-      case ThemePreset.paperLight:
-        return AppTokens.paperLight(accent);
-      case ThemePreset.warmPaper:
-        return AppTokens.warmPaper(accent);
-      case ThemePreset.inkDark:
-        return AppTokens.inkDark(accent);
-    }
+    final dark =
+        appStyle.isDark ??
+        (preset == ThemePreset.inkDark ||
+            (preset == ThemePreset.system &&
+                platformBrightness == Brightness.dark));
+    return appStyle != AppStyle.classic
+        ? stylePalette(appStyle)
+        : switch (preset) {
+            ThemePreset.system =>
+              dark ? AppTokens.inkDark(accent) : AppTokens.paperLight(accent),
+            ThemePreset.paperLight => AppTokens.paperLight(accent),
+            ThemePreset.warmPaper => AppTokens.warmPaper(accent),
+            ThemePreset.inkDark => AppTokens.inkDark(accent),
+          };
   }
 
   static ThemeData build(
     ThemePreset preset,
     AccentPreset accent, {
+    AppStyle appStyle = AppStyle.classic,
     Brightness? platformBrightness,
   }) {
     final isDark =
-        preset == ThemePreset.inkDark ||
-        (preset == ThemePreset.system && platformBrightness == Brightness.dark);
+        appStyle.isDark ??
+        (preset == ThemePreset.inkDark ||
+            (preset == ThemePreset.system &&
+                platformBrightness == Brightness.dark));
     final tokens = resolveTokens(
       preset,
       accent,
+      appStyle: appStyle,
       platformBrightness: platformBrightness,
     );
     final brightness = isDark ? Brightness.dark : Brightness.light;
@@ -90,6 +92,10 @@ class AppTheme {
       surfaceTint: tokens.accent,
     );
 
+    final headingFont = appStyle == AppStyle.editorial ? 'serif' : null;
+    final headingWeight = appStyle == AppStyle.geometric
+        ? FontWeight.w800
+        : FontWeight.w600;
     return ThemeData(
       useMaterial3: true,
       pageTransitionsTheme: _pageTransitions,
@@ -169,6 +175,13 @@ class AppTheme {
         ),
       ),
       appBarTheme: AppBarTheme(
+        titleTextStyle: TextStyle(
+          color: tokens.inkPrimary,
+          fontFamily: headingFont,
+          fontSize: 19,
+          fontWeight: headingWeight,
+          letterSpacing: appStyle == AppStyle.editorial ? 1.2 : 0,
+        ),
         backgroundColor: Colors.transparent,
         foregroundColor: tokens.inkPrimary,
         surfaceTintColor: Colors.transparent,
@@ -232,6 +245,7 @@ class AppTheme {
       ),
       textTheme: TextTheme(
         headlineMedium: TextStyle(
+          fontFamily: headingFont,
           color: tokens.inkPrimary,
           fontSize: 28,
           fontWeight: FontWeight.w700,
@@ -239,22 +253,25 @@ class AppTheme {
           height: 1.22,
         ),
         headlineSmall: TextStyle(
+          fontFamily: headingFont,
           color: tokens.inkPrimary,
           fontSize: 22,
-          fontWeight: FontWeight.w600,
+          fontWeight: headingWeight,
           letterSpacing: -0.3,
         ),
         titleLarge: TextStyle(
+          fontFamily: headingFont,
           color: tokens.inkPrimary,
           fontSize: 22,
-          fontWeight: FontWeight.w600,
+          fontWeight: headingWeight,
           letterSpacing: -0.25,
           height: 1.28,
         ),
         titleMedium: TextStyle(
+          fontFamily: headingFont,
           color: tokens.inkPrimary,
           fontSize: 16,
-          fontWeight: FontWeight.w600,
+          fontWeight: headingWeight,
           letterSpacing: -0.1,
         ),
         titleSmall: TextStyle(
@@ -293,37 +310,4 @@ class _InstantPageTransitions extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) => child;
-}
-
-class _LegadoDesktopPageTransitions extends PageTransitionsBuilder {
-  const _LegadoDesktopPageTransitions();
-
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 240);
-
-  @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 185);
-
-  @override
-  Widget buildTransitions<T>(
-    PageRoute<T> route,
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    final progress = animation.drive(CurveTween(curve: Curves.easeOutCubic));
-    return ClipRect(
-      child: SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.045),
-          end: Offset.zero,
-        ).animate(progress),
-        child: ColoredBox(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          child: child,
-        ),
-      ),
-    );
-  }
 }

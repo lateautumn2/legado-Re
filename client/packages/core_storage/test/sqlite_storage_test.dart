@@ -618,7 +618,7 @@ void main() {
       final upgraded = LegadoDatabase.openFile(dbPath);
       expect(
         upgraded.raw.select('PRAGMA user_version;').first['user_version'],
-        5,
+        LegadoDatabase.schemaVersion,
       );
       final tableCheck = upgraded.raw.select(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='reading_highlights';",

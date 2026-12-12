@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 @immutable
 class AppTokens extends ThemeExtension<AppTokens> {
   const AppTokens({
+    this.appStyle = AppStyle.classic,
+    this.surfaceHighlight,
     required this.canvasBg,
     required this.cardSurface,
     required this.cardSurfaceSubtle,
@@ -24,6 +26,19 @@ class AppTokens extends ThemeExtension<AppTokens> {
     this.highlightPalette = ReaderHighlightPalette.paperLight,
     this.pageCurl = ReaderPageCurlTokens.paperLight,
   });
+
+  final AppStyle appStyle;
+  final Color? surfaceHighlight;
+
+  /// A painted highlight rather than a live blur on every scrolling card.
+  LinearGradient? get surfaceGradient => surfaceHighlight == null
+      ? null
+      : LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [surfaceHighlight!, cardSurface, cardSurfaceSubtle],
+          stops: const [0, .58, 1],
+        );
 
   final Color canvasBg;
   final Color cardSurface;
@@ -111,6 +126,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
 
   @override
   AppTokens copyWith({
+    AppStyle? appStyle,
+    Color? surfaceHighlight,
     Color? canvasBg,
     Color? cardSurface,
     Color? cardSurfaceSubtle,
@@ -129,6 +146,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     ReaderPageCurlTokens? pageCurl,
   }) {
     return AppTokens(
+      appStyle: appStyle ?? this.appStyle,
+      surfaceHighlight: surfaceHighlight ?? this.surfaceHighlight,
       canvasBg: canvasBg ?? this.canvasBg,
       cardSurface: cardSurface ?? this.cardSurface,
       cardSurfaceSubtle: cardSurfaceSubtle ?? this.cardSurfaceSubtle,
@@ -154,6 +173,15 @@ class AppTokens extends ThemeExtension<AppTokens> {
       return this;
     }
     return AppTokens(
+      appStyle: t < .5 ? appStyle : other.appStyle,
+      surfaceHighlight:
+          surfaceHighlight == null && other.surfaceHighlight == null
+          ? null
+          : Color.lerp(
+              surfaceHighlight ?? cardSurface,
+              other.surfaceHighlight ?? other.cardSurface,
+              t,
+            ),
       canvasBg: Color.lerp(canvasBg, other.canvasBg, t) ?? canvasBg,
       cardSurface: Color.lerp(cardSurface, other.cardSurface, t) ?? cardSurface,
       cardSurfaceSubtle:

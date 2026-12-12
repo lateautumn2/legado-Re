@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:feature_reader/src/reader_style_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -864,6 +865,7 @@ Future<void> showReaderTypographySheet({
   required BuildContext context,
   required ReaderSettings initialSettings,
   required ThemePreset initialThemePreset,
+  bool canFollowAppStyle = false,
   required AccentPreset accentPreset,
   required ValueChanged<ReaderSettings> onUpdateSettings,
   required ValueChanged<ThemePreset> onSelectThemePreset,
@@ -892,8 +894,10 @@ Future<void> showReaderTypographySheet({
                 decreaseLabel: 'A-',
                 increaseLabel: 'A+',
                 onStep: (delta) {
-                  final next =
-                      (localSettings.fontSize + delta).clamp(14.0, 26.0);
+                  final next = (localSettings.fontSize + delta).clamp(
+                    14.0,
+                    26.0,
+                  );
                   setSheetState(() {
                     localSettings = localSettings.copyWith(fontSize: next);
                   });
@@ -916,8 +920,10 @@ Future<void> showReaderTypographySheet({
                 decreaseLabel: '-',
                 increaseLabel: '+',
                 onStep: (delta) {
-                  final next = (localSettings.lineHeight + delta * 0.1)
-                      .clamp(1.3, 2.2);
+                  final next = (localSettings.lineHeight + delta * 0.1).clamp(
+                    1.3,
+                    2.2,
+                  );
                   setSheetState(() {
                     localSettings = localSettings.copyWith(lineHeight: next);
                   });
@@ -943,15 +949,17 @@ Future<void> showReaderTypographySheet({
                   final next = (localSettings.horizontalPadding + delta * 2.0)
                       .clamp(12.0, 36.0);
                   setSheetState(() {
-                    localSettings =
-                        localSettings.copyWith(horizontalPadding: next);
+                    localSettings = localSettings.copyWith(
+                      horizontalPadding: next,
+                    );
                   });
                   onUpdateSettings(localSettings);
                 },
                 onChanged: (value) {
                   setSheetState(() {
-                    localSettings =
-                        localSettings.copyWith(horizontalPadding: value);
+                    localSettings = localSettings.copyWith(
+                      horizontalPadding: value,
+                    );
                   });
                   onUpdateSettings(localSettings);
                 },
@@ -971,85 +979,119 @@ Future<void> showReaderTypographySheet({
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: PageTurnMode.values.map((mode) {
-                  final label = switch (mode) {
-                    PageTurnMode.simulation => '仿真',
-                    PageTurnMode.cover => '覆盖',
-                    PageTurnMode.slide => '滑动',
-                    PageTurnMode.scroll => '滚动',
-                    PageTurnMode.none => '无动画',
-                  };
-                  return MinimalPill(
-                    label: label,
-                    selected: localSettings.pageTurnMode == mode,
-                    onTap: () {
-                      setSheetState(() {
-                        localSettings =
-                            localSettings.copyWith(pageTurnMode: mode);
-                      });
-                      onUpdateSettings(localSettings);
-                    },
-                  );
-                }).toList(growable: false),
+                children: PageTurnMode.values
+                    .map((mode) {
+                      final label = switch (mode) {
+                        PageTurnMode.simulation => '仿真',
+                        PageTurnMode.cover => '覆盖',
+                        PageTurnMode.slide => '滑动',
+                        PageTurnMode.scroll => '滚动',
+                        PageTurnMode.none => '无动画',
+                      };
+                      return MinimalPill(
+                        label: label,
+                        selected: localSettings.pageTurnMode == mode,
+                        onTap: () {
+                          setSheetState(() {
+                            localSettings = localSettings.copyWith(
+                              pageTurnMode: mode,
+                            );
+                          });
+                          onUpdateSettings(localSettings);
+                        },
+                      );
+                    })
+                    .toList(growable: false),
               ),
               const SizedBox(height: 14),
-              Text(
-                '纸感主题',
-                style: TextStyle(
-                  color: tokens.inkPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+              if (canFollowAppStyle)
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('跟随应用风格'),
+                  value: localSettings.followAppStyle,
+                  onChanged: (follow) {
+                    setSheetState(() {
+                      localSettings = localSettings.copyWith(
+                        followAppStyle: follow,
+                      );
+                    });
+                    onUpdateSettings(localSettings);
+                  },
                 ),
+              ReaderStylePicker(
+                tokens: canFollowAppStyle && localSettings.followAppStyle
+                    ? tokens
+                    : AppTheme.resolveTokens(
+                        localTheme,
+                        accentPreset,
+                        platformBrightness: MediaQuery.platformBrightnessOf(innerContext),
+                      ),
+                style: localSettings.style,
+                onSelect: (style) {
+                  setSheetState(() {
+                    localSettings = localSettings.copyWith(style: style);
+                  });
+                  onUpdateSettings(localSettings);
+                },
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: PaperThemeSwatch(
-                      preset: ThemePreset.paperLight,
-                      accentPreset: accentPreset,
-                      label: '纸感浅色',
-                      selected: localTheme == ThemePreset.paperLight,
-                      onTap: () {
-                        setSheetState(
-                          () => localTheme = ThemePreset.paperLight,
-                        );
-                        onSelectThemePreset(ThemePreset.paperLight);
-                      },
-                    ),
+              const SizedBox(height: 12),
+              if (!canFollowAppStyle || !localSettings.followAppStyle) ...[
+                Text(
+                  '纸感主题',
+                  style: TextStyle(
+                    color: tokens.inkPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: PaperThemeSwatch(
-                      preset: ThemePreset.warmPaper,
-                      accentPreset: accentPreset,
-                      label: '护眼暖纸',
-                      selected: localTheme == ThemePreset.warmPaper,
-                      onTap: () {
-                        setSheetState(
-                          () => localTheme = ThemePreset.warmPaper,
-                        );
-                        onSelectThemePreset(ThemePreset.warmPaper);
-                      },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: PaperThemeSwatch(
+                        preset: ThemePreset.paperLight,
+                        accentPreset: accentPreset,
+                        label: '纸感浅色',
+                        selected: localTheme == ThemePreset.paperLight,
+                        onTap: () {
+                          setSheetState(
+                            () => localTheme = ThemePreset.paperLight,
+                          );
+                          onSelectThemePreset(ThemePreset.paperLight);
+                        },
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: PaperThemeSwatch(
-                      preset: ThemePreset.inkDark,
-                      accentPreset: accentPreset,
-                      label: '暗夜深色',
-                      selected: localTheme == ThemePreset.inkDark,
-                      onTap: () {
-                        setSheetState(
-                          () => localTheme = ThemePreset.inkDark,
-                        );
-                        onSelectThemePreset(ThemePreset.inkDark);
-                      },
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: PaperThemeSwatch(
+                        preset: ThemePreset.warmPaper,
+                        accentPreset: accentPreset,
+                        label: '护眼暖纸',
+                        selected: localTheme == ThemePreset.warmPaper,
+                        onTap: () {
+                          setSheetState(
+                            () => localTheme = ThemePreset.warmPaper,
+                          );
+                          onSelectThemePreset(ThemePreset.warmPaper);
+                        },
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: PaperThemeSwatch(
+                        preset: ThemePreset.inkDark,
+                        accentPreset: accentPreset,
+                        label: '暗夜深色',
+                        selected: localTheme == ThemePreset.inkDark,
+                        onTap: () {
+                          setSheetState(() => localTheme = ThemePreset.inkDark);
+                          onSelectThemePreset(ThemePreset.inkDark);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           );
         },

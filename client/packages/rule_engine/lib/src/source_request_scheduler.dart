@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:core_network/core_network.dart';
+
 /// Limits source-rule work across search, discovery, TOC and chapter operations.
 class SourceRequestScheduler {
   SourceRequestScheduler({
@@ -27,9 +29,12 @@ class SourceRequestScheduler {
       return Future<T>.error(const SourceRequestSupersededException());
     }
     _pruneCancelled();
+    final deadline = SourceRequestDeadline(timeout, canContinue: canStart);
+    final callerZone = Zone.current;
     final completer = Completer<T>();
     late final _SourceJob job;
     final timer = Timer(timeout, () {
+      deadline.expire();
       if (completer.isCompleted) return;
       // A waiting request must never start after the caller has timed out.
       _queue.remove(job);
@@ -47,8 +52,15 @@ class SourceRequestScheduler {
       },
       () async {
         try {
-          final result = await execute();
+          final result = await callerZone.run(() => deadline.run(execute));
           if (!completer.isCompleted) completer.complete(result);
+        } on SourceRequestDiscardedException catch (_, stack) {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              const SourceRequestSupersededException(),
+              stack,
+            );
+          }
         } catch (error, stack) {
           if (!completer.isCompleted) completer.completeError(error, stack);
         } finally {

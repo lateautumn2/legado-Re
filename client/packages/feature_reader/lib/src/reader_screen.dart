@@ -49,6 +49,7 @@ class ReaderScreen extends StatefulWidget {
     required this.accentPreset,
     required this.onUpdateReaderSettings,
     required this.onSelectThemePreset,
+    this.hasAppStyle = false,
     this.initialChapterIndex,
     this.initialHighlight,
     this.matchedSource,
@@ -84,6 +85,7 @@ class ReaderScreen extends StatefulWidget {
       loadChapterContent;
   final ReaderSettings readerSettings;
   final ThemePreset themePreset;
+  final bool hasAppStyle;
   final AccentPreset accentPreset;
   final ValueChanged<ReaderSettings> onUpdateReaderSettings;
   final ValueChanged<ThemePreset> onSelectThemePreset;
@@ -835,7 +837,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final sizeChanged = _lastViewportSize == null ||
         (_lastViewportSize!.width - viewportSize.width).abs() > 1.0 ||
         (_lastViewportSize!.height - viewportSize.height).abs() > 1.0;
-    final settingsChanged = _lastPaginatedSettings != widget.readerSettings;
+    final previousSettings = _lastPaginatedSettings;
+    final currentSettings = widget.readerSettings;
+    final settingsChanged = previousSettings != currentSettings &&
+        previousSettings?.copyWith(
+              followAppStyle: currentSettings.followAppStyle,
+              style: currentSettings.style,
+            ) !=
+            currentSettings;
+    if (!settingsChanged) _lastPaginatedSettings = currentSettings;
     final chapterChanged = _lastPaginatedChapter != _chapterIndex;
     final contentChanged = _lastPaginatedContentVersion != _contentVersion;
 
@@ -1235,8 +1245,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  bool get _usesAppStyle =>
+      widget.hasAppStyle && widget.readerSettings.followAppStyle;
+
+  bool get _isDarkTheme {
+    final preset = widget.themePreset;
+    return _usesAppStyle || preset == ThemePreset.system
+        ? Theme.of(context).brightness == Brightness.dark
+        : preset == ThemePreset.inkDark;
+  }
+
   void _toggleDayNightTheme() {
-    if (widget.themePreset == ThemePreset.inkDark) {
+    final wasDark = _isDarkTheme;
+    if (_usesAppStyle) {
+      widget.onUpdateReaderSettings(
+        widget.readerSettings.copyWith(followAppStyle: false),
+      );
+    }
+    if (wasDark) {
       widget.onSelectThemePreset(_lastLightThemePreset);
       return;
     }
@@ -1362,6 +1388,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           context: context,
           initialSettings: widget.readerSettings,
           initialThemePreset: widget.themePreset,
+          canFollowAppStyle: widget.hasAppStyle,
           accentPreset: widget.accentPreset,
           onUpdateSettings: widget.onUpdateReaderSettings,
           onSelectThemePreset: widget.onSelectThemePreset,
@@ -1693,7 +1720,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final totalChapters = widget.chapters.isEmpty ? 1 : widget.chapters.length;
     final totalPages = _pages.isEmpty ? 1 : _pages.length;
     final bottomSafeInset = MediaQuery.paddingOf(context).bottom;
-    final isDarkTheme = widget.themePreset == ThemePreset.inkDark;
+    final isDarkTheme = _isDarkTheme;
 
     final prevChapterTitle = _chapterIndex > 0 && _chapterIndex - 1 < widget.chapters.length
         ? _applyDisplayTransform(widget.chapters[_chapterIndex - 1].title)

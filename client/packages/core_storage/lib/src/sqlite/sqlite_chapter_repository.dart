@@ -121,9 +121,19 @@ class SqliteChapterRepository implements ChapterRepository {
     List<BookChapter> chapters, {
     bool preserveCachedContent = false,
   }) async {
+    final retain = preserveCachedContent && chapters.isNotEmpty;
+    final unique = retain ? uniqueChapterUrls(chapters) : const <String>{};
+    if (retain) {
+      final retainedPrefix = _unchangedPrefix(bookId, chapters, unique);
+      if (retainedPrefix == chapters.length) return;
+      if (retainedPrefix != null) {
+        _database.runInTransaction(
+          () => _insertChapters(bookId, chapters, start: retainedPrefix),
+        );
+        return;
+      }
+    }
     _database.runInTransaction(() {
-      final retain = preserveCachedContent && chapters.isNotEmpty;
-      final unique = retain ? uniqueChapterUrls(chapters) : const <String>{};
       if (retain) {
         // Keep large bodies inside SQLite, not in a Dart map. DDL and the
         // replacement are part of the same transaction, including rollback.
@@ -150,34 +160,85 @@ class SqliteChapterRepository implements ChapterRepository {
         return;
       }
 
-      final body = retain
-          ? 'COALESCE(?, (SELECT content FROM toc_cache WHERE url = ?))'
-          : '?';
-      final insertStmt = _database.raw.prepare('''
-        INSERT INTO book_chapters (
-          id, book_id, chapter_index, title, url, start_offset, end_offset, is_volume, content
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, $body);
-      ''');
-      try {
-        for (final chapter in chapters) {
-          insertStmt.execute(<Object?>[
-            chapter.id,
-            bookId,
-            chapter.index,
-            chapter.title,
-            chapter.url,
-            chapter.startOffset,
-            chapter.endOffset,
-            chapter.isVolume ? 1 : 0,
-            chapter.content,
-            if (retain) !chapter.isVolume && unique.contains(chapter.url) ? chapter.url : null,
-          ]);
-        }
-      } finally {
-        insertStmt.close();
-      }
+      _insertChapters(bookId, chapters, cachedUrls: retain ? unique : null);
       if (retain) _database.raw.execute('DROP TABLE temp.toc_cache;');
     });
+  }
+
+  /// Return the length of a cache-safe unchanged prefix, or null when the
+  /// refresh needs a full replacement. No cached body is decoded in Dart.
+  int? _unchangedPrefix(
+    String bookId,
+    List<BookChapter> chapters,
+    Set<String> unique,
+  ) {
+    final existing = _database.raw.select('''
+      SELECT id, chapter_index, title, url, start_offset, end_offset, is_volume,
+             content IS NOT NULL AS has_content
+      FROM book_chapters
+      WHERE book_id = ?
+      ORDER BY chapter_index ASC;
+    ''', [bookId]);
+    if (existing.length > chapters.length) return null;
+    for (var i = 0; i < existing.length; i++) {
+      final row = existing[i];
+      final chapter = chapters[i];
+      if (row['id'] != chapter.id ||
+          row['chapter_index'] != chapter.index ||
+          row['title'] != chapter.title ||
+          row['url'] != chapter.url ||
+          row['start_offset'] != chapter.startOffset ||
+          row['end_offset'] != chapter.endOffset ||
+          (row['is_volume'] == 1) != chapter.isVolume ||
+          chapter.content != null ||
+          (row['has_content'] == 1 &&
+              (chapter.isVolume || !unique.contains(chapter.url)))) {
+        return null;
+      }
+    }
+    // Only treat sorted, strictly trailing entries as an append.
+    for (var i = existing.length; i < chapters.length; i++) {
+      if (i > 0 && chapters[i].index <= chapters[i - 1].index) return null;
+    }
+    return existing.length;
+  }
+
+  void _insertChapters(
+    String bookId,
+    List<BookChapter> chapters, {
+    int start = 0,
+    Set<String>? cachedUrls,
+  }) {
+    final body = cachedUrls != null
+        ? 'COALESCE(?, (SELECT content FROM toc_cache WHERE url = ?))'
+        : '?';
+    final statement = _database.raw.prepare('''
+      INSERT INTO book_chapters (
+        id, book_id, chapter_index, title, url, start_offset, end_offset, is_volume, content
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, $body);
+    ''');
+    try {
+      for (var i = start; i < chapters.length; i++) {
+        final chapter = chapters[i];
+        statement.execute(<Object?>[
+          chapter.id,
+          bookId,
+          chapter.index,
+          chapter.title,
+          chapter.url,
+          chapter.startOffset,
+          chapter.endOffset,
+          chapter.isVolume ? 1 : 0,
+          chapter.content,
+          if (cachedUrls != null)
+            !chapter.isVolume && cachedUrls.contains(chapter.url)
+                ? chapter.url
+                : null,
+        ]);
+      }
+    } finally {
+      statement.close();
+    }
   }
 
   @override

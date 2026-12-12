@@ -2,6 +2,7 @@ import 'package:core_domain/core_domain.dart';
 
 abstract interface class BookSourceRepository {
   Future<List<BookSource>> listSources();
+  Future<BookSource?> getSourceByUrl(String url);
   Future<void> upsertSource(BookSource source);
   Future<void> upsertSources(List<BookSource> sources);
   Future<void> setEnabled(String url, {required bool enabled});
@@ -22,6 +23,14 @@ class InMemoryBookSourceRepository implements BookSourceRepository {
   @override
   Future<List<BookSource>> listSources() async =>
       List<BookSource>.unmodifiable(_sources);
+
+  @override
+  Future<BookSource?> getSourceByUrl(String url) async {
+    for (final source in _sources) {
+      if (source.url == url) return source;
+    }
+    return null;
+  }
 
   @override
   Future<void> upsertSource(BookSource source) =>

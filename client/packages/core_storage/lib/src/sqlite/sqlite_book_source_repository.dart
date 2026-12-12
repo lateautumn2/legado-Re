@@ -95,6 +95,18 @@ class SqliteBookSourceRepository implements BookSourceRepository {
     return rows.map(_fromRow).toList(growable: false);
   }
 
+  @override
+  Future<BookSource?> getSourceByUrl(String url) async {
+    final rows = _database.raw.select('''
+      SELECT book_sources.*, COALESCE(source_variables.value, '') AS var_value
+      FROM book_sources
+      LEFT JOIN source_variables ON source_variables.source_url = book_sources.url
+      WHERE book_sources.url = ?
+      LIMIT 1;
+    ''', [url]);
+    return rows.isEmpty ? null : _fromRow(rows.first);
+  }
+
   static const String _upsertSql = '''
       INSERT INTO book_sources (
         url, name, group_name, source_type, enabled, enabled_explore,

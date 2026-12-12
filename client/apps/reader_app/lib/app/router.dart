@@ -43,9 +43,9 @@ const List<AdaptiveNavItem> _mainNavItems = <AdaptiveNavItem>[
     selectedIcon: Icons.bar_chart,
   ),
   AdaptiveNavItem(
-    label: '我的',
-    icon: Icons.person_outline_rounded,
-    selectedIcon: Icons.person_rounded,
+    label: '设置',
+    icon: Icons.settings_outlined,
+    selectedIcon: Icons.settings_rounded,
   ),
 ];
 
@@ -332,7 +332,6 @@ class _AdaptiveNavHostState extends ConsumerState<_AdaptiveNavHost> {
   Widget build(BuildContext context) {
     final navigationShell = widget.navigationShell;
     final settings = ref.watch(appSettingsProvider);
-    final isDark = settings.themePreset == ThemePreset.inkDark;
     final tokens = context.tokens;
 
     return AdaptiveShell(
@@ -358,11 +357,10 @@ class _AdaptiveNavHostState extends ConsumerState<_AdaptiveNavHost> {
         }
       },
       railFooter: IconButton(
-        tooltip: isDark ? '切换纸感浅色' : '切换暗夜深色',
-        onPressed: () =>
-            ref.read(appSettingsProvider.notifier).cycleLightDarkTheme(),
+        tooltip: '应用风格',
+        onPressed: () => unawaited(context.push('/settings/theme')),
         icon: Icon(
-          isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+          Icons.palette_outlined,
           size: 19,
           color: tokens.inkSecondary,
         ),
@@ -403,19 +401,21 @@ final Provider<void> _onlineAutoUpdateProvider = Provider<void>((ref) {
     if (!books.any((book) => !book.isLocal)) return;
     running = true;
     try {
-      await ref.read(onlineBookServiceProvider).refreshAllOnlineBooksToc(
+      final service = ref.read(onlineBookServiceProvider);
+      if (service.isManualTocRefreshActive) return;
+      // Record the attempt before network I/O. A crash or force-stop mid-run
+      // must not replay the same automatic batch on the next app launch.
+      final latest = ref.read(appSettingsProvider);
+      ref.read(appSettingsProvider.notifier).updateSettings(latest.copyWith(
+        sourceSettings: latest.sourceSettings.copyWith(
+          lastAutoUpdateAtEpochMs: now,
+        ),
+      ));
+      await service.refreshAllOnlineBooksToc(
         books,
         automatic: true,
         keepRunning: () => !disposed && canUpdate(),
       );
-      if (!disposed && canUpdate()) {
-        final latest = ref.read(appSettingsProvider);
-        ref.read(appSettingsProvider.notifier).updateSettings(latest.copyWith(
-          sourceSettings: latest.sourceSettings.copyWith(
-            lastAutoUpdateAtEpochMs: now,
-          ),
-        ));
-      }
       if (!disposed) await ref.read(booksProvider.notifier).refresh();
     } catch (_) {
       // Do not block app startup or reading for a failed background update.
@@ -503,14 +503,20 @@ class _BookshelfTab extends ConsumerWidget {
           .read(appSettingsProvider.notifier)
           .updateSettings(settings.copyWith(bookshelfGridColumns: cols)),
       onImportLocalBook: () => unawaited(_handleImport(context, ref)),
-      onRefreshAllToc: () async {
-        final updated = await onlineService.refreshAllOnlineBooksToc(books);
+      onRefreshAllToc: (orderedBooks, onActiveBook) async {
+        final updated = await onlineService.refreshAllOnlineBooksToc(
+          orderedBooks,
+          onActiveBook: onActiveBook,
+        );
         await ref.read(booksProvider.notifier).refresh();
         return updated;
       },
       onRefreshBookToc: (book) async {
-        await onlineService.refreshBookToc(book);
-        await ref.read(booksProvider.notifier).refresh();
+        final updated = await onlineService.refreshAllOnlineBooksToc([book]);
+        if (updated.succeeded > 0) {
+          await ref.read(booksProvider.notifier).refresh();
+        }
+        return updated;
       },
       onCreateGroup: (name) =>
           ref.read(bookGroupsProvider.notifier).createGroup(name),
@@ -647,8 +653,8 @@ class _DiscoverTab extends ConsumerWidget {
       },
       onSaveSourceVariable: (source, newVar) =>
           ref.read(sourcesProvider.notifier).saveSourceVariable(source, newVar),
-      onExplore: (source, url, page) =>
-          service.exploreSource(source, url, page: page),
+      onExploreGuarded: (source, url, page, isCurrent) =>
+          service.exploreSource(source, url, page: page, keepRunning: isCurrent),
       onVerifyInWebView: (url, title, headers) async {
         final res = await ref.read(webViewBridgeProvider).openInteractiveBrowser(
               url: url,
@@ -684,6 +690,10 @@ class _ReadRecordTab extends ConsumerWidget {
           .read(appSettingsProvider.notifier)
           .updateSettings(settings.copyWith(dailyReadGoalMinutes: mins)),
       onClearRecords: () => ref.read(readRecordsProvider.notifier).clearAll(),
+      onLoadBookSessions: (bookId) =>
+          ref.read(readRecordRepositoryProvider).listBookSessions(bookId),
+      onDeleteBookRecord: (bookId) =>
+          ref.read(readRecordsProvider.notifier).deleteBookRecord(bookId),
       onOpenBook: (bookId) {
         for (final book in books) {
           if (book.id == bookId) {
@@ -707,16 +717,7 @@ class _MyTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(appSettingsProvider);
-    final sources = ref.watch(sourcesProvider);
-    final replaceRules = ref.watch(replaceRulesProvider);
-    final bookmarks = ref.watch(allBookmarksProvider);
-
     return MyScreen(
-      settings: settings,
-      sourceCount: sources.length,
-      replaceRuleCount: replaceRules.length,
-      bookmarkCount: bookmarks.length,
       onOpenSources: () => unawaited(context.push('/sources')),
       onOpenTxtTocRules: () => unawaited(context.push('/txt-toc-rules')),
       onOpenReplaceRules: () => unawaited(context.push('/replace-rules')),
@@ -1361,9 +1362,15 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
   void dispose() {
     final book = _activeBook;
     if (book != null && _sessionStartMs > 0) {
-      final delta = DateTime.now().millisecondsSinceEpoch - _sessionStartMs;
+      final endedAt = DateTime.now().millisecondsSinceEpoch;
+      final delta = endedAt - _sessionStartMs;
       if (delta > 0) {
-        unawaited(_readRecordsNotifier.recordDuration(book: book, deltaMs: delta));
+        unawaited(_readRecordsNotifier.recordDuration(
+          book: book,
+          deltaMs: delta,
+          startedAtEpochMs: _sessionStartMs,
+          endedAtEpochMs: endedAt,
+        ));
       }
     }
     super.dispose();
@@ -1578,7 +1585,8 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
 
     final bookmark = widget.bookmark;
     final highlight = widget.highlight;
-    return ReaderScreen(
+    final reader = ReaderScreen(
+      hasAppStyle: settings.appStyle != AppStyle.classic,
       book: book,
       chapters: _chapters,
       initialChapterIndex: bookmark?.bookId == book.id ? bookmark?.chapterIndex : null,
@@ -1735,6 +1743,17 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         onChapterFinished: onNextChapter,
         onClose: onClose,
       ),
+    );
+    // Keep the same reader state when switching between app and custom paper.
+    return Theme(
+      data: settings.reader.followAppStyle
+          ? Theme.of(context)
+          : AppTheme.build(
+              settings.themePreset,
+              settings.accentPreset,
+              platformBrightness: MediaQuery.platformBrightnessOf(context),
+            ),
+      child: reader,
     );
   }
 }

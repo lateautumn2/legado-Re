@@ -15,6 +15,8 @@ export 'src/components/minimal_pill.dart';
 export 'src/components/minimal_section_header.dart';
 export 'src/components/minimal_setting_row.dart';
 export 'src/components/paper_theme_swatch.dart';
+export 'src/theme/app_motion.dart';
 export 'src/theme/app_theme.dart';
+export 'src/theme/reader_frame_painter.dart';
 export 'src/tokens/app_tokens.dart';
 export 'src/tokens/reader_tokens.dart';

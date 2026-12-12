@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
@@ -8,9 +9,12 @@ import 'package:design_system/design_system.dart';
 import 'package:feature_reader/feature_reader.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/webview/qysg_invocation_scope.dart';
 import 'package:rule_engine/rule_engine.dart';
 
 class _QysgSessionState {
+  final invocation = QysgInvocationScope();
+  QysgFindTransportState? findTransport;
   AntiBotChallengeException? lastChallenge;
   bool openedInteractiveBrowser = false;
   bool refreshExplore = false;
@@ -79,10 +83,10 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     this.appVersion = '1.0.0',
     this.buildNumber = 1,
     this.maxCachedSessions = 3,
-  })  : _httpClient = httpClient,
-        _cookieStore = cookieStore,
-        _webViewBridge = webViewBridge,
-        _userAgentStore = userAgentStore;
+  }) : _httpClient = httpClient,
+       _cookieStore = cookieStore,
+       _webViewBridge = webViewBridge,
+       _userAgentStore = userAgentStore;
 
   final HttpClientPort _httpClient;
   final CookieStorePort _cookieStore;
@@ -92,10 +96,10 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
   final void Function(String message)? onLog;
   final Future<void> Function(String bookUrl)? onAddBookUrl;
   final Future<void> Function(String sourceUrl, String variable)?
-      onSaveSourceVariable;
+  onSaveSourceVariable;
   final String? Function(String sourceUrl)? onLoadSourceCache;
   final Future<void> Function(String sourceUrl, String serialized)?
-      onSaveSourceCache;
+  onSaveSourceCache;
   final String appVersion;
   final int buildNumber;
   final int maxCachedSessions;
@@ -178,26 +182,23 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     }
 
     final readyCompleter = Completer<void>();
-    final cacheMap = _sourceCaches.putIfAbsent(
-      source.url,
-      () {
-        final loaded = <String, String>{};
-        final raw = onLoadSourceCache?.call(source.url);
-        if (raw != null && raw.trim().startsWith('{')) {
-          try {
-            final decoded = jsonDecode(raw);
-            if (decoded is Map) {
-              for (final entry in decoded.entries) {
-                if (entry.key != null && entry.value != null) {
-                  loaded[entry.key.toString()] = entry.value.toString();
-                }
+    final cacheMap = _sourceCaches.putIfAbsent(source.url, () {
+      final loaded = <String, String>{};
+      final raw = onLoadSourceCache?.call(source.url);
+      if (raw != null && raw.trim().startsWith('{')) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            for (final entry in decoded.entries) {
+              if (entry.key != null && entry.value != null) {
+                loaded[entry.key.toString()] = entry.value.toString();
               }
             }
-          } catch (_) {}
-        }
-        return loaded;
-      },
-    );
+          }
+        } catch (_) {}
+      }
+      return loaded;
+    });
     if (source.variable.isNotEmpty && !cacheMap.containsKey('LoginInfo')) {
       cacheMap['LoginInfo'] = source.variable;
     }
@@ -244,8 +245,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           if (!initHookCalled) {
             initHookCalled = true;
             await controller.callAsyncJavaScript(
-              functionBody:
-                  'if (typeof init === "function") { await init(); }',
+              functionBody: 'if (typeof init === "function") { await init(); }',
             );
           }
         } catch (_) {
@@ -270,12 +270,38 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     );
     _sessions[key] = session;
 
-    await headless.run();
-    await readyCompleter.future.timeout(
-      const Duration(seconds: 20),
-      onTimeout: () {},
-    );
+    try {
+      await session.runExclusive(
+        () => sessionState.invocation.run(() async {
+          await headless.run();
+          await readyCompleter.future.timeout(
+            const Duration(seconds: 20),
+            onTimeout: () {},
+          );
+        }),
+      );
+    } catch (_) {
+      _retireSession(session);
+      rethrow;
+    }
     return session;
+  }
+
+  void _retireSession(_QysgRuntimeSession session) {
+    if (identical(_sessions[session.cacheKey], session)) {
+      _sessions.remove(session.cacheKey);
+    }
+    if (session.disposed) return;
+    session.disposed = true;
+    unawaited(_disposeSession(session));
+  }
+
+  Future<void> _disposeSession(_QysgRuntimeSession session) async {
+    try {
+      await session.headless.dispose();
+    } catch (_) {
+      // An already disconnected native WebView must not disturb a new one.
+    }
   }
 
   void _registerQysgHandlers({
@@ -285,73 +311,60 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     required String defaultUa,
     required _QysgSessionState sessionState,
   }) {
-    controller.addJavaScriptHandler(
-      handlerName: 'CookieJar',
-      callback: (List<dynamic> args) => true,
-    );
+    void register({
+      required String handlerName,
+      required FutureOr<dynamic> Function(List<dynamic>) callback,
+    }) {
+      controller.addJavaScriptHandler(
+        handlerName: handlerName,
+        callback: (List<dynamic> args) => sessionState.invocation.dispatch(() {
+          if (handlerName == 'http' ||
+              handlerName == 'webview' ||
+              handlerName == 'webviewajax') {
+            return _runTransportCallback(sessionState, () => callback(args));
+          }
+          return callback(args);
+        }),
+      );
+    }
 
-    controller.addJavaScriptHandler(
-      handlerName: 'buildNumber',
-      callback: (_) => buildNumber,
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'version',
-      callback: (_) => appVersion,
-    );
-    controller.addJavaScriptHandler(
+    register(handlerName: 'CookieJar', callback: (List<dynamic> args) => true);
+
+    register(handlerName: 'buildNumber', callback: (_) => buildNumber);
+    register(handlerName: 'version', callback: (_) => appVersion);
+    register(
       handlerName: 'id',
       callback: (_) => 'legado-flutter-${source.url.hashCode.abs()}',
     );
-    controller.addJavaScriptHandler(
-      handlerName: 'device',
-      callback: (_) => _devicePlatformName(),
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'getLoginUser',
-      callback: (_) => '',
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'getWebViewUA',
-      callback: (_) => defaultUa,
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'getsourceurl',
-      callback: (_) => source.url,
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'getsearch',
-      callback: (_) => -1,
-    );
-    controller.addJavaScriptHandler(
+    register(handlerName: 'device', callback: (_) => _devicePlatformName());
+    register(handlerName: 'getLoginUser', callback: (_) => '');
+    register(handlerName: 'getWebViewUA', callback: (_) => defaultUa);
+    register(handlerName: 'getsourceurl', callback: (_) => source.url);
+    register(handlerName: 'getsearch', callback: (_) => -1);
+    register(
       handlerName: 'getWidth',
       callback: (_) {
         final ctx = navigatorKey.currentContext;
         return ctx != null ? MediaQuery.sizeOf(ctx).width.round() : 390;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'getHeight',
       callback: (_) {
         final ctx = navigatorKey.currentContext;
         return ctx != null ? MediaQuery.sizeOf(ctx).height.round() : 844;
       },
     );
-    controller.addJavaScriptHandler(
-      handlerName: 'getReadBook',
-      callback: (_) => null,
-    );
-    controller.addJavaScriptHandler(
+    register(handlerName: 'getReadBook', callback: (_) => null);
+    register(
       handlerName: 'refreshExplore',
       callback: (_) {
         sessionState.refreshExplore = true;
         return true;
       },
     );
-    controller.addJavaScriptHandler(
-      handlerName: 'refreshContent',
-      callback: (_) => true,
-    );
-    controller.addJavaScriptHandler(
+    register(handlerName: 'refreshContent', callback: (_) => true);
+    register(
       handlerName: 'searchbook',
       callback: (List<dynamic> args) {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -359,16 +372,15 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'setHtml',
       callback: (List<dynamic> args) {
-        final htmlLen =
-            args.isNotEmpty ? (args[0]?.toString().length ?? 0) : 0;
+        final htmlLen = args.isNotEmpty ? (args[0]?.toString().length ?? 0) : 0;
         onLog?.call('[qysg:setHtml] len=$htmlLen');
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'addsvg',
       callback: (List<dynamic> args) {
         final svg = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -378,20 +390,22 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'getsvg',
       callback: (_) => _svgStore[source.url] ?? const <String>[],
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'showsvg',
       callback: (_) {
         sessionState.toasts.add('段评气泡样式暂不支持编辑，已保留默认样式');
-        _showSnackBar('段评气泡样式暂不支持编辑，已保留默认样式',
-            duration: const Duration(seconds: 3));
+        _showSnackBar(
+          '段评气泡样式暂不支持编辑，已保留默认样式',
+          duration: const Duration(seconds: 3),
+        );
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'log',
       callback: (List<dynamic> args) {
         final msg = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -399,7 +413,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'text',
       callback: (List<dynamic> args) {
         final text = args.length > 1 ? (args[1]?.toString() ?? '') : '';
@@ -412,7 +426,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'showToast',
       callback: (List<dynamic> args) {
         final msg = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -423,7 +437,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'showLongToast',
       callback: (List<dynamic> args) {
         final msg = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -434,42 +448,42 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'htmlToText',
       callback: (List<dynamic> args) {
         final raw = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return QysgBridgeHelpers.htmlToText(raw);
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'toTraditional',
       callback: (List<dynamic> args) {
         final raw = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return ChineseConverter.toTraditional(raw);
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'toSimplified',
       callback: (List<dynamic> args) {
         final raw = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return ChineseConverter.toSimplified(raw);
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'utf8ToGbkUrlEncoded',
       callback: (List<dynamic> args) {
         final raw = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return QysgBridgeHelpers.utf8ToGbkUrlEncoded(raw);
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'base64encode',
       callback: (List<dynamic> args) {
         final raw = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return base64Encode(utf8.encode(raw));
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'base64decode',
       callback: (List<dynamic> args) {
         final raw = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -481,14 +495,14 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.get',
       callback: (List<dynamic> args) {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return cacheMap[key] ?? '';
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.set',
       callback: (List<dynamic> args) async {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -501,7 +515,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.remove',
       callback: (List<dynamic> args) async {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -510,14 +524,14 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.allget',
       callback: (List<dynamic> args) {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return _globalCache[key] ?? '';
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.allset',
       callback: (List<dynamic> args) {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -526,7 +540,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.allremove',
       callback: (List<dynamic> args) {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -534,14 +548,14 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.getMemory',
       callback: (List<dynamic> args) {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         return cacheMap[key] ?? '';
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cache.putMemory',
       callback: (List<dynamic> args) {
         final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -551,7 +565,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cookie.get',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -565,7 +579,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             .join('; ');
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cookie.remove',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -576,7 +590,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cookie.set',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -587,8 +601,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           for (final part in cookieStr.split(';')) {
             final eq = part.indexOf('=');
             if (eq > 0) {
-              parsed[part.substring(0, eq).trim()] =
-                  part.substring(eq + 1).trim();
+              parsed[part.substring(0, eq).trim()] = part
+                  .substring(eq + 1)
+                  .trim();
             }
           }
           if (parsed.isNotEmpty) {
@@ -598,7 +613,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cookie.setcookie',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -611,7 +626,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'cookie.getCookie',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -625,23 +640,25 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'http',
       callback: (List<dynamic> args) async {
+        final token = sessionState.invocation.token;
+        final transport = sessionState.findTransport;
         final method = (args.isNotEmpty ? args[0]?.toString() : 'get') ?? 'get';
         final rawUrl = (args.length > 1 ? args[1]?.toString() : '') ?? '';
         final rawBodyArg = args.length > 2 ? args[2] : null;
         final body = rawBodyArg == null
             ? ''
             : (rawBodyArg is Map || rawBodyArg is List)
-                ? jsonEncode(rawBodyArg)
-                : rawBodyArg.toString();
-        final headers =
-            QysgBridgeHelpers.unwrapHeadersJson(args.length > 3 ? args[3] : null);
+            ? jsonEncode(rawBodyArg)
+            : rawBodyArg.toString();
+        final headers = QysgBridgeHelpers.unwrapHeadersJson(
+          args.length > 3 ? args[3] : null,
+        );
         final follow = (args.length <= 4 || args[4] == null)
             ? true
-            : (args[4] == true ||
-                args[4]?.toString().toLowerCase() == 'true');
+            : (args[4] == true || args[4]?.toString().toLowerCase() == 'true');
         final contentType = args.length > 5 ? (args[5]?.toString() ?? '') : '';
         final mergedHeaders = <String, String>{
           ...headers,
@@ -655,8 +672,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         var targetUrl = QysgBridgeHelpers.normalizeQysgUrl(rawUrl);
         if (!targetUrl.startsWith('http://') &&
             !targetUrl.startsWith('https://')) {
-          final baseUri =
-              Uri.tryParse(QysgBridgeHelpers.normalizeQysgUrl(source.url));
+          final baseUri = Uri.tryParse(
+            QysgBridgeHelpers.normalizeQysgUrl(source.url),
+          );
           if (baseUri != null && baseUri.hasScheme && targetUrl.isNotEmpty) {
             targetUrl = baseUri.resolve(targetUrl).toString();
           }
@@ -676,8 +694,10 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
               timeout: const Duration(seconds: 20),
             ),
           );
-          final resolvedUrl =
-              response.finalUrl.isNotEmpty ? response.finalUrl : targetUrl;
+          if (!sessionState.invocation.owns(token)) return null;
+          final resolvedUrl = response.finalUrl.isNotEmpty
+              ? response.finalUrl
+              : targetUrl;
           final targetUri = Uri.tryParse(resolvedUrl);
           var challenged = QysgBridgeHelpers.isAntiBotChallenge(
             statusCode: response.statusCode,
@@ -691,6 +711,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             final fallback = await _webViewBridge.fetchWithHeadlessWebView(
               url: targetUrl,
               headers: mergedHeaders,
+              timeout: _transportTimeout(),
             );
             final fallbackChallenged = QysgBridgeHelpers.isAntiBotChallenge(
               statusCode: 200,
@@ -710,9 +731,12 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
               challenged = false;
             }
           }
+          if (!sessionState.invocation.owns(token)) return null;
+          transport?.recordResponse(response.statusCode);
           if (challenged) {
-            final finalUrl =
-                response.finalUrl.isNotEmpty ? response.finalUrl : targetUrl;
+            final finalUrl = response.finalUrl.isNotEmpty
+                ? response.finalUrl
+                : targetUrl;
             sessionState.lastChallenge = AntiBotChallengeException(
               '站点「${source.name}」触发人机验证，请在内置浏览器完成验证',
               challengeUrl: finalUrl,
@@ -729,8 +753,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
                   for (final entry in response.headers.entries)
                     entry.key: <String>[entry.value],
                 };
-          final finalUrl =
-              response.finalUrl.isNotEmpty ? response.finalUrl : targetUrl;
+          final finalUrl = response.finalUrl.isNotEmpty
+              ? response.finalUrl
+              : targetUrl;
           return <String, Object?>{
             'method': method.toLowerCase(),
             'url': finalUrl,
@@ -738,27 +763,34 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             'body': encodedBytes,
             'headers': rawHeaderLists,
             'statusCode': response.statusCode,
-            'statusMessage': response.statusCode >= 200 && response.statusCode < 400
+            'statusMessage':
+                response.statusCode >= 200 && response.statusCode < 400
                 ? 'OK'
                 : 'HTTP ${response.statusCode}',
             'data': response.body,
           };
         } catch (error) {
-          onLog?.call('[qysg:http] $error');
+          if (sessionState.invocation.owns(token)) {
+            transport?.recordFailure(error);
+          }
+          onLog?.call('[qysg:http] ' + error.runtimeType.toString());
           return null;
         }
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'webview',
       callback: (List<dynamic> args) async {
+        final token = sessionState.invocation.token;
+        final transport = sessionState.findTransport;
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         final js = args.length > 1 ? args[1]?.toString() : null;
         final html = args.length > 2 ? args[2]?.toString() : null;
         final body = args.length > 3 ? args[3]?.toString() : null;
-        final headers =
-            QysgBridgeHelpers.unwrapHeadersJson(args.length > 4 ? args[4] : null);
+        final headers = QysgBridgeHelpers.unwrapHeadersJson(
+          args.length > 4 ? args[4] : null,
+        );
         final overrideRegex = args.length > 5 ? args[5]?.toString() : null;
         final sourceRegex = args.length > 6 ? args[6]?.toString() : null;
         final fetched = await _webViewBridge.fetchWithHeadlessWebView(
@@ -769,15 +801,18 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           headers: headers,
           overrideUrlRegex: overrideRegex,
           sourceRegex: sourceRegex,
+          timeout: _transportTimeout(),
         );
+        if (!sessionState.invocation.owns(token)) return null;
         if (fetched.matchedResource == null &&
             QysgBridgeHelpers.isAntiBotChallenge(
               statusCode: 200,
               headers: const <String, String>{},
               body: fetched.html,
             )) {
-          final resolved =
-              fetched.finalUrl.isNotEmpty ? fetched.finalUrl : rawUrl;
+          final resolved = fetched.finalUrl.isNotEmpty
+              ? fetched.finalUrl
+              : rawUrl;
           sessionState.lastChallenge = AntiBotChallengeException(
             '站点「${source.name}」触发人机验证，请在内置浏览器完成验证',
             challengeUrl: resolved,
@@ -785,18 +820,25 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             headers: headers,
           );
         }
+        if (fetched.matchedResource?.isNotEmpty == true ||
+            fetched.html.trim().isNotEmpty) {
+          transport?.recordResponse(200);
+        }
         return fetched.matchedResource ?? fetched.html;
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'webviewajax',
       callback: (List<dynamic> args) async {
+        final token = sessionState.invocation.token;
+        final transport = sessionState.findTransport;
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         final html = args.length > 1 ? args[1]?.toString() : null;
         final body = args.length > 2 ? args[2]?.toString() : null;
-        final headers =
-            QysgBridgeHelpers.unwrapHeadersJson(args.length > 3 ? args[3] : null);
+        final headers = QysgBridgeHelpers.unwrapHeadersJson(
+          args.length > 3 ? args[3] : null,
+        );
         final ajaxRegex = args.length > 4 ? args[4]?.toString() : null;
         final fetched = await _webViewBridge.fetchWithHeadlessWebView(
           url: rawUrl,
@@ -804,15 +846,18 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           body: body,
           headers: headers,
           ajaxRegex: ajaxRegex,
+          timeout: _transportTimeout(),
         );
+        if (!sessionState.invocation.owns(token)) return null;
         if (fetched.matchedResource == null &&
             QysgBridgeHelpers.isAntiBotChallenge(
               statusCode: 200,
               headers: const <String, String>{},
               body: fetched.html,
             )) {
-          final resolved =
-              fetched.finalUrl.isNotEmpty ? fetched.finalUrl : rawUrl;
+          final resolved = fetched.finalUrl.isNotEmpty
+              ? fetched.finalUrl
+              : rawUrl;
           sessionState.lastChallenge = AntiBotChallengeException(
             '站点「${source.name}」触发人机验证，请在内置浏览器完成验证',
             challengeUrl: resolved,
@@ -820,11 +865,16 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             headers: headers,
           );
         }
+        if (fetched.matchedResource?.isNotEmpty == true ||
+            fetched.html.trim().isNotEmpty) {
+          transport?.recordResponse(200);
+        }
         return fetched.matchedResource ?? fetched.html;
       },
     );
 
-    Map<String, FutureOr<dynamic> Function(List<dynamic>)> buildInlineHandlers() =>
+    Map<String, FutureOr<dynamic> Function(List<dynamic>)>
+    buildInlineHandlers() =>
         <String, FutureOr<dynamic> Function(List<dynamic>)>{
           'cache.get': (List<dynamic> args) {
             final key = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -850,15 +900,17 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           },
         };
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'startBrowser',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
-        final title = args.length > 1 && (args[1]?.toString().isNotEmpty ?? false)
+        final title =
+            args.length > 1 && (args[1]?.toString().isNotEmpty ?? false)
             ? args[1]!.toString()
             : '网页验证';
-        final headers =
-            QysgBridgeHelpers.unwrapHeadersJson(args.length > 2 ? args[2] : null);
+        final headers = QysgBridgeHelpers.unwrapHeadersJson(
+          args.length > 2 ? args[2] : null,
+        );
         sessionState.openedInteractiveBrowser = true;
         final res = await _webViewBridge.openInteractiveBrowser(
           url: rawUrl,
@@ -871,15 +923,17 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'startBrowserWithShouldOverrideUrlLoading',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
-        final title = args.length > 1 && (args[1]?.toString().isNotEmpty ?? false)
+        final title =
+            args.length > 1 && (args[1]?.toString().isNotEmpty ?? false)
             ? args[1]!.toString()
             : source.name;
-        final headers =
-            QysgBridgeHelpers.unwrapHeadersJson(args.length > 2 ? args[2] : null);
+        final headers = QysgBridgeHelpers.unwrapHeadersJson(
+          args.length > 2 ? args[2] : null,
+        );
         sessionState.openedInteractiveBrowser = true;
         final res = await _webViewBridge.openInteractiveBrowser(
           url: rawUrl,
@@ -904,7 +958,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'startBrowserDp',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -918,7 +972,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'startBrowserDpwithHtml',
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -934,17 +988,18 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'getVerificationCode',
       callback: (List<dynamic> args) async {
         final imgUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
-        final headers =
-            QysgBridgeHelpers.unwrapHeadersJson(args.length > 1 ? args[1] : null);
+        final headers = QysgBridgeHelpers.unwrapHeadersJson(
+          args.length > 1 ? args[1] : null,
+        );
         return _promptVerificationCode(imgUrl, headers);
       },
     );
 
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'addbook',
       callback: (List<dynamic> args) async {
         final bookUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
@@ -955,33 +1010,48 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
     );
 
-    controller.addJavaScriptHandler(
-      handlerName: 'getdurChapterIndex',
-      callback: (_) => 0,
-    );
-    controller.addJavaScriptHandler(
-      handlerName: 'voice',
-      callback: (_) => '',
-    );
-    controller.addJavaScriptHandler(
+    register(handlerName: 'getdurChapterIndex', callback: (_) => 0);
+    register(handlerName: 'voice', callback: (_) => '');
+    register(
       handlerName: 'back',
       callback: (_) {
         navigatorKey.currentState?.maybePop();
         return true;
       },
     );
-    controller.addJavaScriptHandler(
+    register(
       handlerName: 'openurl',
       callback: (List<dynamic> args) async {
         final url = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         if (url.startsWith('http://') || url.startsWith('https://')) {
           sessionState.openedInteractiveBrowser = true;
-          await _webViewBridge.openInteractiveBrowser(url: url, title: source.name);
+          await _webViewBridge.openInteractiveBrowser(
+            url: url,
+            title: source.name,
+          );
           sessionState.lastChallenge = null;
         }
         return true;
       },
     );
+  }
+
+  static Duration _transportTimeout() =>
+      SourceRequestDeadline.limitTransportTimeout(const Duration(seconds: 20))!;
+
+  Future<dynamic> _runTransportCallback(
+    _QysgSessionState state,
+    FutureOr<dynamic> Function() callback,
+  ) async {
+    final transport = state.findTransport;
+    try {
+      SourceRequestDeadline.check();
+      return await callback();
+    } catch (error) {
+      transport?.recordFailure(error);
+      onLog?.call('[qysg:transport] ' + error.runtimeType.toString());
+      return null;
+    }
   }
 
   void _showSnackBar(String message, {required Duration duration}) {
@@ -1012,10 +1082,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     final code = await showFloatingSheet<String>(
       context: navContext,
       title: '输入验证码',
-      builder: (_) => _CaptchaInputBody(
-        imageUrl: imageUrl,
-        headers: headers,
-      ),
+      builder: (_) => _CaptchaInputBody(imageUrl: imageUrl, headers: headers),
     );
     return code ?? '';
   }
@@ -1025,36 +1092,60 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     String functionBody, {
     Map<String, dynamic> arguments = const <String, dynamic>{},
     Map<String, String> cacheUpdates = const <String, String>{},
+    QysgFindTransportState? findTransport,
   }) async {
     final session = await _acquireSession(source);
-    return session.runExclusive(() async {
-      final controller = session.headless.webViewController;
-      if (controller == null) {
-        throw StateError('WebView 控制器尚未就绪');
-      }
-      if (cacheUpdates.isNotEmpty) {
-        session.cacheMap.addAll(cacheUpdates);
-        await _persistSourceCache(source.url, session.cacheMap);
-      }
-      session.state.lastChallenge = null;
-      session.state.openedInteractiveBrowser = false;
-      session.state.refreshExplore = false;
-      session.state.toasts.clear();
-      final res = await controller.callAsyncJavaScript(
-        functionBody: functionBody,
-        arguments: arguments,
-      );
-      if (res?.error != null) {
-        throw StateError('轻悦时光脚本执行出错: ${res!.error}');
-      }
-      return _QysgCallResult(
-        value: res?.value,
-        challenge: session.state.lastChallenge,
-        openedInteractiveBrowser: session.state.openedInteractiveBrowser,
-        refreshExplore: session.state.refreshExplore,
-        toasts: List<String>.unmodifiable(session.state.toasts),
-      );
-    });
+    return session.runExclusive(
+      () => session.state.invocation.run(() async {
+        SourceRequestDeadline.check();
+        final controller = session.headless.webViewController;
+        if (session.disposed || controller == null) {
+          throw StateError('WebView 控制器尚未就绪');
+        }
+        if (cacheUpdates.isNotEmpty) {
+          session.cacheMap.addAll(cacheUpdates);
+          await _persistSourceCache(source.url, session.cacheMap);
+        }
+        session.state.lastChallenge = null;
+        session.state.openedInteractiveBrowser = false;
+        session.state.refreshExplore = false;
+        session.state.toasts.clear();
+        session.state.findTransport = findTransport;
+        try {
+          final remaining = SourceRequestDeadline.limitTransportTimeout(null);
+          final task = controller.callAsyncJavaScript(
+            functionBody: functionBody,
+            arguments: arguments,
+          );
+          final res = await (remaining == null
+              ? task
+              : task.timeout(
+                  remaining,
+                  onTimeout: () =>
+                      throw TimeoutException('书源脚本执行超时', remaining),
+                ));
+          SourceRequestDeadline.check();
+          if (res?.error != null) {
+            throw StateError('轻悦时光脚本执行出错: ${res!.error}');
+          }
+          return _QysgCallResult(
+            value: res?.value,
+            challenge: session.state.lastChallenge,
+            openedInteractiveBrowser: session.state.openedInteractiveBrowser,
+            refreshExplore: session.state.refreshExplore,
+            toasts: List<String>.unmodifiable(session.state.toasts),
+          );
+        } on TimeoutException {
+          _retireSession(session);
+          rethrow;
+        } on SourceRequestDiscardedException {
+          _retireSession(session);
+          rethrow;
+        } finally {
+          session.state.findTransport = null;
+        }
+      }),
+    );
   }
 
   @override
@@ -1107,14 +1198,11 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
 
   @override
   Future<List<ExploreKind>> getFinds(BookSource source) async {
-    final call = await _callQysgFunction(
-      source,
-      '''
+    final call = await _callQysgFunction(source, '''
       if (typeof getfinds === "function") { return await getfinds(); }
       if (typeof getFinds === "function") { return await getFinds(); }
       return "[]";
-      ''',
-    );
+      ''');
     final kinds = QysgResultMapper.parseExploreKinds(call.value);
     if (kinds.isEmpty &&
         call.challenge != null &&
@@ -1130,10 +1218,12 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     String url, {
     int page = 1,
   }) async {
+    final transport = QysgFindTransportState();
     final call = await _callQysgFunction(
       source,
       'if (typeof find === "function") { return await find(url, page); } return "[]";',
       arguments: <String, dynamic>{'url': url, 'page': page},
+      findTransport: transport,
     );
     final items = QysgResultMapper.parseBookList(call.value, source);
     if (items.isEmpty &&
@@ -1141,6 +1231,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         !call.openedInteractiveBrowser) {
       throw call.challenge!;
     }
+    if (items.isEmpty) transport.checkEmptyResult();
     return items;
   }
 
@@ -1182,26 +1273,22 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
   }
 
   @override
-  Future<List<BookChapter>> getChapterList(
-    BookSource source,
-    Book book,
-  ) async {
+  Future<List<BookChapter>> getChapterList(BookSource source, Book book) async {
     final tocUrl = book.tocUrl.isNotEmpty
         ? book.tocUrl
         : (book.bookUrl.isNotEmpty ? book.bookUrl : book.id);
     final call = await _callQysgFunction(
       source,
       'if (typeof chapter === "function") { return await chapter(tocUrl, bookUrl); } return "[]";',
-      arguments: <String, dynamic>{
-        'tocUrl': tocUrl,
-        'bookUrl': book.bookUrl,
-      },
+      arguments: <String, dynamic>{'tocUrl': tocUrl, 'bookUrl': book.bookUrl},
     );
-    final chapters = QysgResultMapper.parseChapters(
-      call.value,
-      book.id,
-      baseUrl: tocUrl,
-    );
+    final rawToc = call.value;
+    final chapters =
+        rawToc is String && rawToc.length > 32 * 1024 ||
+            rawToc is List && rawToc.length > 256
+        ? await _parseLargeToc(rawToc, book.id, tocUrl)
+        : QysgResultMapper.parseChapters(rawToc, book.id, baseUrl: tocUrl);
+    SourceRequestDeadline.check();
     if (chapters.isEmpty &&
         call.challenge != null &&
         !call.openedInteractiveBrowser) {
@@ -1219,10 +1306,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     final call = await _callQysgFunction(
       source,
       'if (typeof content === "function") { return await content(url, bookUrl); } return "";',
-      arguments: <String, dynamic>{
-        'url': chapter.url,
-        'bookUrl': book.bookUrl,
-      },
+      arguments: <String, dynamic>{'url': chapter.url, 'bookUrl': book.bookUrl},
     );
     final text = QysgResultMapper.parseContent(
       call.value,
@@ -1239,14 +1323,11 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
 
   @override
   Future<String?> getLoginUrl(BookSource source) async {
-    final call = await _callQysgFunction(
-      source,
-      '''
+    final call = await _callQysgFunction(source, '''
       if (typeof getloginurl === "function") { return await getloginurl(); }
       if (typeof getLoginUrl === "function") { return await getLoginUrl(); }
       return "";
-      ''',
-    );
+      ''');
     final str = call.value?.toString().trim() ?? '';
     if (str.isEmpty &&
         call.challenge != null &&
@@ -1269,11 +1350,17 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
   }
 }
 
+Future<List<BookChapter>> _parseLargeToc(
+  Object? raw,
+  String bookId,
+  String tocUrl,
+) => Isolate.run(
+  () => QysgResultMapper.parseChapters(raw, bookId, baseUrl: tocUrl),
+  debugName: 'qysg-toc-parse',
+);
+
 class _CaptchaInputBody extends StatefulWidget {
-  const _CaptchaInputBody({
-    required this.imageUrl,
-    required this.headers,
-  });
+  const _CaptchaInputBody({required this.imageUrl, required this.headers});
 
   final String imageUrl;
   final Map<String, String> headers;

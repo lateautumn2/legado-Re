@@ -1,4 +1,5 @@
 import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,6 +31,120 @@ List<BoxShadow> _floatingDockShadows(AppTokens tokens) {
   ];
 }
 
+/// A single moving selection surface, not two fading highlights. Implicit
+/// alignment tweens retarget from the current position on a second tap.
+class _NavigationLane extends StatelessWidget {
+  const _NavigationLane({
+    required this.items,
+    required this.currentIndex,
+    required this.onSelect,
+    this.vertical = false,
+  });
+
+  final List<AdaptiveNavItem> items;
+  final int currentIndex;
+  final ValueChanged<int> onSelect;
+  final bool vertical;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final tokens = context.tokens;
+    final duration = AppMotion.reduced(context) ? Duration.zero : AppMotion.tab;
+    final radius = BorderRadius.circular(
+      vertical ? tokens.radiusPill : tokens.radiusDock - 6,
+    );
+    final alignment = items.length == 1
+        ? 0.0
+        : 2 * currentIndex / (items.length - 1) - 1;
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedAlign(
+              duration: duration,
+              curve: AppMotion.settle,
+              alignment: vertical
+                  ? Alignment(0, alignment)
+                  : AlignmentDirectional(alignment, 0),
+              child: FractionallySizedBox(
+                widthFactor: vertical ? 1 : 1 / items.length,
+                heightFactor: vertical ? 1 / items.length : 1,
+                child: Container(
+                  key: const ValueKey('nav-indicator'),
+                  margin: EdgeInsets.symmetric(vertical: vertical ? 4 : 0),
+                  decoration: BoxDecoration(
+                    color: tokens.accentSoft,
+                    borderRadius: radius,
+                    border: Border.all(
+                      color: tokens.accent.withValues(alpha: .29),
+                      width: tokens.hairlineWidth,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Flex(
+          direction: vertical ? Axis.vertical : Axis.horizontal,
+          mainAxisSize: vertical ? MainAxisSize.min : MainAxisSize.max,
+          children: List.generate(items.length, (index) {
+            final item = items[index];
+            final selected = currentIndex == index;
+            final color = selected ? tokens.accent : tokens.inkMuted;
+            final button = Semantics(
+              selected: selected,
+              button: true,
+              child: InkWell(
+                onTap: () => onSelect(index),
+                borderRadius: radius,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: vertical ? 14 : 7,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AnimatedScale(
+                        duration: duration,
+                        curve: Curves.easeOutBack,
+                        scale: selected ? 1.12 : 1,
+                        child: Icon(
+                          selected ? item.selectedIcon : item.icon,
+                          size: 20,
+                          color: color,
+                        ),
+                      ),
+                      SizedBox(height: vertical ? 4 : 2),
+                      Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: color,
+                          fontSize: vertical ? 11 : 10.5,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+            return vertical
+                ? SizedBox(width: double.infinity, child: button)
+                : Expanded(child: button);
+          }),
+        ),
+      ],
+    );
+  }
+}
+
 class FloatingBottomDock extends StatelessWidget {
   const FloatingBottomDock({
     super.key,
@@ -55,6 +170,7 @@ class FloatingBottomDock extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: embedded ? 4 : 6, vertical: 6),
       decoration: BoxDecoration(
         color: tokens.cardSurface,
+        gradient: tokens.surfaceGradient,
         borderRadius: BorderRadius.circular(tokens.radiusDock),
         border: Border.all(
           color: tokens.hairlineBorder,
@@ -62,63 +178,15 @@ class FloatingBottomDock extends StatelessWidget {
         ),
         boxShadow: _floatingDockShadows(tokens),
       ),
-      child: Row(
-        mainAxisSize: embedded ? MainAxisSize.max : MainAxisSize.min,
-        children: List<Widget>.generate(items.length, (index) {
-          final item = items[index];
-          final selected = index == currentIndex;
-          final fgColor = selected ? tokens.accent : tokens.inkMuted;
-
-          final button = InkWell(
-            onTap: () => onSelect(index),
-            borderRadius: BorderRadius.circular(tokens.radiusDock - 6),
-            child: AnimatedContainer(
-              duration:
-                  (MediaQuery.disableAnimationsOf(context) ||
-                      MediaQuery.reduceMotionOf(context))
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              padding: EdgeInsets.symmetric(
-                horizontal: embedded ? 4 : 14,
-                vertical: 6,
-              ),
-              decoration: BoxDecoration(
-                color: selected ? tokens.accentSoft : Colors.transparent,
-                borderRadius: BorderRadius.circular(tokens.radiusDock - 6),
-                border: Border.all(
-                  color: selected
-                      ? tokens.accent.withValues(alpha: 0.25)
-                      : Colors.transparent,
-                  width: tokens.hairlineWidth,
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    selected ? item.selectedIcon : item.icon,
-                    size: 20,
-                    color: fgColor,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: fgColor,
-                      fontSize: 10.5,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-
-          return embedded ? Expanded(child: button) : Flexible(child: button);
-        }),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: embedded ? double.infinity : items.length * 84.0,
+        ),
+        child: _NavigationLane(
+          items: items,
+          currentIndex: currentIndex,
+          onSelect: onSelect,
+        ),
       ),
     );
   }
@@ -146,6 +214,7 @@ class _FloatingSearchOrb extends StatelessWidget {
         height: 54,
         decoration: BoxDecoration(
           color: tokens.cardSurface,
+          gradient: tokens.surfaceGradient,
           shape: BoxShape.circle,
           border: Border.all(
             color: tokens.hairlineBorder,
@@ -201,6 +270,7 @@ class FloatingSideRail extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
       decoration: BoxDecoration(
         color: tokens.cardSurface,
+        gradient: tokens.surfaceGradient,
         borderRadius: BorderRadius.circular(tokens.radiusCard + 4),
         border: Border.all(
           color: tokens.hairlineBorder,
@@ -264,62 +334,13 @@ class FloatingSideRail extends StatelessWidget {
           ],
           const SizedBox(height: 16),
           Expanded(
-            child: Column(
-              children: List<Widget>.generate(items.length, (index) {
-                final item = items[index];
-                final selected = index == currentIndex;
-                final fgColor = selected ? tokens.accent : tokens.inkMuted;
-
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: InkWell(
-                    onTap: () => onSelect(index),
-                    borderRadius: BorderRadius.circular(14),
-                    child: AnimatedContainer(
-                      duration:
-                          (MediaQuery.disableAnimationsOf(context) ||
-                              MediaQuery.reduceMotionOf(context))
-                          ? Duration.zero
-                          : const Duration(milliseconds: 180),
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? tokens.accentSoft
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: selected
-                              ? tokens.accent.withValues(alpha: 0.25)
-                              : Colors.transparent,
-                          width: tokens.hairlineWidth,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            selected ? item.selectedIcon : item.icon,
-                            size: 20,
-                            color: fgColor,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            item.label,
-                            style: TextStyle(
-                              color: fgColor,
-                              fontSize: 11,
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }),
+            child: SingleChildScrollView(
+              child: _NavigationLane(
+                items: items,
+                currentIndex: currentIndex,
+                onSelect: onSelect,
+                vertical: true,
+              ),
             ),
           ),
           if (footer != null) ...<Widget>[
@@ -362,17 +383,15 @@ class _AdaptiveBranchTransitionState extends State<AdaptiveBranchTransition>
     _controller = AnimationController(
       vsync: this,
       value: 1,
-      duration: const Duration(milliseconds: 210),
+      duration: AppMotion.tab,
     );
-    _progress = _controller.drive(CurveTween(curve: Curves.easeOutCubic));
+    _progress = _controller.drive(CurveTween(curve: AppMotion.settle));
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduceMotion =
-        (MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.reduceMotionOf(context));
+    _reduceMotion = AppMotion.reduced(context);
     if (_reduceMotion) {
       _controller.stop();
       _controller.value = 1;
@@ -396,21 +415,23 @@ class _AdaptiveBranchTransitionState extends State<AdaptiveBranchTransition>
   @override
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
+    final span = (36 / MediaQuery.sizeOf(context).width).clamp(.025, .09);
     final slide = Tween<Offset>(
-      begin: Offset(_forward != rtl ? 0.026 : -0.026, 0),
+      begin: Offset(_forward != rtl ? span : -span, 0),
       end: Offset.zero,
     ).animate(_progress);
     // A branch stays mounted to retain its navigator, but only the selected
     // branch may paint. Exposed space shows the canvas, never the old text.
     return ColoredBox(
       color: context.tokens.canvasBg,
-      child: Stack(
-        clipBehavior: Clip.hardEdge,
-        fit: StackFit.expand,
-        children: [
-          for (var index = 0; index < widget.branches.length; index++)
-            _branch(index, slide),
-        ],
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            for (var index = 0; index < widget.branches.length; index++)
+              _branch(index, slide),
+          ],
+        ),
       ),
     );
   }

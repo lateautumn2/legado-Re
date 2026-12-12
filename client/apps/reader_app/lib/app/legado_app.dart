@@ -73,24 +73,26 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
     final settings = ref.watch(appSettingsProvider);
     final router = ref.watch(goRouterProvider);
 
+    final reduceMotion = AppMotion.reduced(context);
     return MaterialApp.router(
       title: '阅读 Re',
       debugShowCheckedModeBanner: false,
+      themeAnimationDuration: reduceMotion ? Duration.zero : AppMotion.theme,
+      themeAnimationCurve: AppMotion.settle,
       theme: AppTheme.build(
         settings.themePreset,
         settings.accentPreset,
+        appStyle: settings.appStyle,
         platformBrightness: Brightness.light,
       ),
       darkTheme: AppTheme.build(
         settings.themePreset,
         settings.accentPreset,
+        appStyle: settings.appStyle,
         platformBrightness: Brightness.dark,
       ),
       routerConfig: router,
       builder: (context, child) {
-        final reduceMotion =
-            MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context);
         final theme = Theme.of(context);
         return Theme(
           data: reduceMotion

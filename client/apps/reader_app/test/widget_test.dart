@@ -49,16 +49,12 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const ProviderScope(child: LegadoApp()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
 
-    final search = find.descendant(
-      of: find.byType(MyScreen),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(search, '阅读记录');
-    await tester.pumpAndSettle();
-    expect(find.text('未找到匹配的设置项'), findsOneWidget);
+    final settings = find.byType(MyScreen);
+    expect(find.descendant(of: settings, matching: find.byType(TextField)), findsNothing);
+    expect(find.descendant(of: settings, matching: find.text('阅读记录')), findsNothing);
     final bottomReadingRecord = find.descendant(
       of: find.byType(FloatingBottomDock),
       matching: find.text('阅读记录'),
@@ -67,12 +63,15 @@ void main() {
     await tester.tap(bottomReadingRecord);
     await tester.pumpAndSettle();
     expect(find.byType(ReadRecordScreen), findsOneWidget);
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    await tester.enterText(search, '关于');
+    final aboutEntry = find.widgetWithText(MinimalSettingRow, '关于');
+    await tester.drag(
+      find.descendant(of: settings, matching: find.byType(ListView)),
+      const Offset(0, -850),
+    );
     await tester.pumpAndSettle();
-
-    await tester.tap(find.widgetWithText(MinimalSettingRow, '关于'));
+    await tester.tap(aboutEntry.hitTestable());
     await tester.pumpAndSettle();
     final about = find.byType(AboutScreen);
     expect(about, findsOneWidget);
@@ -105,8 +104,15 @@ void main() {
 
     await tester.pumpWidget(const ProviderScope(child: LegadoApp()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
+    final menus = tester.widgetList<MinimalSettingRow>(find.descendant(
+      of: find.byType(MyScreen),
+      matching: find.byType(MinimalSettingRow),
+    ));
+    expect(menus, isNotEmpty);
+    expect(menus.every((menu) => menu.subtitle == null), isTrue);
+    expect(find.text('我的'), findsNothing);
     final themeEntry = find.text('主题设置');
     await tester.ensureVisible(themeEntry);
     expect(find.text('主题模式'), findsNothing);
@@ -115,6 +121,8 @@ void main() {
 
     expect(find.byType(ThemeConfigScreen), findsOneWidget);
     expect(find.text('低饱和强调色'), findsOneWidget);
+    expect(find.text('莫奈动态取色'), findsNothing);
+    await tester.ensureVisible(find.text('护眼暖纸'));
     await tester.tap(find.text('护眼暖纸'));
     await tester.pumpAndSettle();
     final container = ProviderScope.containerOf(
@@ -133,7 +141,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const ProviderScope(child: LegadoApp()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     final entry = find.text('字典规则');
     await tester.ensureVisible(entry);
@@ -195,7 +203,7 @@ void main() {
       );
       expect(find.text('发现'), findsOneWidget);
       expect(find.text('阅读记录'), findsOneWidget);
-      expect(find.text('我的'), findsOneWidget);
+      expect(find.text('设置'), findsOneWidget);
 
       // Zero fake seed books on fresh install
       expect(find.byType(BookshelfScreen), findsOneWidget);
@@ -333,9 +341,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // 1. My -> SourceManage -> Import JSON
-      await tester.tap(find.text('我的'));
+      await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
       expect(find.byType(MyScreen), findsOneWidget);
+      expect(find.text('搜索设置与功能'), findsNothing);
 
       await tester.tap(find.text('书源管理'));
       await tester.pumpAndSettle();
@@ -469,11 +478,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('我不是戏神'), findsAtLeastNWidgets(1));
 
-      // 6. Verify ReadRecord tab shows real recorded session
+      // 6. A real recorded session can be removed without removing the book.
       await tester.tap(find.text('阅读记录'));
       await tester.pumpAndSettle();
       expect(find.byType(ReadRecordScreen), findsOneWidget);
       expect(find.text('我不是戏神'), findsOneWidget);
+      final deleteRecord = find.text('我不是戏神');
+      await tester.ensureVisible(deleteRecord);
+      final historyRepo = ProviderScope.containerOf(
+        tester.element(find.byType(ReadRecordScreen)),
+      ).read(readRecordRepositoryProvider);
+      final recorded = (await historyRepo.listBookRecords()).single;
+      final visits = await historyRepo.listBookSessions(recorded.bookId);
+      expect(visits, isNotEmpty);
+      expect(visits.fold(0, (total, visit) => total + visit.durationMs), recorded.readTimeMs);
+      await tester.longPress(deleteRecord);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看阅读记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂无逐次阅读明细。旧版仅保留累计时长和最近阅读时间。'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.longPress(deleteRecord);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(await historyRepo.listBookSessions(recorded.bookId), isEmpty);
+      expect(find.text('我不是戏神'), findsNothing);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(FloatingBottomDock),
+          matching: find.text('书架'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('我不是戏神'), findsAtLeastNWidgets(1));
     },
   );
 
@@ -662,7 +703,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 4. My -> SourceManage -> New Source (7-tab editor) & Debug
-      await tester.tap(find.text('我的'));
+      await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('书源管理'));
       await tester.pumpAndSettle();
@@ -912,7 +953,7 @@ void main() {
       await tester.drag(
         find.descendant(
           of: find.byType(ReadRecordScreen),
-          matching: find.byType(ListView),
+          matching: find.byType(CustomScrollView),
         ),
         const Offset(0, -250),
       );
@@ -921,9 +962,11 @@ void main() {
         tester.getTopLeft(find.text(dateLabel)).dy,
         recordHeaderDyBefore,
       );
+      final statCard = find.text('今日阅读');
       expect(
-        tester.getTopLeft(find.text('今日阅读')).dy,
-        lessThan(statCardDyBefore),
+        statCard.evaluate().isEmpty ||
+            tester.getTopLeft(statCard).dy < statCardDyBefore,
+        isTrue,
       );
 
       await tester.tap(find.byTooltip('阅读记录菜单'));
@@ -934,21 +977,21 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
-      // 4. My: fixed title + search card when scrolling setting cards
-      await tester.tap(find.text('我的'));
+      // 4. Settings: fixed title and no search field when scrolling
+      await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
       expect(find.byType(MyScreen), findsOneWidget);
 
       final myTitleFinder = find.descendant(
         of: find.byType(MyScreen),
-        matching: find.text('我的'),
+        matching: find.text('设置'),
       );
       final myHeaderDyBefore = tester.getTopLeft(myTitleFinder).dy;
       final mySearchFieldFinder = find.descendant(
         of: find.byType(MyScreen),
         matching: find.byType(TextField),
       );
-      final mySearchDyBefore = tester.getTopLeft(mySearchFieldFinder).dy;
+      expect(mySearchFieldFinder, findsNothing);
       final sourceEntryDyBefore = tester.getTopLeft(find.text('书源管理')).dy;
       await tester.drag(
         find.descendant(
@@ -959,10 +1002,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(myTitleFinder).dy, myHeaderDyBefore);
-      expect(
-        tester.getTopLeft(mySearchFieldFinder).dy,
-        mySearchDyBefore,
-      );
+      expect(mySearchFieldFinder, findsNothing);
       expect(
         find.text('书源管理').evaluate().isEmpty ||
             tester.getTopLeft(find.text('书源管理')).dy < sourceEntryDyBefore,
@@ -1062,7 +1102,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 1. Import QYSG HTML source through SourceManageScreen
-      await tester.tap(find.text('我的'));
+      await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('书源管理'));
       await tester.pumpAndSettle();

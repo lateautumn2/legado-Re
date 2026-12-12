@@ -6,7 +6,7 @@ import 'package:core_network/core_network.dart';
 import 'package:crypto/crypto.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
-import 'package:js_interpreter/js_interpreter.dart';
+import 'package:rule_engine/src/cached_source_js.dart';
 import 'package:rule_engine/src/qysg_executor_port.dart';
 import 'package:rule_engine/src/rule_analyzer.dart';
 import 'package:rule_engine/src/source_executor.dart';
@@ -29,25 +29,97 @@ class LoginScriptExecutionResult {
   final List<String> toasts;
 }
 
+class TocBindingSnapshot {
+  const TocBindingSnapshot(this.cache, this.context, this.variables, this.login);
+
+  final Map<String, String> cache;
+  final Map<String, String> context;
+  final Map<String, String> variables;
+  final Map<String, String> login;
+}
+
 class LegadoJsRuntime {
   LegadoJsRuntime({
     HttpClientPort? httpClient,
     CookieStorePort? cookieStore,
     WebViewBridgePort? webViewBridge,
     void Function(String message)? onLog,
+    SourceJsCompilationCache? compilationCache,
   })  : _httpClient = httpClient,
         _cookieStore = cookieStore,
         _webViewBridge = webViewBridge,
-        _onLog = onLog;
+        _onLog = onLog,
+        _compilationCache = compilationCache;
 
   final HttpClientPort? _httpClient;
   final CookieStorePort? _cookieStore;
   final WebViewBridgePort? _webViewBridge;
   final void Function(String message)? _onLog;
+  final SourceJsCompilationCache? _compilationCache;
   final Map<String, String> _cacheStore = <String, String>{};
   final Map<String, String> _contextStore = <String, String>{};
   final Map<String, String> _runtimeVariables = <String, String>{};
   final Map<String, String> _loginInfoStore = <String, String>{};
+  final _preparedLibraries = <String, ({String code, Set<String> asyncFns})>{};
+
+  ({String code, Set<String> asyncFns}) _prepareLibrary(String source) {
+    // Large jsLibs are repeated for every chapter field. Only reuse normalized
+    // source text, never VM state, script results, login state or callbacks.
+    if (source.length > 256 * 1024) {
+      return _rewriteAsyncJs(_normalizeTemplateEscapes(source));
+    }
+    final cached = _preparedLibraries.remove(source);
+    final prepared =
+        cached ?? _rewriteAsyncJs(_normalizeTemplateEscapes(source));
+    if (_preparedLibraries.length >= 4) {
+      _preparedLibraries.remove(_preparedLibraries.keys.first);
+    }
+    _preparedLibraries[source] = prepared;
+    return prepared;
+  }
+
+  TocBindingSnapshot snapshotTocBindings(String sourceUrl, String bookId) {
+    return TocBindingSnapshot(
+      Map.of(_cacheStore),
+      Map.of(_contextStore),
+      Map.fromEntries(_runtimeVariables.entries.where((entry) =>
+          entry.key.startsWith('$sourceUrl:') ||
+          entry.key.startsWith('book:$bookId:') ||
+          entry.key == 'loginHeader:$sourceUrl')),
+      {if (_loginInfoStore.containsKey(sourceUrl))
+        sourceUrl: _loginInfoStore[sourceUrl]!},
+    );
+  }
+
+  void restoreTocBindings(TocBindingSnapshot snapshot) {
+    _cacheStore.addAll(snapshot.cache);
+    _contextStore.addAll(snapshot.context);
+    _runtimeVariables.addAll(snapshot.variables);
+    _loginInfoStore.addAll(snapshot.login);
+  }
+
+  void mergeTocBindings(TocBindingSnapshot before, TocBindingSnapshot after) {
+    void merge(
+      Map<String, String> target,
+      Map<String, String> original,
+      Map<String, String> next,
+    ) {
+      for (final key in {...original.keys, ...next.keys}) {
+        if (original[key] == next[key] || target[key] != original[key]) continue;
+        final value = next[key];
+        if (value == null) {
+          target.remove(key);
+        } else {
+          target[key] = value;
+        }
+      }
+    }
+
+    merge(_cacheStore, before.cache, after.cache);
+    merge(_contextStore, before.context, after.context);
+    merge(_runtimeVariables, before.variables, after.variables);
+    merge(_loginInfoStore, before.login, after.login);
+  }
 
   String getContextVar(String key) => _contextStore[key] ?? '';
 
@@ -366,7 +438,62 @@ class LegadoJsRuntime {
         ? await _webViewBridge.getDefaultUserAgent()
         : DioHttpClient.defaultUserAgent;
 
-    final interpreter = JSInterpreter();
+    // One tick per source-script evaluation prevents adjacent interpreter
+    // initializations from monopolizing Flutter's merged Android UI thread.
+    if (SourceRequestDeadline.isActive) {
+      await Future<void>.delayed(Duration.zero);
+      SourceRequestDeadline.check();
+    }
+    final cache = _compilationCache;
+    final SourceJsEngine interpreter = cache == null
+        ? StandardSourceJsEngine()
+        : CachedSourceJsEngine(cache: cache);
+    try {
+      return await _evaluatePreparedScript(
+        interpreter: interpreter,
+        trimmed: trimmed,
+        result: result,
+        source: source,
+        book: book,
+        chapter: chapter,
+        baseUrl: baseUrl,
+        keyword: keyword,
+        page: page,
+        initialLoginInfo: initialLoginInfo,
+        infoMapValues: infoMapValues,
+        onVariableChanged: onVariableChanged,
+        onLoginInfoChanged: onLoginInfoChanged,
+        onToast: onToast,
+        onUpLoginData: onUpLoginData,
+        onReLoginView: onReLoginView,
+        onRefreshExplore: onRefreshExplore,
+        cachedWebViewUa: cachedWebViewUa,
+      );
+    } finally {
+      interpreter.dispose();
+    }
+  }
+
+  Future<dynamic> _evaluatePreparedScript({
+    required SourceJsEngine interpreter,
+    required String trimmed,
+    required dynamic result,
+    required BookSource? source,
+    required Book? book,
+    required BookChapter? chapter,
+    required String baseUrl,
+    required String? keyword,
+    required int page,
+    required String? initialLoginInfo,
+    required Map<String, String>? infoMapValues,
+    required void Function(String variable)? onVariableChanged,
+    required void Function(String loginInfo)? onLoginInfoChanged,
+    required void Function(String message)? onToast,
+    required void Function(Map<String, String> data)? onUpLoginData,
+    required void Function()? onReLoginView,
+    required void Function()? onRefreshExplore,
+    required String cachedWebViewUa,
+  }) async {
     final domRegistry = <dom.Element>[];
     var currentContent = result;
     var currentSourceVar = source?.variable ?? '';
@@ -405,12 +532,13 @@ class LegadoJsRuntime {
       final safeHeaderJson = containsJs(source?.header) ? null : source?.header;
 
       Future<NetworkResponse> dispatchReq(NetworkRequest req) async {
+        SourceRequestDeadline.check();
         if (req.useWebView && _webViewBridge != null) {
           final fetched = await _webViewBridge.fetchWithHeadlessWebView(
             url: req.url,
             body: req.body?.toString(),
             headers: req.headers,
-            timeout: req.timeout,
+            timeout: SourceRequestDeadline.limitTransportTimeout(req.timeout)!,
           );
           return NetworkResponse(
             statusCode: 200,
@@ -980,8 +1108,7 @@ class LegadoJsRuntime {
     var jsLibAsyncFns = const <String>{};
     if (jsLib.isNotEmpty && !jsLib.startsWith('{') && !jsLib.startsWith('[')) {
       try {
-        final normalizedLib = _normalizeTemplateEscapes(jsLib);
-        final rewrittenLib = _rewriteAsyncJs(normalizedLib);
+        final rewrittenLib = _prepareLibrary(jsLib);
         jsLibAsyncFns = rewrittenLib.asyncFns;
         interpreter.eval(rewrittenLib.code);
       } catch (err) {

@@ -1407,8 +1407,18 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       opacity: widget.settings.showPageDividers ? 1 : 0,
       child: const HairlineDivider(),
     );
+    final frame = widget.settings.style;
+    final ornament = switch (frame) {
+      ReaderStyle.paper => null,
+      ReaderStyle.realistic => Icons.auto_stories_outlined,
+      ReaderStyle.ebook => Icons.book_outlined,
+    };
     Widget header = Row(
       children: <Widget>[
+        if (ornament != null) ...[
+          Icon(ornament, size: 11.5, color: tokens.accent),
+          const SizedBox(width: 6),
+        ],
         Expanded(
           child: Text(
             snapshot.chapterTitle,
@@ -1445,7 +1455,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         child: header,
       );
     }
-    return Padding(
+    final page = Padding(
       padding: EdgeInsets.symmetric(
         horizontal: widget.settings.horizontalPadding,
         vertical: 14,
@@ -1473,6 +1483,19 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
           ),
         ],
       ),
+    );
+    // Keep the wrapper stable even when switching to or from no frame so
+    // the scroll view (and its position) stays mounted.
+    return CustomPaint(
+      painter: frame == ReaderStyle.paper
+          ? null
+          : ReaderFramePainter(
+              style: frame,
+              ink: tokens.inkMuted,
+              accent: tokens.accent,
+              writingMargin: widget.settings.horizontalPadding,
+            ),
+      child: page,
     );
   }
 

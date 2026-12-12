@@ -21,6 +21,7 @@ class DiscoverScreen extends StatefulWidget {
     this.onExecuteExploreAction,
     this.onSaveSourceVariable,
     this.onExplore,
+    this.onExploreGuarded,
     this.onVerifyInWebView,
     this.onOpenBookInfo,
   });
@@ -51,6 +52,13 @@ class DiscoverScreen extends StatefulWidget {
     String exploreUrl,
     int page,
   )? onExplore;
+  final Future<List<DiscoverSearchBook>> Function(
+    BookSource source,
+    String exploreUrl,
+    int page,
+    bool Function() isCurrent,
+  )?
+  onExploreGuarded;
   final Future<bool> Function(
     String url,
     String title,
@@ -443,7 +451,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       return;
     }
     final handler = widget.onExplore;
-    if (source == null || handler == null) {
+    final guardedHandler = widget.onExploreGuarded;
+    if (source == null || (handler == null && guardedHandler == null)) {
       return;
     }
     final groups = _buildGroups(source);
@@ -489,7 +498,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     });
 
     try {
-      final fetched = await handler(source, kind.url!, nextPage);
+      final fetched = await (guardedHandler == null
+          ? handler!(source, kind.url!, nextPage)
+          : guardedHandler(
+              source,
+              kind.url!,
+              nextPage,
+              () => mounted && gen == _requestGeneration,
+            ));
       if (!mounted || gen != _requestGeneration) {
         return;
       }
@@ -1119,7 +1135,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              '请前往「我的 -> 书源管理」导入包含 exploreUrl 的 Legado 书源，或使用底部搜索栏查找书籍。',
+                              '请前往「设置 → 书源管理」导入包含 exploreUrl 的 Legado 书源，或使用底部搜索栏查找书籍。',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                             const SizedBox(height: 16),

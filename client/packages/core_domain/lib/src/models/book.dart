@@ -242,6 +242,16 @@ class ReadRecord {
   final int lastReadAtEpochMs;
 }
 
+class ReadSession {
+  const ReadSession({
+    required this.startedAtEpochMs,
+    required this.durationMs,
+  });
+
+  final int startedAtEpochMs;
+  final int durationMs;
+}
+
 class ReadRecordDaily {
   const ReadRecordDaily({
     required this.date,

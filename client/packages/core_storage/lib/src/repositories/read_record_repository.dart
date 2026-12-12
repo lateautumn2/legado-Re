@@ -2,6 +2,7 @@ import 'package:core_domain/core_domain.dart';
 
 abstract interface class ReadRecordRepository {
   Future<List<ReadRecord>> listBookRecords();
+  Future<List<ReadSession>> listBookSessions(String bookId);
   Future<List<ReadRecordDaily>> listDailyRecords({int days = 90});
   Future<void> addReadDuration({
     required String bookId,
@@ -10,7 +11,11 @@ abstract interface class ReadRecordRepository {
     String? coverUrl,
     required int deltaMs,
     int? nowEpochMs,
+    int? startedAtEpochMs,
   });
+
+  /// Removes a book from recent reading without changing daily totals or progress.
+  Future<void> deleteBookRecord(String bookId);
   Future<void> clearAll();
 }
 
@@ -26,14 +31,23 @@ class InMemoryReadRecordRepository implements ReadRecordRepository {
   InMemoryReadRecordRepository({
     List<ReadRecord>? initialBookRecords,
     List<ReadRecordDaily>? initialDailyRecords,
-  })  : _bookRecords =
-            List<ReadRecord>.from(initialBookRecords ?? const <ReadRecord>[]),
-        _dailyRecords = List<ReadRecordDaily>.from(
-          initialDailyRecords ?? const <ReadRecordDaily>[],
-        );
+  }) : _bookRecords = List<ReadRecord>.from(
+         initialBookRecords ?? const <ReadRecord>[],
+       ),
+       _dailyRecords = List<ReadRecordDaily>.from(
+         initialDailyRecords ?? const <ReadRecordDaily>[],
+       );
 
   final List<ReadRecord> _bookRecords;
   final List<ReadRecordDaily> _dailyRecords;
+  final _sessions = <String, List<ReadSession>>{};
+
+  @override
+  Future<List<ReadSession>> listBookSessions(String bookId) async {
+    final sessions = [...?_sessions[bookId]]
+      ..sort((a, b) => b.startedAtEpochMs.compareTo(a.startedAtEpochMs));
+    return List<ReadSession>.unmodifiable(sessions);
+  }
 
   @override
   Future<List<ReadRecord>> listBookRecords() async {
@@ -60,12 +74,21 @@ class InMemoryReadRecordRepository implements ReadRecordRepository {
     String? coverUrl,
     required int deltaMs,
     int? nowEpochMs,
+    int? startedAtEpochMs,
   }) async {
     if (deltaMs <= 0) {
       return;
     }
     final now = nowEpochMs ?? DateTime.now().millisecondsSinceEpoch;
     final dateKey = formatReadRecordDateKey(now);
+    _sessions
+        .putIfAbsent(bookId, () => <ReadSession>[])
+        .add(
+          ReadSession(
+            startedAtEpochMs: startedAtEpochMs ?? now - deltaMs,
+            durationMs: deltaMs,
+          ),
+        );
 
     final bookIdx = _bookRecords.indexWhere((r) => r.bookId == bookId);
     if (bookIdx >= 0) {
@@ -111,8 +134,15 @@ class InMemoryReadRecordRepository implements ReadRecordRepository {
   }
 
   @override
+  Future<void> deleteBookRecord(String bookId) async {
+    _bookRecords.removeWhere((record) => record.bookId == bookId);
+    _sessions.remove(bookId);
+  }
+
+  @override
   Future<void> clearAll() async {
     _bookRecords.clear();
     _dailyRecords.clear();
+    _sessions.clear();
   }
 }

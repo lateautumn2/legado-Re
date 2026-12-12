@@ -96,6 +96,55 @@ void main() {
       expect(firstHits, 1);
     });
 
+    testWidgets('wide rail tracks the new tab (reduced=$reducedMotion)', (
+      tester,
+    ) async {
+      var selected = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(reduceMotion: reducedMotion),
+            child: child!,
+          ),
+          home: StatefulBuilder(
+            builder: (context, setState) => AdaptiveShell(
+              currentIndex: selected,
+              onSelect: (index) => setState(() => selected = index),
+              items: const [
+                AdaptiveNavItem(
+                  label: 'A',
+                  icon: Icons.book_outlined,
+                  selectedIcon: Icons.book,
+                ),
+                AdaptiveNavItem(
+                  label: 'B',
+                  icon: Icons.person_outline,
+                  selectedIcon: Icons.person,
+                ),
+              ],
+              body: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(FloatingSideRail), findsOneWidget);
+      final indicator = find.byKey(const ValueKey('nav-indicator'));
+      final start = tester.getCenter(indicator).dy;
+      final target =
+          tester.getCenter(find.byIcon(Icons.person_outline)).dy -
+          tester.getCenter(find.byIcon(Icons.book)).dy +
+          start;
+      await tester.tap(find.text('B'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(
+        tester.getCenter(indicator).dy,
+        reducedMotion ? closeTo(target, .1) : inExclusiveRange(start, target),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(indicator).dy, closeTo(target, .1));
+    });
+
     testWidgets('desktop page enters and exits (reduced=$reducedMotion)', (
       tester,
     ) async {

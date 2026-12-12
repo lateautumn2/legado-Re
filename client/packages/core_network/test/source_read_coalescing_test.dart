@@ -5,6 +5,42 @@ import 'package:core_network/core_network.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('a continuously streaming source read has a total timeout', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final writing = Completer<void>();
+    final stop = Completer<void>();
+    addTearDown(() {
+      if (!stop.isCompleted) stop.complete();
+    });
+    server.listen((request) async {
+      request.response.bufferOutput = false;
+      try {
+        while (!stop.isCompleted) {
+          request.response.write('still streaming\n');
+          await request.response.flush();
+          if (!writing.isCompleted) writing.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+      } on IOException {
+        // Cancellation closes the underlying request.
+      } finally {
+        await request.response.close().catchError((Object _) {});
+      }
+    });
+
+    final client = DioHttpClient();
+    final response = client.send(
+      NetworkRequest(
+        url: 'http://127.0.0.1:${server.port}/source',
+        timeout: const Duration(milliseconds: 180),
+        coalescingScope: 'slow-source',
+      ),
+    );
+    await expectLater(response, throwsA(isA<TimeoutException>()));
+    expect(writing.isCompleted, isTrue);
+    stop.complete();
+  });
   test(
     'coalesces only concurrent GET reads with matching effective session and scope',
     () async {

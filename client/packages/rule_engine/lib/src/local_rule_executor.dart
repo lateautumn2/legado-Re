@@ -7,6 +7,7 @@ import 'package:rule_engine/src/legado_js_runtime.dart';
 import 'package:rule_engine/src/qysg_executor_port.dart';
 import 'package:rule_engine/src/rule_analyzer.dart';
 import 'package:rule_engine/src/source_executor.dart';
+import 'package:rule_engine/src/toc_rule_worker.dart';
 
 class LocalRuleExecutor implements SourceExecutor {
   LocalRuleExecutor({
@@ -16,7 +17,10 @@ class LocalRuleExecutor implements SourceExecutor {
     QysgSourceExecutorPort? qysgExecutor,
     HostUserAgentStore? userAgentStore,
     LegadoJsRuntime? jsRuntime,
+    bool backgroundToc = false,
   })  : _httpClient = httpClient,
+        _cookieStore = cookieStore,
+        _backgroundToc = backgroundToc,
         _webViewBridge = webViewBridge,
         _qysgExecutor = qysgExecutor,
         _userAgentStore = userAgentStore,
@@ -28,6 +32,8 @@ class LocalRuleExecutor implements SourceExecutor {
             );
 
   final HttpClientPort? _httpClient;
+  final CookieStorePort? _cookieStore;
+  final bool _backgroundToc;
   final WebViewBridgePort? _webViewBridge;
   final QysgSourceExecutorPort? _qysgExecutor;
   final HostUserAgentStore? _userAgentStore;
@@ -80,8 +86,12 @@ class LocalRuleExecutor implements SourceExecutor {
   }
 
   Future<NetworkResponse> _sendRequest(NetworkRequest request) async {
+    SourceRequestDeadline.check();
     if (request.url.trim().toLowerCase().startsWith('data:')) {
       return _decodeDataUrlResponse(request.url.trim());
+    }
+    if (_httpPageUrl(request.url) == null) {
+      throw const FormatException('书源请求地址无效，需要 HTTP 或 HTTPS');
     }
     final bridge = _webViewBridge;
     if (request.useWebView && bridge != null) {
@@ -89,7 +99,7 @@ class LocalRuleExecutor implements SourceExecutor {
         url: request.url,
         body: request.body?.toString(),
         headers: request.headers,
-        timeout: request.timeout,
+        timeout: SourceRequestDeadline.limitTransportTimeout(request.timeout)!,
       );
       return NetworkResponse(
         statusCode: 200,
@@ -108,10 +118,11 @@ class LocalRuleExecutor implements SourceExecutor {
         )) {
       final uri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(request.url));
       if (uri != null && _userAgentStore.isRecentlyVerified(uri)) {
+        SourceRequestDeadline.check();
         final fetched = await bridge.fetchWithHeadlessWebView(
           url: request.url,
           headers: request.headers,
-          timeout: request.timeout,
+          timeout: SourceRequestDeadline.limitTransportTimeout(request.timeout)!,
         );
         if (fetched.html.isNotEmpty &&
             !QysgBridgeHelpers.isAntiBotChallenge(
@@ -121,8 +132,9 @@ class LocalRuleExecutor implements SourceExecutor {
           return NetworkResponse(
             statusCode: 200,
             body: fetched.html,
-            finalUrl:
-                fetched.finalUrl.isNotEmpty ? fetched.finalUrl : request.url,
+            finalUrl: fetched.finalUrl.isNotEmpty
+                ? fetched.finalUrl
+                : request.url,
           );
         }
       }
@@ -148,6 +160,48 @@ class LocalRuleExecutor implements SourceExecutor {
         headers: request.headers,
       );
     }
+  }
+
+  static String? _httpPageUrl(String url) {
+    final uri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    return uri.removeFragment().toString();
+  }
+
+  // A fragment never changes what an HTTP GET retrieves. Preserve WebView
+  // route fragments and distinguish same-URL POSTs with different options.
+  static bool _isPlainGet(NetworkRequest request) =>
+      !request.useWebView &&
+      request.method.toUpperCase() == 'GET' &&
+      request.body == null;
+
+  static String? _requestPageKey(NetworkRequest request) {
+    final http = _httpPageUrl(request.url);
+    if (http == null) return null;
+    return _pageKey(request, _isPlainGet(request) ? http : request.url);
+  }
+
+  static String? _responsePageKey(NetworkRequest request, String finalUrl) {
+    if (!_isPlainGet(request)) return null;
+    final http = _httpPageUrl(finalUrl);
+    return http == null ? null : _pageKey(request, http);
+  }
+
+  static String _pageKey(NetworkRequest request, String url) {
+    final headers = request.headers.keys.toList()..sort();
+    return jsonEncode([
+      url,
+      request.method.toUpperCase(),
+      request.body,
+      request.charset,
+      request.followRedirects,
+      request.useWebView,
+      for (final name in headers) [name, request.headers[name]],
+    ]);
   }
 
   @override
@@ -433,7 +487,9 @@ class LocalRuleExecutor implements SourceExecutor {
     String? keyword,
     int page = 1,
   }) async {
-    final hasDynamicUrl = LegadoJsRuntime.containsJs(templateUrl) ||
+    SourceRequestDeadline.check();
+    final hasDynamicUrl =
+        LegadoJsRuntime.containsJs(templateUrl) ||
         _hasDynamicJsTemplate(templateUrl);
     final prepared = hasDynamicUrl
         ? await _jsRuntime.resolveJsPlaceholders(
@@ -450,7 +506,8 @@ class LocalRuleExecutor implements SourceExecutor {
       keyword: keyword,
       page: page,
       sourceHeaderJson: headerJson,
-      coalescingScope: hasDynamicUrl ||
+      coalescingScope:
+          hasDynamicUrl ||
               LegadoJsRuntime.containsJs(source.header ?? '') ||
               _hasDynamicJsTemplate(source.header ?? '')
           ? null
@@ -1281,11 +1338,47 @@ class LocalRuleExecutor implements SourceExecutor {
     if (source.isQysg) {
       return _requireQysg().getChapterList(source, book);
     }
+    final candidateToc = source.ruleToc;
+    if (_backgroundToc &&
+        (candidateToc?.formatJs?.trim().isNotEmpty == true ||
+            [
+              candidateToc?.chapterList,
+              candidateToc?.chapterName,
+              candidateToc?.chapterUrl,
+              candidateToc?.isVolume,
+              candidateToc?.nextTocUrl,
+              source.header,
+              book.tocUrl,
+              book.bookUrl,
+              book.originUrl,
+            ].any((rule) =>
+                LegadoJsRuntime.containsJs(rule) ||
+                rule?.contains('{{') == true))) {
+      return TocRuleWorker.run(
+        source: source,
+        book: book,
+        runtime: _jsRuntime,
+        http: _httpClient,
+        cookies: _cookieStore,
+        webView: _webViewBridge,
+        userAgent: _userAgentStore,
+      );
+    }
     final ruleToc = source.ruleToc;
     if (ruleToc == null || ruleToc.chapterList == null) {
       throw UnsupportedRuleException(
         'Source "${source.name}" has no ruleToc',
       );
+    }
+
+    // Async selectors may resolve immediately and fill the microtask queue.
+    // Let the event loop handle input, frames and cancellation on long TOCs.
+    const sliceBudget = Duration(milliseconds: 8);
+    final slice = Stopwatch()..start();
+    Future<void> yieldToFrames() async {
+      await Future<void>.delayed(Duration.zero);
+      SourceRequestDeadline.check();
+      slice.reset();
     }
 
     var reverseList = false;
@@ -1306,9 +1399,7 @@ class LocalRuleExecutor implements SourceExecutor {
     final response = await _sendRequest(request);
     _checkAntiBotResponse(response, request);
     if (response.statusCode >= 400) {
-      throw StateError(
-        '目标站点返回 HTTP ${response.statusCode}，无法获取章节目录',
-      );
+      throw TocHttpStatusException(response.statusCode);
     }
     final firstFinalUrl =
         response.finalUrl.isNotEmpty ? response.finalUrl : request.url;
@@ -1357,6 +1448,7 @@ class LocalRuleExecutor implements SourceExecutor {
         baseUrl: pageFinalUrl,
       );
       for (final node in items) {
+        if (slice.elapsed >= sliceBudget) await yieldToFrames();
         final title = await _selectStringAsync(
           node,
           ruleToc.chapterName,
@@ -1397,40 +1489,45 @@ class LocalRuleExecutor implements SourceExecutor {
     final rawChapters = <({String title, String url, bool isVolume})>[];
     await parsePageChapters(response.body, firstFinalUrl, rawChapters);
 
-    final visitedUrls = <String>{firstFinalUrl};
+    final visitedRequests = <String>{?_requestPageKey(request)};
+    final parsedPages = <String>{?_responsePageKey(request, firstFinalUrl)};
     final firstNextUrls = await extractNextUrls(response.body, firstFinalUrl);
+
+    Future<(String, String)?> loadNextPage(String url) async {
+      final nextReq = await _buildRequest(url, source: source);
+      final key = _requestPageKey(nextReq);
+      if (key == null ||
+          parsedPages.contains(key) ||
+          !visitedRequests.add(key)) {
+        return null;
+      }
+      final nextRes = await _sendRequest(nextReq);
+      _checkAntiBotResponse(nextRes, nextReq);
+      if (nextRes.statusCode >= 400) {
+        // Never overwrite an existing complete directory with a partial one
+        // simply because a subsequent page failed.
+        throw TocHttpStatusException(nextRes.statusCode);
+      }
+      final nextFinal = nextRes.finalUrl.isNotEmpty
+          ? nextRes.finalUrl
+          : nextReq.url;
+      final finalKey = _responsePageKey(nextReq, nextFinal);
+      if (finalKey != null && !parsedPages.add(finalKey)) return null;
+      await parsePageChapters(nextRes.body, nextFinal, rawChapters);
+      return (nextRes.body, nextFinal);
+    }
+
     if (firstNextUrls.length == 1) {
       var nextUrl = firstNextUrls.first;
-      while (nextUrl.isNotEmpty &&
-          visitedUrls.add(nextUrl) &&
-          visitedUrls.length <= 30) {
-        final nextReq = await _buildRequest(nextUrl, source: source);
-        final nextRes = await _sendRequest(nextReq);
-        _checkAntiBotResponse(nextRes, nextReq);
-        if (nextRes.statusCode >= 400) {
-          break;
-        }
-        final nextFinal =
-            nextRes.finalUrl.isNotEmpty ? nextRes.finalUrl : nextReq.url;
-        visitedUrls.add(nextFinal);
-        await parsePageChapters(nextRes.body, nextFinal, rawChapters);
-        final more = await extractNextUrls(nextRes.body, nextFinal);
+      for (var i = 0; i < 29 && nextUrl.isNotEmpty; i++) {
+        final next = await loadNextPage(nextUrl);
+        if (next == null) break;
+        final more = await extractNextUrls(next.$1, next.$2);
         nextUrl = more.isNotEmpty ? more.first : '';
       }
-    } else if (firstNextUrls.length > 1) {
-      for (final nextUrl in firstNextUrls.take(30)) {
-        if (!visitedUrls.add(nextUrl)) {
-          continue;
-        }
-        final nextReq = await _buildRequest(nextUrl, source: source);
-        final nextRes = await _sendRequest(nextReq);
-        _checkAntiBotResponse(nextRes, nextReq);
-        if (nextRes.statusCode >= 400) {
-          continue;
-        }
-        final nextFinal =
-            nextRes.finalUrl.isNotEmpty ? nextRes.finalUrl : nextReq.url;
-        await parsePageChapters(nextRes.body, nextFinal, rawChapters);
+    } else {
+      for (final nextUrl in firstNextUrls.take(29)) {
+        await loadNextPage(nextUrl);
       }
     }
 
@@ -1440,6 +1537,7 @@ class LocalRuleExecutor implements SourceExecutor {
     final formatJs = ruleToc.formatJs?.trim() ?? '';
     final chapters = <BookChapter>[];
     for (var i = 0; i < ordered.length; i++) {
+      if (slice.elapsed >= sliceBudget) await yieldToFrames();
       final entry = ordered[i];
       var chapterTitle = entry.title;
       final candidate = BookChapter(
@@ -1481,6 +1579,7 @@ class LocalRuleExecutor implements SourceExecutor {
       );
     }
 
+    SourceRequestDeadline.check();
     return chapters;
   }
 
@@ -1512,7 +1611,8 @@ class LocalRuleExecutor implements SourceExecutor {
         response.finalUrl.isNotEmpty ? response.finalUrl : request.url;
 
     final rawPages = <String>[];
-    final visited = <String>{firstFinalUrl};
+    final visited = <String>{?_requestPageKey(request)};
+    final parsedPages = <String>{?_responsePageKey(request, firstFinalUrl)};
 
     var currentBody = response.body;
     var currentFinalUrl = firstFinalUrl;
@@ -1531,7 +1631,8 @@ class LocalRuleExecutor implements SourceExecutor {
       }
 
       final nextContentRule = ruleContent.nextContentUrl?.trim() ?? '';
-      if (nextContentRule.isEmpty) {
+      // The final iteration parses, but never fetches an unused page.
+      if (nextContentRule.isEmpty || pageIdx == 24) {
         break;
       }
       final rawNext = await _selectStringAsync(
@@ -1550,20 +1651,20 @@ class LocalRuleExecutor implements SourceExecutor {
         break;
       }
       final nextUrl = LegadoRuleAnalyzer.resolveUrl(currentFinalUrl, firstLine);
-      if (nextUrl.isEmpty ||
-          nextUrl == chapter.url ||
-          !visited.add(nextUrl)) {
-        break;
-      }
+      if (nextUrl.isEmpty) break;
       final nextReq = await _buildRequest(nextUrl, source: source);
+      final key = _requestPageKey(nextReq);
+      if (key == null || parsedPages.contains(key) || !visited.add(key)) break;
       final nextRes = await _sendRequest(nextReq);
       _checkAntiBotResponse(nextRes, nextReq);
       if (nextRes.statusCode >= 400) {
         break;
       }
-      currentFinalUrl =
-          nextRes.finalUrl.isNotEmpty ? nextRes.finalUrl : nextReq.url;
-      visited.add(currentFinalUrl);
+      currentFinalUrl = nextRes.finalUrl.isNotEmpty
+          ? nextRes.finalUrl
+          : nextReq.url;
+      final finalKey = _responsePageKey(nextReq, currentFinalUrl);
+      if (finalKey != null && !parsedPages.add(finalKey)) break;
       currentBody = nextRes.body;
     }
 

@@ -215,6 +215,7 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
   return SourceExecutorRouter(
     scheduler: ref.watch(sourceRequestSchedulerProvider),
     localExecutor: LocalRuleExecutor(
+      backgroundToc: true,
       httpClient: httpClient,
       cookieStore: cookieStore,
       webViewBridge: webViewBridge,
@@ -234,6 +235,7 @@ final Provider<OnlineBookService> onlineBookServiceProvider =
     (settings) => settings.sourceSettings.copyWith(lastAutoUpdateAtEpochMs: 0),
   ));
   final service = OnlineBookService(
+    onTocLog: debugPrint,
     sourceSettings: sourceSettings,
     bookRepo: ref.watch(bookRepositoryProvider),
     chapterRepo: ref.watch(chapterRepositoryProvider),
@@ -662,6 +664,7 @@ class ReadRecordsState {
 }
 
 class ReadRecordsNotifier extends Notifier<ReadRecordsState> {
+  int _refreshVersion = 0;
   @override
   ReadRecordsState build() => ReadRecordsState(
         bookRecords: ref.watch(initialReadBookRecordsProvider),
@@ -671,6 +674,8 @@ class ReadRecordsNotifier extends Notifier<ReadRecordsState> {
   Future<void> recordDuration({
     required Book book,
     required int deltaMs,
+    int? startedAtEpochMs,
+    int? endedAtEpochMs,
   }) async {
     if (deltaMs <= 0) {
       return;
@@ -682,32 +687,31 @@ class ReadRecordsNotifier extends Notifier<ReadRecordsState> {
       author: book.author,
       coverUrl: book.coverUrl,
       deltaMs: deltaMs,
+      startedAtEpochMs: startedAtEpochMs,
+      nowEpochMs: endedAtEpochMs,
     );
-    if (!ref.mounted) {
-      return;
-    }
-    final books = await repo.listBookRecords();
-    final daily = await repo.listDailyRecords();
-    if (!ref.mounted) {
-      return;
-    }
-    state = ReadRecordsState(bookRecords: books, dailyRecords: daily);
-    await ref.read(booksProvider.notifier).refresh();
+    if (!ref.mounted) return;
+    await refresh();
+    if (ref.mounted) await ref.read(booksProvider.notifier).refresh();
   }
 
   Future<void> refresh() async {
+    final request = ++_refreshVersion;
     final repo = ref.read(readRecordRepositoryProvider);
-    final books = await repo.listBookRecords();
-    final daily = await repo.listDailyRecords();
-    if (!ref.mounted) {
-      return;
-    }
+    final (books, daily) =
+        await (repo.listBookRecords(), repo.listDailyRecords()).wait;
+    if (!ref.mounted || request != _refreshVersion) return;
     state = ReadRecordsState(bookRecords: books, dailyRecords: daily);
+  }
+
+  Future<void> deleteBookRecord(String bookId) async {
+    await ref.read(readRecordRepositoryProvider).deleteBookRecord(bookId);
+    if (ref.mounted) await refresh();
   }
 
   Future<void> clearAll() async {
     await ref.read(readRecordRepositoryProvider).clearAll();
-    state = const ReadRecordsState();
+    if (ref.mounted) await refresh();
   }
 }
 

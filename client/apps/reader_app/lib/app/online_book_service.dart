@@ -30,6 +30,7 @@ class OnlineBookService {
     HostUserAgentStore? userAgentStore,
     ReplaceRuleEngine replaceEngine = const ReplaceRuleEngine(),
     this.sourceSettings = const SourceSettings(),
+    this.onTocLog,
   })  : _bookRepo = bookRepo,
         _chapterRepo = chapterRepo,
         _sourceRepo = sourceRepo,
@@ -54,8 +55,10 @@ class OnlineBookService {
   final HostUserAgentStore? _userAgentStore;
   final ReplaceRuleEngine _replaceEngine;
   final SourceSettings sourceSettings;
+  final void Function(String message)? onTocLog;
 
   final _activePrefetch = <(String, String, int)>{};
+  Set<(String, String, int)> _wantedPrefetch = {};
   List<(Book, BookSource, BookChapter)> _pendingPrefetch = [];
   bool _prefetchClosed = false;
   int _prefetchGeneration = 0;
@@ -63,6 +66,7 @@ class OnlineBookService {
   void stopPrefetch() {
     _prefetchClosed = true;
     _pendingPrefetch.clear();
+    _wantedPrefetch.clear();
   }
 
   static const List<ReplaceRule> _defaultCleanupRules = <ReplaceRule>[
@@ -97,8 +101,18 @@ class OnlineBookService {
     BookSource source,
     String exploreUrl, {
     int page = 1,
+    bool Function()? keepRunning,
   }) async {
-    final result = await _router.explore(source, exploreUrl, page: page);
+    final trimmed = exploreUrl.trim();
+    if (trimmed.isEmpty || page < 1 || keepRunning?.call() == false) {
+      return const <DiscoverSearchBook>[];
+    }
+    final result = await _router.explore(
+      source,
+      trimmed,
+      page: page,
+      canStart: keepRunning,
+    );
     return result.data
         .map((item) => _mapResult(item, source.name))
         .toList(growable: false);
@@ -673,6 +687,7 @@ class OnlineBookService {
     Book book, {
     bool requireExistingBook = false,
     bool enabledSourceOnly = false,
+    bool requireFreshDirectory = false,
     bool Function()? shouldApply,
   }) async {
     if (book.isLocal) {
@@ -684,7 +699,17 @@ class OnlineBookService {
       sourceUrl: book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl,
       sourceName: book.originName,
     );
-    if (source == null || (!source.isQysg && source.ruleToc == null)) {
+    final missingTocRule = source != null &&
+        !source.isQysg &&
+        (source.ruleToc?.chapterList?.trim().isEmpty ?? true);
+    if (source == null || missingTocRule) {
+      if (requireFreshDirectory) {
+        throw TocRefreshIssue(
+          source == null
+              ? TocRefreshFailure.sourceMissing
+              : TocRefreshFailure.ruleMissing,
+        );
+      }
       final existing = enabledSourceOnly
           ? const <BookChapter>[]
           : await _chapterRepo.listChapters(book.id);
@@ -700,13 +725,16 @@ class OnlineBookService {
         : book.copyWith(
             tocUrl: book.bookUrl.isNotEmpty ? book.bookUrl : book.originUrl,
           );
-    final result = await _router.getChapterList(source, effectiveBook);
+    final result = await _router.getChapterList(source, effectiveBook, canStart: shouldApply);
     if (shouldApply?.call() == false) {
       return (book: book, chapters: const <BookChapter>[]);
     }
     final chapters = result.data
         .map((ch) => ch.copyWith(bookId: book.id))
         .toList(growable: false);
+    if (chapters.isEmpty && requireFreshDirectory) {
+      throw const TocRefreshIssue(TocRefreshFailure.emptyDirectory);
+    }
     var updatedBook = book;
     if (chapters.isNotEmpty) {
       final current = await _bookRepo.getBookById(book.id);
@@ -729,49 +757,161 @@ class OnlineBookService {
         return (book: book, chapters: const <BookChapter>[]);
       }
       final base = latest ?? book;
-      updatedBook = base.copyWith(
-        totalChapters: chapters.length,
-        latestChapterTitle: chapters.last.title,
-        currentChapterTitle: base.currentChapterTitle.isEmpty
-            ? chapters.first.title
-            : base.currentChapterTitle,
-      );
-      await _bookRepo.upsertBook(updatedBook);
+      final latestTitle = chapters.last.title;
+      final currentTitle = base.currentChapterTitle.isEmpty
+          ? chapters.first.title
+          : base.currentChapterTitle;
+      updatedBook = base;
+      if (latest == null ||
+          base.totalChapters != chapters.length ||
+          base.latestChapterTitle != latestTitle ||
+          base.currentChapterTitle != currentTitle) {
+        updatedBook = base.copyWith(
+          totalChapters: chapters.length,
+          latestChapterTitle: latestTitle,
+          currentChapterTitle: currentTitle,
+        );
+        await _bookRepo.upsertBook(updatedBook);
+      }
     }
     return (book: updatedBook, chapters: chapters);
   }
 
-  Future<int> refreshAllOnlineBooksToc(
+  Future<TocRefreshReport>? _manualTocRefresh;
+  Future<TocRefreshReport>? _automaticTocRefresh;
+  static int _tocRunSerial = 0;
+
+  bool get isManualTocRefreshActive => _manualTocRefresh != null;
+
+  Future<TocRefreshReport> refreshAllOnlineBooksToc(
     List<Book> books, {
     bool automatic = false,
     bool Function()? keepRunning,
+    Future<void> Function(String? bookId)? onActiveBook,
+  }) {
+    if (automatic) {
+      if (isManualTocRefreshActive) return Future.value(const TocRefreshReport());
+      return _automaticTocRefresh ??= _runTocRefresh(
+        books,
+        automatic: true,
+        keepRunning: () =>
+            !isManualTocRefreshActive && (keepRunning?.call() ?? true),
+      ).whenComplete(() => _automaticTocRefresh = null);
+    }
+    return _manualTocRefresh ??= _runManualTocRefresh(
+      books,
+      keepRunning: keepRunning,
+      onActiveBook: onActiveBook,
+    ).whenComplete(() => _manualTocRefresh = null);
+  }
+
+  Future<TocRefreshReport> _runManualTocRefresh(
+    List<Book> books, {
+    bool Function()? keepRunning,
+    Future<void> Function(String? bookId)? onActiveBook,
   }) async {
-    final online = books.where((book) => !book.isLocal).toList();
+    // Don't overlap a background batch and a manual pull.
+    final automatic = _automaticTocRefresh;
+    if (automatic != null) {
+      try {
+        await automatic;
+      } catch (_) {
+        // A failed background run must not block the explicit refresh.
+      }
+    }
+    try {
+      return await _runTocRefresh(
+        books,
+        automatic: false,
+        keepRunning: keepRunning,
+        onActiveBook: onActiveBook,
+      );
+    } finally {
+      await onActiveBook?.call(null);
+    }
+  }
+
+  Future<TocRefreshReport> _runTocRefresh(
+    List<Book> books, {
+    required bool automatic,
+    bool Function()? keepRunning,
+    Future<void> Function(String? bookId)? onActiveBook,
+  }) async {
+    final scanned = <String>{};
+    final online = books
+        .where((book) => !book.isLocal && scanned.add(book.id))
+        .toList(growable: false);
     var next = 0;
-    var updated = 0;
+    var succeeded = 0;
+    final issues = <String, TocRefreshIssue>{};
+    final run = ++_tocRunSerial;
+    final mode = automatic ? 'auto' : 'manual';
     Future<void> worker() async {
       while (next < online.length && (keepRunning?.call() ?? true)) {
-        final book = online[next++];
+        final index = next++;
+        final book = online[index];
+        final ordinal = index + 1;
+        final label = '[TocRefresh] run=$run $mode book=$ordinal';
+        await onActiveBook?.call(book.id);
+        if (keepRunning?.call() == false) return;
+        final elapsed = Stopwatch()..start();
+        onTocLog?.call('$label start');
+        var outcome = 'skipped';
+        final transport = SourceTransportMetrics();
         try {
-          final result = await refreshBookToc(
+          final result = await transport.run(() => refreshBookToc(
             book,
             requireExistingBook: true,
+            requireFreshDirectory: true,
             enabledSourceOnly: automatic,
             shouldApply: keepRunning,
-          );
-          if (result.chapters.isNotEmpty) updated++;
-        } catch (_) {
+          ));
+          if (result.chapters.isNotEmpty) {
+            succeeded++;
+            outcome = 'ok';
+          } else {
+            issues[book.id] = const TocRefreshIssue(TocRefreshFailure.skipped);
+          }
+        } catch (error) {
+          final issue = switch (error) {
+            TocRefreshIssue issue => issue,
+            TocHttpStatusException(:final statusCode) =>
+              TocRefreshIssue(TocRefreshFailure.http, httpStatus: statusCode),
+            AntiBotChallengeException _ =>
+              const TocRefreshIssue(TocRefreshFailure.verification),
+            TimeoutException _ =>
+              const TocRefreshIssue(TocRefreshFailure.timeout),
+            UnsupportedRuleException _ || RemoteExecutorUnavailableException _ =>
+              const TocRefreshIssue(TocRefreshFailure.unsupportedRule),
+            SourceRequestSupersededException _ ||
+            SourceRequestDiscardedException _ =>
+              const TocRefreshIssue(TocRefreshFailure.skipped),
+            _ => const TocRefreshIssue(TocRefreshFailure.unexpected),
+          };
+          issues[book.id] = issue;
+          outcome = issue.httpStatus == null
+              ? issue.kind.name
+              : 'http ' + issue.httpStatus.toString();
           // One failed book does not block the remaining updates.
+        } finally {
+          final ms = elapsed.elapsedMilliseconds;
+          onTocLog?.call('$label end result=$outcome ms=$ms');
+        }
+        if (!automatic && next < online.length) {
+          await Future<void>.delayed(Duration.zero);
         }
       }
     }
 
     final count = online.length.clamp(
       0,
-      sourceSettings.updateConcurrency.clamp(1, 16),
+      automatic ? sourceSettings.updateConcurrency.clamp(1, 16) : 1,
     );
     await Future.wait(List.generate(count, (_) => worker()));
-    return updated;
+    return TocRefreshReport(
+      succeeded: succeeded,
+      issues: Map.unmodifiable(issues),
+    );
   }
 
   Future<List<BookChapter>> ensureChaptersLoaded(Book book) async {
@@ -878,11 +1018,15 @@ class OnlineBookService {
       (chapter) => chapter.id == current.id && chapter.url == current.url,
     );
     if (index < 0) return;
+    final lookahead = chapters
+        .skip(index + 1)
+        .where((chapter) => !chapter.isVolume && chapter.url.trim().isNotEmpty)
+        .take(count.clamp(0, 20));
+    _wantedPrefetch = {
+      for (final chapter in lookahead) (book.id, chapter.url, chapter.index),
+    };
     _pendingPrefetch = [
-      for (final chapter in chapters
-          .skip(index + 1)
-          .where((chapter) => !chapter.isVolume && chapter.url.trim().isNotEmpty)
-          .take(count.clamp(0, 20)))
+      for (final chapter in lookahead)
         if (!_activePrefetch.contains((book.id, chapter.url, chapter.index)))
           (book, source, chapter),
     ];
@@ -893,7 +1037,9 @@ class OnlineBookService {
     while (!_prefetchClosed && _pendingPrefetch.isNotEmpty) {
       final (book, source, chapter) = _pendingPrefetch.first;
       // QYSG shares the WebView pool with normal reading.
-      final limit = source.isQysg ? 1 : sourceSettings.cacheConcurrency.clamp(1, 8);
+      final limit = source.isQysg
+          ? 1
+          : sourceSettings.cacheConcurrency.clamp(1, 8);
       if (_activePrefetch.length >= limit) return;
       _pendingPrefetch.removeAt(0);
       final key = (book.id, chapter.url, chapter.index);
@@ -913,6 +1059,7 @@ class OnlineBookService {
             book,
             chapter,
             timeout: Duration(seconds: source.isQysg ? 45 : 20),
+            canStart: () => !_prefetchClosed && _wantedPrefetch.contains(key),
           );
           if (!_prefetchClosed && result.data.trim().isNotEmpty) {
             await _chapterRepo.savePrefetchedChapter(chapter, result.data);
@@ -1185,12 +1332,9 @@ class OnlineBookService {
     required String sourceUrl,
     required String sourceName,
   }) async {
+    final exact = await _sourceRepo.getSourceByUrl(sourceUrl);
+    if (exact != null) return exact;
     final sources = await _sourceRepo.listSources();
-    for (final source in sources) {
-      if (source.url == sourceUrl) {
-        return source;
-      }
-    }
     final targetHost = Uri.tryParse(sourceUrl)?.host ?? '';
     for (final source in sources) {
       if (source.name == sourceName) {

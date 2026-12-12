@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:charset/charset.dart';
 import 'package:core_network/src/http_client_port.dart';
+import 'package:core_network/src/source_request_deadline.dart';
 import 'package:core_network/src/webview_bridge_port.dart';
 import 'package:dio/dio.dart';
 
@@ -110,6 +112,7 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
           : Headers.formUrlEncodedContentType;
     }
 
+    SourceRequestDeadline.check();
     final scope = request.coalescingScope;
     if (_allowCoalescing &&
         scope != null &&
@@ -137,6 +140,7 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
             normalizedUrl,
             methodUpper,
             mergedHeaders,
+            shared: true,
           ).whenComplete(() {
             _inFlightReads.remove(key);
           });
@@ -157,25 +161,53 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     Uri uri,
     String normalizedUrl,
     String methodUpper,
-    Map<String, String> mergedHeaders,
-  ) async {
+    Map<String, String> mergedHeaders, {
+    bool shared = false,
+  }) async {
     final hasBody = methodUpper != 'GET' && methodUpper != 'HEAD';
     final cookieStore = _cookieStore;
-    final response = await _dio.request<List<int>>(
-      normalizedUrl,
-      data: hasBody ? request.body : null,
-      options: Options(
-        method: methodUpper,
-        headers: mergedHeaders,
-        responseType: ResponseType.bytes,
-        followRedirects: request.followRedirects,
-        maxRedirects: 5,
-        connectTimeout: request.timeout,
-        sendTimeout: request.timeout,
-        receiveTimeout: request.timeout,
-        validateStatus: (status) => status != null && status < 600,
-      ),
-    );
+    final bounded =
+        SourceRequestDeadline.isActive || request.coalescingScope != null;
+    // A shared read can have callers with independent operation deadlines.
+    // Keep its own hard limit rather than give the first caller ownership.
+    final timeout = shared
+        ? request.timeout
+        : SourceRequestDeadline.limitTransportTimeout(request.timeout)!;
+    final cancelToken = bounded ? CancelToken() : null;
+    var timedOut = false;
+    final timer = cancelToken == null
+        ? null
+        : Timer(timeout, () {
+            timedOut = true;
+            cancelToken.cancel('Source HTTP request timed out');
+          });
+    late final Response<List<int>> response;
+    try {
+      SourceTransportMetrics.recordHttp();
+      response = await _dio.request<List<int>>(
+        normalizedUrl,
+        data: hasBody ? request.body : null,
+        cancelToken: cancelToken,
+        options: Options(
+          method: methodUpper,
+          headers: mergedHeaders,
+          responseType: ResponseType.bytes,
+          followRedirects: request.followRedirects,
+          maxRedirects: 5,
+          connectTimeout: timeout,
+          sendTimeout: timeout,
+          receiveTimeout: timeout,
+          validateStatus: (status) => status != null && status < 600,
+        ),
+      );
+    } on DioException {
+      if (timedOut) {
+        throw TimeoutException('Source HTTP request timed out', timeout);
+      }
+      rethrow;
+    } finally {
+      timer?.cancel();
+    }
 
     final responseHeaders = <String, String>{};
     final rawHeadersMap = <String, List<String>>{};

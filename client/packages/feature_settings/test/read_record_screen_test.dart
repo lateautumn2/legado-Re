@@ -1,0 +1,220 @@
+import 'package:core_domain/core_domain.dart';
+import 'package:design_system/design_system.dart';
+import 'package:feature_settings/feature_settings.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets(
+    'recent books display covers and delete only a confirmed record',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const first = ReadRecord(
+        bookId: 'one',
+        bookTitle: '山色有无中',
+        author: '清秋',
+        coverUrl: 'https://example.test/cover.jpg',
+        readTimeMs: 120000,
+        lastReadAtEpochMs: 1797048000000,
+      );
+      final records = [
+        first,
+        for (var i = 0; i < 100; i++)
+          ReadRecord(
+            bookId: 'book-$i',
+            bookTitle: '其他第 $i 本',
+            author: '',
+            readTimeMs: 30000,
+            lastReadAtEpochMs: 1797048000000 - i - 1,
+          ),
+      ];
+      final opened = <String>[];
+      final deleted = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => ReadRecordScreen(
+                bookRecords: records.toList(),
+                dailyRecords: const [],
+                dailyGoalMinutes: 30,
+                onChangeDailyGoal: (_) {},
+                onClearRecords: () async {},
+                onOpenBook: opened.add,
+                onLoadBookSessions: (id) async {
+                  expect(id, 'one');
+                  return [
+                    ReadSession(
+                      startedAtEpochMs: DateTime(
+                        2026,
+                        11,
+                        13,
+                        15,
+                        30,
+                      ).millisecondsSinceEpoch,
+                      durationMs: 120000,
+                    ),
+                    ReadSession(
+                      startedAtEpochMs: DateTime(
+                        2026,
+                        11,
+                        12,
+                        20,
+                        15,
+                      ).millisecondsSinceEpoch,
+                      durationMs: 60000,
+                    ),
+                  ];
+                },
+                onDeleteBookRecord: (id) async {
+                  deleted.add(id);
+                  setState(
+                    () => records.removeWhere((item) => item.bookId == id),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      final firstCard = find.byKey(const ValueKey('open-reading-record-one'));
+      final carousel = find.byKey(const ValueKey('recent-reading-carousel'));
+      await tester.scrollUntilVisible(
+        firstCard,
+        130,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        tester.widget<ListView>(carousel).scrollDirection,
+        Axis.horizontal,
+      );
+      final cover = tester.widget<MinimalBookCover>(
+        find.byType(MinimalBookCover).first,
+      );
+      expect(cover.coverUrl, first.coverUrl);
+      expect(find.text('清秋'), findsNothing);
+      expect(
+        find.descendant(of: firstCard, matching: find.text('2分钟')),
+        findsNothing,
+      );
+      expect(find.text('其他第 90 本'), findsNothing);
+      final horizontal = find.descendant(
+        of: carousel,
+        matching: find.byType(Scrollable),
+      );
+      final laterCard = find.byKey(
+        const ValueKey('open-reading-record-book-6'),
+      );
+      await tester.scrollUntilVisible(laterCard, 140, scrollable: horizontal);
+      await tester.pumpAndSettle();
+      expect(laterCard.hitTestable(), findsOneWidget);
+      expect(firstCard.hitTestable(), findsNothing);
+      await tester.scrollUntilVisible(firstCard, -140, scrollable: horizontal);
+      await tester.pumpAndSettle();
+      await tester.tap(firstCard);
+      await tester.pumpAndSettle();
+      expect(opened, ['one']);
+
+      await tester.longPress(firstCard);
+      await tester.pumpAndSettle();
+      expect(find.text('删除阅读记录'), findsNothing);
+      await tester.tap(find.text('查看阅读记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('2026-11-13 15:30'), findsOneWidget);
+      expect(find.text('2026-11-12 20:15'), findsOneWidget);
+      expect(find.text('2分钟'), findsWidgets);
+      expect(find.text('1分钟'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.longPress(firstCard);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(deleted, isEmpty);
+      expect(firstCard, findsOneWidget);
+
+      await tester.longPress(firstCard);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除阅读记录'), findsOneWidget);
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      expect(deleted, ['one']);
+      expect(firstCard, findsNothing);
+      expect(find.text('其他第 0 本').first, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  for (final (width, scale) in [(320.0, 1.0), (360.0, 1.8), (960.0, 1.0)]) {
+    testWidgets(
+      'overview and cover shelf stay legible at width $width, scale $scale',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final now = DateTime.now();
+        final date = now.toIso8601String().substring(0, 10);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(splashFactory: NoSplash.splashFactory),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: ReadRecordScreen(
+                bookRecords: List.generate(
+                  8,
+                  (index) => ReadRecord(
+                    bookId: '$index',
+                    bookTitle: '示例小说 $index',
+                    author: index.isEven ? '示例作者' : '',
+                    readTimeMs: 720000,
+                    lastReadAtEpochMs: now.millisecondsSinceEpoch,
+                  ),
+                ),
+                dailyRecords: [ReadRecordDaily(date: date, readTimeMs: 720000)],
+                dailyGoalMinutes: 30,
+                onChangeDailyGoal: (_) {},
+                onClearRecords: () async {},
+                onLoadBookSessions: (_) async => const [],
+                onDeleteBookRecord: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final overview = find.byKey(const ValueKey('reading-overview'));
+        final progress = find.descendant(
+          of: overview,
+          matching: find.byType(LinearProgressIndicator),
+        );
+        expect(tester.widget<LinearProgressIndicator>(progress).value, .4);
+        final shelf = find.byKey(const ValueKey('recent-reading-carousel'));
+        expect(
+          tester.getTopLeft(shelf).dy,
+          greaterThan(tester.getBottomLeft(overview).dy),
+        );
+        expect(
+          tester.getTopLeft(find.text('阅读热力图')).dy,
+          greaterThan(tester.getBottomLeft(shelf).dy),
+        );
+        expect(find.text('本月阅读'), findsOneWidget);
+        expect(find.text('累计阅读'), findsOneWidget);
+        expect(find.text('活跃天数'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}

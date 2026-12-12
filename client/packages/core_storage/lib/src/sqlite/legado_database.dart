@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 class LegadoDatabase {
   LegadoDatabase._(this._db);
 
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 6;
 
   final Database _db;
 
@@ -49,6 +49,9 @@ class LegadoDatabase {
       }
       if (currentVersion < 5) {
         _migrateToV5();
+      }
+      if (currentVersion < 6) {
+        _migrateToV6();
       }
       _db.execute('PRAGMA user_version = $schemaVersion;');
       _db.execute('COMMIT;');
@@ -256,6 +259,21 @@ class LegadoDatabase {
     _db.execute('''
       CREATE INDEX IF NOT EXISTS idx_highlights_book
       ON reading_highlights(book_id, chapter_index, created_at DESC);
+    ''');
+  }
+
+  void _migrateToV6() {
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS read_sessions (
+        id INTEGER PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES read_records(book_id) ON DELETE CASCADE,
+        started_at INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL CHECK(duration_ms > 0)
+      );
+    ''');
+    _db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_read_sessions_book
+      ON read_sessions(book_id, started_at DESC, id DESC);
     ''');
   }
 

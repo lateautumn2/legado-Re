@@ -61,7 +61,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text(_video.title), findsWidgets);
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('其他设置'), findsNothing);
     final entry = find.text('阅读设置');

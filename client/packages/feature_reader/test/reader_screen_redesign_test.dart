@@ -731,9 +731,9 @@ void main() {
       await tester.tap(find.text('排版'));
       await tester.pumpAndSettle();
       for (final modeLabel in const <String>['仿真', '覆盖', '滑动', '滚动', '无动画']) {
-        expect(find.text(modeLabel), findsOneWidget);
+        expect(find.widgetWithText(MinimalPill, modeLabel), findsOneWidget);
       }
-      await tester.tap(find.text('仿真'));
+      await tester.tap(find.widgetWithText(MinimalPill, '仿真'));
       await tester.pumpAndSettle();
       expect(settings.pageTurnMode, PageTurnMode.simulation);
       await tester.binding.handlePopRoute();

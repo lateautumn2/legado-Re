@@ -1,5 +1,6 @@
-﻿import 'package:core_domain/core_domain.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:feature_settings/src/appearance_panel.dart';
 import 'package:material_ui/material_ui.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -45,38 +46,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  String _themeLabel(ThemePreset preset) {
-    switch (preset) {
-      case ThemePreset.system:
-        return '跟随系统';
-      case ThemePreset.paperLight:
-        return '纸感浅色';
-      case ThemePreset.warmPaper:
-        return '护眼暖纸';
-      case ThemePreset.inkDark:
-        return '暗夜深色';
-    }
-  }
-
-  String _accentLabel(AccentPreset accent) {
-    switch (accent) {
-      case AccentPreset.slateTeal:
-        return '青黛';
-      case AccentPreset.terracotta:
-        return '陶土';
-      case AccentPreset.indigoInk:
-        return '靛蓝';
-      case AccentPreset.forestMoss:
-        return '苔绿';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final bottomPadding = MediaQuery.paddingOf(context).bottom + 24;
     final settings = widget.settings;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 18, 20, bottomPadding),
@@ -84,120 +58,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const MinimalPageHeader(
           eyebrow: 'PREFERENCES',
           title: '设置',
-          subtitle: '4 张悬浮卡收敛核心偏好 - 告别历史冗余开关',
+          subtitle: '外观、阅读与书源偏好',
         ),
         const SizedBox(height: 18),
-        // Card 1: 外观与主题
-        FloatingCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const MinimalSectionHeader(
-                title: '外观与主题',
-                subtitle: 'Floating Card + Minimalist Lines',
-              ),
-              const SizedBox(height: 12),
-              Column(
-                children: <Widget>[
-                  for (var i = 0;
-                      i < ThemePreset.values.length;
-                      i += 2) ...<Widget>[
-                    if (i > 0) const SizedBox(height: 10),
-                    Row(
-                      children: <Widget>[
-                        for (var j = i;
-                            j < i + 2 && j < ThemePreset.values.length;
-                            j++) ...<Widget>[
-                          if (j > i) const SizedBox(width: 10),
-                          Expanded(
-                            child: PaperThemeSwatch(
-                              preset: ThemePreset.values[j],
-                              accentPreset: settings.accentPreset,
-                              label: _themeLabel(ThemePreset.values[j]),
-                              selected:
-                                  settings.themePreset == ThemePreset.values[j],
-                              onTap: () => widget.onUpdateSettings(
-                                settings.copyWith(
-                                  themePreset: ThemePreset.values[j],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 14),
-              const HairlineDivider(),
-              const SizedBox(height: 12),
-              Text(
-                '低饱和强调色',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: AccentPreset.values.map((accent) {
-                  final selected = settings.accentPreset == accent;
-                  final swatch =
-                      AppTokens.accentSwatchColor(accent, isDark: isDark);
-                  return Expanded(
-                    child: InkWell(
-                      onTap: () => widget.onUpdateSettings(
-                        settings.copyWith(accentPreset: accent),
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 160),
-                              width: 28,
-                              height: 28,
-                              padding: const EdgeInsets.all(3),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: selected
-                                      ? swatch
-                                      : tokens.hairlineBorder,
-                                  width: selected ? 1.5 : tokens.hairlineWidth,
-                                ),
-                              ),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: swatch,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              _accentLabel(accent),
-                              style: TextStyle(
-                                color: selected
-                                    ? tokens.inkPrimary
-                                    : tokens.inkMuted,
-                                fontSize: 11.5,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(growable: false),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
+        AppearancePanel(settings: settings, onUpdateSettings: widget.onUpdateSettings),
+        const SizedBox(height: 18),
         // Card 2: 阅读与书架默认设置
         FloatingCard(
           child: Column(

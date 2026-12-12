@@ -45,8 +45,11 @@ class BookshelfScreen extends StatefulWidget {
   final ValueChanged<BookshelfSort> onChangeSort;
   final ValueChanged<int>? onChangeGridColumns;
   final VoidCallback? onImportLocalBook;
-  final Future<int> Function()? onRefreshAllToc;
-  final Future<void> Function(Book book)? onRefreshBookToc;
+  final Future<TocRefreshReport> Function(
+    List<Book> books,
+    Future<void> Function(String? bookId) onActiveBook,
+  )? onRefreshAllToc;
+  final Future<TocRefreshReport> Function(Book book)? onRefreshBookToc;
   final Future<void> Function(String name)? onCreateGroup;
   final Future<void> Function(String groupId)? onDeleteGroup;
   final Future<void> Function(Book book, String groupId)? onChangeBookGroup;
@@ -70,6 +73,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   bool _searchingShelf = false;
   String _searchQuery = '';
   bool _refreshingAll = false;
+  String? _refreshingBookId;
 
   static const List<({String id, String label, IconData icon})>
       _builtinFilterOptions =
@@ -242,36 +246,137 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
 
   Future<void> _handleRefreshAllToc() async {
     final handler = widget.onRefreshAllToc;
-    if (handler == null || _refreshingAll) {
+    if (handler == null || _refreshingAll || _refreshingBookId != null) {
       return;
     }
-    setState(() => _refreshingAll = true);
+    final books = _visibleBooks.where((book) => !book.isLocal).toList();
+    if (books.isEmpty) return;
+    _refreshingAll = true;
     try {
-      final updatedCount = await handler();
+      final report = await handler(books, _showRefreshingBook);
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('目录检查完成，更新 $updatedCount 本书籍'),
+          content: Text(_tocSummary(report)),
         ),
       );
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('更新目录失败: $error'),
+          content: const Text('目录检查未完成，原目录已保留'),
         ),
       );
     } finally {
       if (mounted) {
-        setState(() => _refreshingAll = false);
+        _refreshingAll = false;
+        await _showRefreshingBook(null);
       }
     }
+  }
+
+  Future<void> _showRefreshingBook(String? id) async {
+    if (!mounted || id == _refreshingBookId) return;
+    setState(() => _refreshingBookId = id);
+    if (id != null) {
+      // Paint the badge before a source can do synchronous work. Never wait
+      // indefinitely for a frame if the app is backgrounded.
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(milliseconds: 100),
+        onTimeout: () {},
+      );
+    }
+  }
+
+  Future<void> _refreshSingleBook(Book book) async {
+    if (_refreshingAll || _refreshingBookId != null) return;
+    final handler = widget.onRefreshBookToc;
+    if (handler == null) return;
+    try {
+      await _showRefreshingBook(book.id);
+      if (!mounted) return;
+      final report = await handler(book);
+      if (!mounted) return;
+      final issue = report.issues[book.id];
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            issue != null
+                ? '未更新：' + _tocIssueText(issue)
+                : _tocSummary(report),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('更新目录失败'),
+        ),
+      );
+    } finally {
+      await _showRefreshingBook(null);
+    }
+  }
+
+  String _tocSummary(TocRefreshReport report) {
+    if (report.issues.isEmpty) {
+      return report.succeeded == 0
+          ? '没有需要检查的在线目录'
+          : '目录检查完成：' + report.succeeded.toString() + ' 本成功';
+    }
+    final reasons = report.issues.values.map(_tocIssueText).toSet();
+    return '目录检查：' +
+        report.succeeded.toString() +
+        ' 本成功，' +
+        report.issues.length.toString() +
+        ' 本未更新 · ' +
+        reasons.take(3).join('、');
+  }
+
+  String _tocIssueText(TocRefreshIssue issue) => switch (issue.kind) {
+    TocRefreshFailure.sourceMissing => '未找到原书源，请重新导入或换源',
+    TocRefreshFailure.ruleMissing => '书源没有目录规则',
+    TocRefreshFailure.emptyDirectory => '书源返回空目录',
+    TocRefreshFailure.verification => '书源要求网页验证',
+    TocRefreshFailure.timeout => '书源请求超时',
+    TocRefreshFailure.http => '书源返回 HTTP ' + issue.httpStatus.toString(),
+    TocRefreshFailure.unsupportedRule => '目录规则不受支持',
+    TocRefreshFailure.skipped => '刷新已跳过',
+    TocRefreshFailure.unexpected => '目录刷新异常，已保留旧目录',
+  };
+
+  Widget _tocBadge(Book book) {
+    final tokens = context.tokens;
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.cardSurface,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: tokens.hairlineBorder),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: SizedBox.square(
+            dimension: 12,
+            child: CircularProgressIndicator(
+              key: ValueKey<(String, String)>(('toc-refresh', book.id)),
+              semanticsLabel: '正在刷新目录',
+              color: tokens.accent,
+              strokeWidth: 2,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openGroupPopover() async {
@@ -514,7 +619,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                 label: '更新目录',
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  unawaited(widget.onRefreshBookToc!(book));
+                  unawaited(_refreshSingleBook(book));
                 },
               ),
             if (!book.isLocal && widget.onEditBookSource != null)
@@ -838,17 +943,6 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     .headlineMedium
                     ?.copyWith(fontWeight: FontWeight.w700),
               ),
-              if (_refreshingAll) ...<Widget>[
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 15,
-                  height: 15,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: tokens.accent,
-                  ),
-                ),
-              ],
               const Spacer(),
               Container(
                 height: 40,
@@ -1032,9 +1126,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
           ),
         const HairlineDivider(),
         Expanded(
-          child: RefreshIndicator(
+          child: RefreshIndicator.noSpinner(
             onRefresh: _handleRefreshAllToc,
-            color: tokens.accent,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: <Widget>[
@@ -1058,7 +1151,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                             const SizedBox(height: 8),
                             Text(
                               widget.books.isEmpty
-                                  ? '可从右上角菜单导入本地 TXT / EPUB，或前往「我的 -> 书源管理」导入书源后通过底部搜索找书。'
+                                  ? '可从右上角菜单导入本地 TXT / EPUB，或前往「设置 → 书源管理」导入书源后通过底部搜索找书。'
                                   : '请调整右上角筛选分组或搜索关键字。',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
@@ -1217,7 +1310,9 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     ),
                   ),
                 ),
-                if (unreadCount > 0)
+                if (_refreshingBookId == book.id)
+                  Positioned(top: 5, right: 5, child: _tocBadge(book))
+                else if (unreadCount > 0)
                   Positioned(
                     top: 5,
                     right: 5,
@@ -1340,7 +1435,10 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                             ?.copyWith(fontWeight: FontWeight.w600),
                       ),
                     ),
-                    if (unreadCount > 0) ...<Widget>[
+                    if (_refreshingBookId == book.id) ...<Widget>[
+                      const SizedBox(width: 6),
+                      _tocBadge(book),
+                    ] else if (unreadCount > 0) ...<Widget>[
                       const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(

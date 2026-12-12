@@ -1,4 +1,5 @@
 import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -42,17 +43,13 @@ Future<T?> showFloatingMenu<T>({
   final origin = anchorObject.localToGlobal(Offset.zero, ancestor: ancestor);
   final anchorRect = origin & anchorObject.size;
 
-  final reduceMotion =
-      (MediaQuery.disableAnimationsOf(context) ||
-      MediaQuery.reduceMotionOf(context));
+  final reduceMotion = AppMotion.reduced(context);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: '关闭菜单',
     barrierColor: Colors.black.withValues(alpha: 0.08),
-    transitionDuration: reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 175),
+    transitionDuration: reduceMotion ? Duration.zero : AppMotion.menu,
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
       final tokens = dialogContext.tokens;
       final mediaSize = MediaQuery.sizeOf(dialogContext);
@@ -106,7 +103,7 @@ Future<T?> showFloatingMenu<T>({
         Tween<double>(
           begin: 0.96,
           end: 1.0,
-        ).chain(CurveTween(curve: Curves.easeOutCubic)),
+        ).chain(CurveTween(curve: AppMotion.settle)),
       );
       final alignment = Alignment(alignRight ? 1 : -1, showAbove ? 1 : -1);
       return Stack(
@@ -119,116 +116,129 @@ Future<T?> showFloatingMenu<T>({
             child: SafeArea(
               top: false,
               bottom: false,
-              child: ScaleTransition(
-                scale: reduceMotion ? const AlwaysStoppedAnimation(1.0) : scale,
-                alignment: alignment,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minWidth: effectiveMinWidth,
-                    maxWidth: effectiveMaxWidth,
-                    maxHeight: maxMenuHeight,
-                  ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: tokens.cardSurface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: tokens.hairlineBorder,
-                        width: tokens.hairlineWidth,
-                      ),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: tokens.shadowColor,
-                          blurRadius: 24,
-                          spreadRadius: -4,
-                          offset: const Offset(0, 10),
+              child: SlideTransition(
+                position:
+                    Tween<Offset>(
+                          begin: Offset(0, showAbove ? .055 : -.055),
+                          end: Offset.zero,
+                        )
+                        .chain(CurveTween(curve: AppMotion.settle))
+                        .animate(
+                          reduceMotion ? kAlwaysCompleteAnimation : animation,
                         ),
-                      ],
+                child: ScaleTransition(
+                  scale: reduceMotion
+                      ? const AlwaysStoppedAnimation(1.0)
+                      : scale,
+                  alignment: alignment,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minWidth: effectiveMinWidth,
+                      maxWidth: effectiveMaxWidth,
+                      maxHeight: maxMenuHeight,
                     ),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      borderRadius: BorderRadius.circular(16),
-                      clipBehavior: Clip.antiAlias,
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: List<Widget>.generate(items.length, (
-                            index,
-                          ) {
-                            final item = items[index];
-                            final fgColor = item.destructive
-                                ? Theme.of(dialogContext).colorScheme.error
-                                : (item.selected
-                                      ? tokens.accent
-                                      : tokens.inkPrimary);
-                            return Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                if (index > 0)
-                                  const HairlineDivider(
-                                    indent: 14,
-                                    endIndent: 14,
-                                  ),
-                                InkWell(
-                                  onTap: () => Navigator.of(
-                                    dialogContext,
-                                  ).pop(item.value),
-                                  splashColor: tokens.accentSoft,
-                                  highlightColor: tokens.accentSoft.withValues(
-                                    alpha: 0.4,
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 11,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: tokens.cardSurface,
+                        gradient: tokens.surfaceGradient,
+                        borderRadius: BorderRadius.circular(tokens.radiusCard),
+                        border: Border.all(
+                          color: tokens.hairlineBorder,
+                          width: tokens.hairlineWidth,
+                        ),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: tokens.shadowColor,
+                            blurRadius: 24,
+                            spreadRadius: -4,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        borderRadius: BorderRadius.circular(16),
+                        clipBehavior: Clip.antiAlias,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: List<Widget>.generate(items.length, (
+                              index,
+                            ) {
+                              final item = items[index];
+                              final fgColor = item.destructive
+                                  ? Theme.of(dialogContext).colorScheme.error
+                                  : (item.selected
+                                        ? tokens.accent
+                                        : tokens.inkPrimary);
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  if (index > 0)
+                                    const HairlineDivider(
+                                      indent: 14,
+                                      endIndent: 14,
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: <Widget>[
-                                        if (item.icon != null) ...<Widget>[
-                                          Icon(
-                                            item.icon,
-                                            size: 18,
-                                            color: item.destructive
-                                                ? fgColor
-                                                : (item.selected
-                                                      ? tokens.accent
-                                                      : tokens.inkSecondary),
-                                          ),
-                                          const SizedBox(width: 10),
-                                        ],
-                                        Expanded(
-                                          child: Text(
-                                            item.label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: fgColor,
-                                              fontSize: 13.5,
-                                              fontWeight: item.selected
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w500,
+                                  InkWell(
+                                    onTap: () => Navigator.of(
+                                      dialogContext,
+                                    ).pop(item.value),
+                                    splashColor: tokens.accentSoft,
+                                    highlightColor: tokens.accentSoft
+                                        .withValues(alpha: 0.4),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 11,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          if (item.icon != null) ...<Widget>[
+                                            Icon(
+                                              item.icon,
+                                              size: 18,
+                                              color: item.destructive
+                                                  ? fgColor
+                                                  : (item.selected
+                                                        ? tokens.accent
+                                                        : tokens.inkSecondary),
+                                            ),
+                                            const SizedBox(width: 10),
+                                          ],
+                                          Expanded(
+                                            child: Text(
+                                              item.label,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: fgColor,
+                                                fontSize: 13.5,
+                                                fontWeight: item.selected
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        if (item.selected) ...<Widget>[
-                                          const SizedBox(width: 8),
-                                          Icon(
-                                            Icons.check_rounded,
-                                            size: 16,
-                                            color: tokens.accent,
-                                          ),
+                                          if (item.selected) ...<Widget>[
+                                            const SizedBox(width: 8),
+                                            Icon(
+                                              Icons.check_rounded,
+                                              size: 16,
+                                              color: tokens.accent,
+                                            ),
+                                          ],
                                         ],
-                                      ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            );
-                          }),
+                                ],
+                              );
+                            }),
+                          ),
                         ),
                       ),
                     ),
@@ -244,7 +254,7 @@ Future<T?> showFloatingMenu<T>({
         reduceMotion
         ? child
         : FadeTransition(
-            opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+            opacity: animation.drive(CurveTween(curve: AppMotion.settle)),
             child: child,
           ),
   );

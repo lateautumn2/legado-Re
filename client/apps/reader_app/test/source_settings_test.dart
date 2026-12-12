@@ -113,6 +113,12 @@ void main() {
       );
       await tester.pump();
       expect(http.opened.map((entry) => entry.$1.path), ['/toc']);
+      expect(
+        (await container.read(settingsRepositoryProvider).load())
+            .sourceSettings
+            .lastAutoUpdateAtEpochMs,
+        greaterThan(0),
+      );
       http.finish(0);
       await tester.pumpAndSettle();
       expect(
@@ -160,7 +166,7 @@ void main() {
       container.read(sourceExecutorRouterProvider).isRemoteAvailable,
       isTrue,
     );
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     final entry = find.text('书源设置');
     await tester.scrollUntilVisible(
@@ -262,7 +268,7 @@ void main() {
     await changed;
   });
 
-  testWidgets('update concurrency is bounded and preserves newer progress', (
+  testWidgets('automatic updates honor the configured concurrency and preserve progress', (
     tester,
   ) async {
     final hosts = ['one.example', 'two.example', 'three.example'];
@@ -276,7 +282,7 @@ void main() {
       InMemoryChapterRepository(),
       const SourceSettings(updateConcurrency: 2),
     );
-    final result = online.refreshAllOnlineBooksToc(shelf);
+    final result = online.refreshAllOnlineBooksToc(shelf, automatic: true);
     await tester.pump();
     expect(http.opened, hasLength(2));
     await books.updateReadingPosition(
@@ -292,7 +298,7 @@ void main() {
     expect(http.opened, hasLength(3));
     http.finish(1);
     http.finish(2);
-    expect(await result, 3);
+    expect((await result).succeeded, 3);
     expect((await books.getBookById(shelf.first.id))!.currentChapterIndex, 5);
   });
 

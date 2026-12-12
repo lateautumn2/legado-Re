@@ -1,4 +1,5 @@
 import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,14 +15,9 @@ Future<T?> showFloatingSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
-    sheetAnimationStyle:
-        (MediaQuery.disableAnimationsOf(context) ||
-            MediaQuery.reduceMotionOf(context))
+    sheetAnimationStyle: AppMotion.reduced(context)
         ? AnimationStyle.noAnimation
-        : const AnimationStyle(
-            duration: Duration(milliseconds: 290),
-            reverseDuration: Duration(milliseconds: 220),
-          ),
+        : AppMotion.sheet,
     backgroundColor: Colors.transparent,
     elevation: 0,
     barrierColor: Colors.black.withValues(alpha: 0.28),
@@ -40,7 +36,7 @@ Future<T?> showFloatingSheet<T>({
                 color: tokens.cardSurface,
                 elevation: 0,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(tokens.radiusCard + 4),
                   side: BorderSide(
                     color: tokens.hairlineBorder,
                     width: tokens.hairlineWidth,

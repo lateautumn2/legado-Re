@@ -77,6 +77,196 @@ class _FakeRemoteExecutor implements SourceExecutor {
 }
 
 void main() {
+  test('failing TOC pagination does not return a partial directory', () async {
+    const first = 'https://toc.example/list';
+    const second = 'https://toc.example/next';
+    final client = _MockHttpClient({
+      first: const NetworkResponse(
+        statusCode: 200,
+        finalUrl: first,
+        body: '<ul><li><a href="/chapter/1">One</a></li></ul>'
+            '<a id="next" href="/next">Next</a>',
+      ),
+      second: const NetworkResponse(statusCode: 503, body: 'Unavailable'),
+    });
+    const source = BookSource(
+      url: 'https://toc.example',
+      name: 'Fixture',
+      ruleToc: BookTocRule(
+        chapterList: 'li a',
+        chapterName: 'text',
+        chapterUrl: 'href',
+        nextTocUrl: '#next@href',
+      ),
+    );
+    await expectLater(
+      LocalRuleExecutor(httpClient: client).getChapterList(
+        source,
+        const Book(
+          id: 'toc', title: 'Book', author: '', mediaType: BookMediaType.text,
+          tocUrl: first,
+        ),
+      ),
+      throwsA(isA<TocHttpStatusException>().having((e) => e.statusCode, 'status', 503)),
+    );
+    expect(client.requests.map((req) => req.url), [first, second]);
+  });
+  final paginationBook = Book(
+    id: 'pagination',
+    title: 'Book',
+    author: 'Author',
+    mediaType: BookMediaType.text,
+    tocUrl: 'https://novel.test/toc',
+  );
+  const paginationSource = BookSource(
+    url: 'https://novel.test',
+    name: 'Pages',
+    ruleToc: BookTocRule(
+      chapterList: '.chapter',
+      chapterName: 'text',
+      chapterUrl: 'href',
+      nextTocUrl: '.next@href',
+    ),
+    ruleContent: BookContentRule(
+      content: '#body@text',
+      nextContentUrl: '.next@href',
+    ),
+  );
+  const chapter = BookChapter(
+    id: 'pagination:0',
+    bookId: 'pagination',
+    index: 0,
+    title: 'Chapter',
+    url: 'https://novel.test/ch/1',
+  );
+
+  test('never fetches an unused page past the chapter page cap', () async {
+    final http = _MockHttpClient({
+      for (var page = 1; page <= 26; page++)
+        'https://novel.test/ch/$page': NetworkResponse(
+          statusCode: 200,
+          finalUrl: 'https://novel.test/ch/$page',
+          body:
+              '<div id="body">[page $page]</div><a class="next" href="/ch/${page + 1}">Next</a>',
+        ),
+    });
+    final executor = LocalRuleExecutor(httpClient: http);
+    final text = await executor.getContent(
+      paginationSource,
+      paginationBook,
+      chapter,
+    );
+    expect(http.requests, hasLength(25));
+    expect(text, contains('[page 25]'));
+    expect(text, isNot(contains('[page 26]')));
+  });
+
+  for (final next in [
+    '#more',
+    'javascript:void(0)',
+    'mailto:test@example.test',
+  ]) {
+    test('skips invalid or fragment-only chapter pagination: $next', () async {
+      final http = _MockHttpClient({
+        chapter.url: NetworkResponse(
+          statusCode: 200,
+          finalUrl: chapter.url,
+          body:
+              '<div id="body">Chapter start</div><a class="next" href="$next">Next</a>',
+        ),
+      });
+      final executor = LocalRuleExecutor(httpClient: http);
+      final text = await executor.getContent(
+        paginationSource,
+        paginationBook,
+        chapter,
+      );
+      expect(text.trim(), 'Chapter start');
+      expect(http.requests.map((r) => r.url), [chapter.url]);
+    });
+  }
+
+  test(
+    'redirects back to an already parsed chapter do not append repeated content',
+    () async {
+      const body =
+          '<div id="body">Chapter start</div><a class="next" href="/alias">Next</a>';
+      final http = _MockHttpClient({
+        chapter.url: NetworkResponse(
+          statusCode: 200,
+          finalUrl: chapter.url,
+          body: body,
+        ),
+        'https://novel.test/alias': NetworkResponse(
+          statusCode: 200,
+          finalUrl: '${chapter.url}#again',
+          body: body,
+        ),
+      });
+      final executor = LocalRuleExecutor(httpClient: http);
+      expect(
+        (await executor.getContent(
+          paginationSource,
+          paginationBook,
+          chapter,
+        )).trim(),
+        'Chapter start',
+      );
+      expect(http.requests, hasLength(2));
+    },
+  );
+
+  test(
+    'directory redirects back to an old page neither duplicate chapters nor follow stale links',
+    () async {
+      final http = _MockHttpClient({
+        paginationBook.tocUrl: NetworkResponse(
+          statusCode: 200,
+          finalUrl: paginationBook.tocUrl,
+          body:
+              '<a class="chapter" href="/ch/1">First</a><a class="next" href="/toc-alias">Next</a>',
+        ),
+        'https://novel.test/toc-alias': NetworkResponse(
+          statusCode: 200,
+          finalUrl: '${paginationBook.tocUrl}#same',
+          body:
+              '<a class="chapter" href="/ch/1">First</a><a class="next" href="/should-not-fetch">Next</a>',
+        ),
+      });
+      final executor = LocalRuleExecutor(httpClient: http);
+      expect(
+        (await executor.getChapterList(
+          paginationSource,
+          paginationBook,
+        )).map((c) => c.title),
+        ['First'],
+      );
+      expect(http.requests.map((r) => r.url), [
+        paginationBook.tocUrl,
+        'https://novel.test/toc-alias',
+      ]);
+    },
+  );
+
+  test(
+    'empty or unsupported initial chapter address is rejected before transport',
+    () async {
+      final http = _MockHttpClient({});
+      final executor = LocalRuleExecutor(httpClient: http);
+      for (final url in ['', 'javascript:void(0)']) {
+        await expectLater(
+          executor.getContent(
+            paginationSource,
+            paginationBook,
+            chapter.copyWith(url: url),
+          ),
+          throwsFormatException,
+        );
+      }
+      expect(http.requests, isEmpty);
+    },
+  );
+
   group('LocalRuleExecutor HTML pipeline', () {
     test('runs search -> info -> toc -> content with relative URLs and regex cleanup',
         () async {

@@ -6,5 +6,6 @@ export 'src/models/library_reading_settings.dart';
 export 'src/models/reading_highlight.dart';
 export 'src/models/settings.dart';
 export 'src/models/source_settings.dart';
+export 'src/models/toc_refresh.dart';
 export 'src/models/txt_toc_rule.dart';
 export 'src/models/webdav_sync_settings.dart';

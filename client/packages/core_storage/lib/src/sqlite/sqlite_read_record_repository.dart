@@ -36,6 +36,27 @@ class SqliteReadRecordRepository implements ReadRecordRepository {
   }
 
   @override
+  Future<List<ReadSession>> listBookSessions(String bookId) async {
+    final rows = _database.raw.select(
+      '''
+      SELECT started_at, duration_ms
+      FROM read_sessions
+      WHERE book_id = ?
+      ORDER BY started_at DESC, id DESC;
+    ''',
+      [bookId],
+    );
+    return rows
+        .map(
+          (row) => ReadSession(
+            startedAtEpochMs: row['started_at'] as int,
+            durationMs: row['duration_ms'] as int,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  @override
   Future<List<ReadRecordDaily>> listDailyRecords({int days = 90}) async {
     final rows = _database.raw.select(
       '''
@@ -56,6 +77,7 @@ class SqliteReadRecordRepository implements ReadRecordRepository {
     String? coverUrl,
     required int deltaMs,
     int? nowEpochMs,
+    int? startedAtEpochMs,
   }) async {
     if (deltaMs <= 0) {
       return;
@@ -88,6 +110,14 @@ class SqliteReadRecordRepository implements ReadRecordRepository {
         bookStmt.close();
       }
 
+      _database.raw.execute(
+        '''
+        INSERT INTO read_sessions (book_id, started_at, duration_ms)
+        VALUES (?, ?, ?);
+      ''',
+        [bookId, startedAtEpochMs ?? now - deltaMs, deltaMs],
+      );
+
       final dayStmt = _database.raw.prepare('''
         INSERT INTO read_record_daily (date, read_time_ms, updated_at)
         VALUES (?, ?, ?)
@@ -112,6 +142,13 @@ class SqliteReadRecordRepository implements ReadRecordRepository {
         bookUpdateStmt.close();
       }
     });
+  }
+
+  @override
+  Future<void> deleteBookRecord(String bookId) async {
+    _database.raw.execute('DELETE FROM read_records WHERE book_id = ?;', [
+      bookId,
+    ]);
   }
 
   @override
