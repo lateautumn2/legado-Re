@@ -63,16 +63,22 @@ class WebDavSyncRepository implements SyncRepository {
   Future<bool> testConnection() async {
     final settings = _readSettings();
     final base = _requiredBase(settings);
-    final response = await _httpClient.send(
-      NetworkRequest(
-        url: '$base/',
-        method: 'PROPFIND',
-        headers: <String, String>{..._authHeaders(settings), 'Depth': '0'},
-        timeout: const Duration(seconds: 20),
-        followRedirects: false,
-      ),
-    );
-    return response.statusCode == 200 || response.statusCode == 207;
+    final response = await _sendRead(Uri.parse('$base/'), 'PROPFIND', {
+      ..._authHeaders(settings),
+      'Depth': '0',
+    });
+    if (!response.isSuccessful) {
+      throw _responseError('连接测试', response.statusCode);
+    }
+    if (response.statusCode == 207 ||
+        (response.statusCode == 200 &&
+            RegExp(
+              r'<(?:[\w.-]+:)?multistatus\b',
+              caseSensitive: false,
+            ).hasMatch(response.body))) {
+      return true;
+    }
+    throw StateError('服务器未返回 WebDAV 目录信息，请检查是否填了网页地址');
   }
 
   Future<String> exportLocalBackupJson() async =>
@@ -496,15 +502,133 @@ class WebDavSyncRepository implements SyncRepository {
     return base;
   }
 
+  Future<NetworkResponse> _sendRead(
+    Uri uri,
+    String method,
+    Map<String, String> headers, {
+    bool allowRedirects = true,
+  }) async {
+    final allowedRedirects = method == 'GET'
+        ? const {301, 302, 303, 307, 308}
+        : const {301, 302, 307, 308};
+    for (var redirects = 0; redirects <= 3; redirects++) {
+      final NetworkResponse response;
+      try {
+        response = await _httpClient.send(
+          NetworkRequest(
+            url: uri.toString(),
+            method: method,
+            headers: headers,
+            timeout: const Duration(seconds: 20),
+            followRedirects: false,
+          ),
+        );
+      } catch (_) {
+        throw StateError('无法连接 WebDAV，请检查网络、地址和服务器证书');
+      }
+      if (!allowedRedirects.contains(response.statusCode)) return response;
+
+      if (!allowRedirects) {
+        throw StateError('WebDAV 地址需要跳转，请填写最终的 WebDAV 目录后再上传');
+      }
+      final location = _header(response, 'location')?.trim();
+      final reference = location == null || location.isEmpty
+          ? null
+          : Uri.tryParse(location);
+      final target = reference == null ? null : uri.resolveUri(reference);
+      if (target == null ||
+          target.scheme != uri.scheme ||
+          target.host != uri.host ||
+          target.port != uri.port ||
+          target.userInfo.isNotEmpty ||
+          target.hasFragment) {
+        throw StateError('WebDAV 跳转到其他地址，请直接填写最终的 WebDAV 目录');
+      }
+      if (target == uri || redirects == 3) {
+        throw StateError('WebDAV 重定向循环，请检查服务器目录地址');
+      }
+      uri = target;
+    }
+    throw StateError('WebDAV 重定向次数过多');
+  }
+
+  String? _header(NetworkResponse response, String name) {
+    for (final entry in response.headers.entries) {
+      if (entry.key.toLowerCase() == name) return entry.value;
+    }
+    return null;
+  }
+
+  StateError _responseError(String action, int status) {
+    final reason = switch (status) {
+      401 => '账号或应用密码不正确',
+      403 => '没有访问该目录的权限',
+      404 => '未找到 WebDAV 目录，请检查地址',
+      405 => '服务器不支持此操作，请检查是否填写了 WebDAV 地址',
+      429 => '请求过于频繁，请稍后重试',
+      >= 300 && < 400 => '地址需要跳转，请直接填写最终的 WebDAV 目录',
+      >= 500 => '服务器暂时不可用',
+      _ => '服务器未返回成功状态',
+    };
+    return StateError('WebDAV $action失败（HTTP $status）：$reason');
+  }
+
+  Map<String, Object?> _decodeCloudSnapshot(NetworkResponse response) {
+    if (response.statusCode == 206) {
+      throw StateError('WebDAV 只返回了部分备份，未恢复任何数据，请重试');
+    }
+    final String body;
+    try {
+      // Re writes UTF-8 JSON, regardless of what charset the server advertises.
+      body = response.rawBytes.isEmpty
+          ? response.body
+          : utf8.decode(response.rawBytes);
+    } on FormatException {
+      throw StateError('WebDAV 返回的文件不是有效的 UTF-8 备份');
+    }
+    final trimmed = body.trimLeft();
+    final content = trimmed.startsWith('\uFEFF')
+        ? trimmed.substring(1).trimLeft()
+        : trimmed;
+    if (content.isEmpty) {
+      throw StateError('WebDAV 返回了空文件，请检查云端备份');
+    }
+    if (content.startsWith('<')) {
+      throw StateError('WebDAV 返回了网页或 XML，而不是备份文件，请检查服务器目录和登录配置');
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(content);
+    } on FormatException catch (error) {
+      // Never display the response itself: it may include credentials or books.
+      final position = error.offset;
+      final at = position == null ? '' : '（字符 ${position + 1}）';
+      throw StateError('WebDAV 备份的 JSON 不完整或已损坏$at，请保留原文件');
+    }
+    final snapshot = _asMap(decoded);
+    if (snapshot != null) {
+      final emptyVersionedBackup =
+          (snapshot['version'] == 1 || snapshot['version'] == 2) &&
+          snapshot.keys.every(
+            (key) => key == 'version' || key == 'exportedAtEpochMs',
+          );
+      if (emptyVersionedBackup ||
+          [
+            'books',
+            'bookGroups',
+            'localChapters',
+            ..._sourceFields,
+            ..._annotationFields,
+            ..._recordFields,
+          ].any((key) => snapshot[key] is List)) {
+        return snapshot;
+      }
+    }
+    throw StateError('服务器返回的 JSON 不是阅读 Re 备份');
+  }
+
   Future<NetworkResponse> _get(String base, Map<String, String> headers) =>
-      _httpClient.send(
-        NetworkRequest(
-          url: '$base/$backupFileName',
-          headers: headers,
-          timeout: const Duration(seconds: 20),
-          followRedirects: false,
-        ),
-      );
+      _sendRead(Uri.parse('$base/$backupFileName'), 'GET', headers);
 
   bool _isLocalBook(Object? row) => _asMap(row)?['isLocal'] == true;
 
@@ -674,12 +798,17 @@ class WebDavSyncRepository implements SyncRepository {
     if (!scope.hasSelectedContent) return null;
     final base = _requiredBase(settings);
     final headers = _authHeaders(settings);
-    final existing = await _get(base, headers);
+    final existing = await _sendRead(
+      Uri.parse('$base/$backupFileName'),
+      'GET',
+      headers,
+      allowRedirects: false,
+    );
     if (!existing.isSuccessful && existing.statusCode != 404) {
-      throw StateError('WebDAV 读取失败 (${existing.statusCode})');
+      throw _responseError('读取备份', existing.statusCode);
     }
     final remote = existing.isSuccessful
-        ? _decodeSnapshot(existing.body)
+        ? _decodeCloudSnapshot(existing)
         : <String, Object?>{};
     if (existing.statusCode == 404) {
       await _httpClient.send(
@@ -714,7 +843,7 @@ class WebDavSyncRepository implements SyncRepository {
     );
     if (result.statusCode == 412) throw StateError('云端备份刚刚发生变化，请重新同步');
     if (!result.isSuccessful) {
-      throw StateError('WebDAV 上传失败 (${result.statusCode})');
+      throw _responseError('上传', result.statusCode);
     }
     return SyncSnapshotSummary(
       syncedAtEpochMs: now,
@@ -742,9 +871,9 @@ class WebDavSyncRepository implements SyncRepository {
     );
     if (response.statusCode == 404) return null;
     if (!response.isSuccessful) {
-      throw StateError('WebDAV 拉取失败 (${response.statusCode})');
+      throw _responseError('恢复', response.statusCode);
     }
-    final snapshot = _scopedSnapshot(_decodeSnapshot(response.body), scope);
+    final snapshot = _scopedSnapshot(_decodeCloudSnapshot(response), scope);
     return _restoreSnapshot(
       snapshot,
       cloud: true,

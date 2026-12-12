@@ -1299,7 +1299,12 @@ class _BackupConfigRoute extends ConsumerWidget {
       },
       onPullWebDav: () async {
         final summary = await syncRepo.pullFromRemote();
-        if (summary == null) return '没有可恢复的云端备份，或未选择同步内容';
+        if (summary == null) {
+          if (!ref.read(appSettingsProvider).webDavSync.hasSelectedContent) {
+            return '请先勾选要恢复的同步内容';
+          }
+          return '该目录没有阅读 Re 的备份（legado_flutter_backup.json），请核对目录';
+        }
         return 'WebDAV 恢复成功 (${summary.bookCount} 本书 / ${summary.sourceCount} 条书源)';
       },
       onExportLocalJson: () => _exportLocalJson(ref),
