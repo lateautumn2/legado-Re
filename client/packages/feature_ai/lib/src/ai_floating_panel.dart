@@ -11,6 +11,7 @@ class AiFloatingPanel extends StatefulWidget {
     super.key,
     required this.modelName,
     this.compact = false,
+    this.readerPresentation = false,
     this.bookTitle,
     this.chapterTitle,
     this.readingContext,
@@ -22,6 +23,7 @@ class AiFloatingPanel extends StatefulWidget {
 
   final String modelName;
   final bool compact;
+  final bool readerPresentation;
   final String? bookTitle;
   final String? chapterTitle;
   final String? readingContext;
@@ -73,9 +75,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
   }
 
   String _buildSystemPrompt() {
-    final buffer = StringBuffer(
-      '你是阅读 Re 的内置 AI 阅读助手，回答简洁清晰、中文优先。',
-    );
+    final buffer = StringBuffer('你是阅读 Re 的内置 AI 阅读助手，回答简洁清晰、中文优先。');
     if (widget.bookTitle != null && widget.bookTitle!.trim().isNotEmpty) {
       buffer.write('\n当前阅读书籍：《${widget.bookTitle!.trim()}》');
     }
@@ -127,8 +127,9 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
           AiChatMessage(
             id: 'unconfigured_$now',
             role: AiRole.assistant,
-            content:
-                '尚未配置 OpenAI 兼容服务或 API Key。\n请点击上方「配置 AI」填写 Base URL、API Key 与模型后即可开启流式对话与 MCP 工具调用。',
+            content: widget.readerPresentation || widget.onOpenAiConfig == null
+                ? '尚未配置 OpenAI 兼容服务或 API Key。\n请到「设置 → AI 设置」填写 Base URL、API Key 与模型。'
+                : '尚未配置 OpenAI 兼容服务或 API Key。\n请点击上方「配置 AI」填写 Base URL、API Key 与模型后即可开启流式对话与 MCP 工具调用。',
             createdAtMs: now + 1,
           ),
         );
@@ -198,8 +199,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
             final idx = _messages.indexWhere((m) => m.id == assistantId);
             if (idx >= 0) {
               final prev = _messages[idx];
-              final prefix =
-                  prev.content.isEmpty ? '' : '${prev.content}\n\n';
+              final prefix = prev.content.isEmpty ? '' : '${prev.content}\n\n';
               _messages[idx] = prev.copyWith(
                 content: '$prefix请求失败: ${event.error}',
               );
@@ -221,9 +221,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == assistantId);
           if (idx >= 0) {
-            _messages[idx] = _messages[idx].copyWith(
-              content: '流式连接异常: $error',
-            );
+            _messages[idx] = _messages[idx].copyWith(content: '流式连接异常: $error');
           }
           _streaming = false;
           _statusBanner = null;
@@ -271,7 +269,8 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final hasConfig = (widget.settings?.aiBaseUrl.trim().isNotEmpty ?? false) &&
+    final hasConfig =
+        (widget.settings?.aiBaseUrl.trim().isNotEmpty ?? false) &&
         (widget.settings?.aiApiKey.trim().isNotEmpty ?? false);
     final mcpCount =
         widget.settings?.mcpServers.where((s) => s.enabled).length ?? 0;
@@ -289,23 +288,26 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
               icon: Icons.auto_awesome_outlined,
               selected: true,
             ),
-            MinimalPill(
-              label: mcpCount > 0 ? 'MCP ($mcpCount)' : '内置工具就绪',
-              icon: Icons.extension_outlined,
-            ),
+            if (!widget.readerPresentation)
+              MinimalPill(
+                label: mcpCount > 0 ? 'MCP ($mcpCount)' : '内置工具就绪',
+                icon: Icons.extension_outlined,
+              ),
             if (widget.bookTitle != null && widget.bookTitle!.isNotEmpty)
               MinimalPill(
                 label: '《${widget.bookTitle!}》',
                 icon: Icons.menu_book_outlined,
               ),
-            if (widget.onOpenAiConfig != null)
+            if (!widget.readerPresentation && widget.onOpenAiConfig != null)
               MinimalPill(
                 label: hasConfig ? 'AI 设置' : '配置 AI',
                 icon: Icons.tune_rounded,
                 selected: !hasConfig,
                 onTap: widget.onOpenAiConfig,
               ),
-            if (_messages.length > 1 && !_streaming)
+            if (!widget.readerPresentation &&
+                _messages.length > 1 &&
+                !_streaming)
               MinimalPill(
                 label: '清空对话',
                 icon: Icons.delete_sweep_outlined,
@@ -339,9 +341,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
         ],
         const SizedBox(height: 12),
         ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: widget.compact ? 250 : 410,
-          ),
+          constraints: BoxConstraints(maxHeight: widget.compact ? 250 : 410),
           child: ListView.separated(
             controller: _scrollController,
             shrinkWrap: true,
@@ -355,8 +355,9 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
                   : message.content;
 
               return Align(
-                alignment:
-                    isUser ? Alignment.centerRight : Alignment.centerLeft,
+                alignment: isUser
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: FloatingCard(
@@ -364,8 +365,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
                     backgroundColor: isUser
                         ? tokens.accentSoft
                         : tokens.cardSurfaceSubtle,
-                    borderColor:
-                        isUser ? tokens.accent : tokens.hairlineBorder,
+                    borderColor: isUser ? tokens.accent : tokens.hairlineBorder,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 10,
@@ -463,7 +463,10 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
           children: <Widget>[
             Expanded(
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 2,
+                ),
                 decoration: BoxDecoration(
                   color: tokens.cardSurfaceSubtle,
                   borderRadius: BorderRadius.circular(14),
@@ -487,6 +490,14 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
               ),
             ),
             const SizedBox(width: 8),
+            if (widget.readerPresentation &&
+                _messages.length > 1 &&
+                !_streaming)
+              IconButton(
+                tooltip: '清空对话',
+                onPressed: _clearConversation,
+                icon: const Icon(Icons.delete_sweep_outlined),
+              ),
             MinimalPill(
               label: _streaming ? '停止' : '发送',
               icon: _streaming ? Icons.stop_rounded : Icons.send_rounded,

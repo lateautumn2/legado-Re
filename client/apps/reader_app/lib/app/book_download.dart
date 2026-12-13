@@ -35,6 +35,7 @@ class BookDownloadService {
     required Future<String> Function(BookChapter chapter) loadContent,
     required void Function(BookDownloadProgress progress) onProgress,
     required bool Function() isCancelled,
+    bool selectedSubset = false,
   }) async {
     if (book.isLocal || book.mediaType != BookMediaType.text) {
       throw const BookDownloadException('目前只支持下载在线小说');
@@ -98,16 +99,33 @@ class BookDownloadService {
             '',
           );
           final header =
-              '第${i + 1}章${cleanTitle.isEmpty ? '' : ' $cleanTitle'}';
+              '第${selectedSubset ? chapter.index + 1 : i + 1}章${cleanTitle.isEmpty ? '' : ' $cleanTitle'}';
           yield utf8.encode('$header\n$content\n\n');
           checkCancelled();
           onProgress((completed: i + 1, total: total));
         }
       }
 
+      // Different sets can be downloaded independently without overwriting
+      // either the full-book export or a previous selection.
+      final fileKey = selectedSubset
+          ? sha256
+                .convert(
+                  utf8.encode(
+                    jsonEncode([
+                      key,
+                      for (final chapter in chapters)
+                        [chapter.index, chapter.id, chapter.url],
+                    ]),
+                  ),
+                )
+                .toString()
+                .substring(0, 24)
+          : key;
+      final suffix = selectedSubset ? '（选 $total 章）' : '';
       return await storage.saveStream(
-        name: '${book.title}.txt',
-        id: 'download-$key',
+        name: '${book.title}$suffix.txt',
+        id: 'download-$fileKey',
         chunks: encodeChapters(),
       );
     } finally {

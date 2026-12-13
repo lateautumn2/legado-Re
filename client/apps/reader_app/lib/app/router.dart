@@ -23,8 +23,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
-import 'package:reader_app/app/book_download.dart';
 import 'package:reader_app/app/cache_management.dart';
+import 'package:reader_app/app/chapter_download_screen.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
 import 'package:reader_app/app/providers.dart';
 import 'package:rule_engine/rule_engine.dart' show DictionaryLookup;
@@ -152,6 +152,21 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
               ? state.extra! as BookInfoRouteArgs
               : const BookInfoRouteArgs();
           return _BookInfoRoute(args: args);
+        },
+      ),
+      _appRoute(
+        path: '/book-download',
+        builder: (context, state) {
+          final args = state.extra;
+          if (args is! ChapterDownloadRouteArgs ||
+              args.book.isLocal ||
+              args.book.mediaType != BookMediaType.text) {
+            return Scaffold(
+              appBar: AppBar(title: const Text('分章下载')),
+              body: const Center(child: Text('请选择一本在线小说')),
+            );
+          }
+          return ChapterDownloadScreen(args: args);
         },
       ),
       _appRoute(
@@ -573,6 +588,12 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         }
         unawaited(context.push('/sources/edit', extra: matched));
       },
+      onDownloadWholeBook: (book) => unawaited(
+        context.push(
+          '/book-download',
+          extra: ChapterDownloadRouteArgs(book, wholeBook: true),
+        ),
+      ),
       onClearBookCache: (book) =>
           ref.read(chapterRepositoryProvider).clearCachedChaptersForBook(book.id),
       onDeleteBook: (book) {
@@ -791,8 +812,6 @@ class _SearchRoute extends ConsumerWidget {
   }
 }
 
-enum _DownloadDirectoryAction { settings, useDefault }
-
 class _BookInfoRoute extends ConsumerStatefulWidget {
   const _BookInfoRoute({required this.args});
 
@@ -968,72 +987,12 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         }
         return refreshed;
       },
-      onDownload: (book, chapters, onProgress, isCancelled) async {
-        if (ref.read(bookFileStorageProvider).customPath == null) {
-          final action = await showDialog<_DownloadDirectoryAction>(
-            context: context,
-            builder: (dialogContext) => AlertDialog(
-              title: const Text('建议使用公共目录'),
-              content: const Text(
-                '将书籍保存到系统允许写入的公共目录，在文件管理器里更容易找到。'
-                '你也可以继续下载到应用默认目录。',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('取消'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext)
-                      .pop(_DownloadDirectoryAction.useDefault),
-                  child: const Text('用默认目录下载'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogContext)
-                      .pop(_DownloadDirectoryAction.settings),
-                  child: const Text('去设置'),
-                ),
-              ],
-            ),
-          );
-          if (!context.mounted || isCancelled() || action == null) return null;
-          if (action == _DownloadDirectoryAction.settings) {
-            final selected = await context.push<bool>(
-              '/settings/reading?configureStorage=1',
-            );
-            if (!context.mounted || isCancelled() || selected != true) {
-              return null;
-            }
-          }
-        }
-        return ref.read(bookDirectoryMigrationProvider).withFiles(() async {
-          final storage = ref.read(bookFileStorageProvider);
-          try {
-            final file = await ref.read(bookDownloadServiceProvider).download(
-                  book: book,
-                  storage: storage,
-                  loadChapters: () async => chapters.isNotEmpty
-                      ? chapters
-                      : await onlineService.loadCatalogForDownload(
-                          book,
-                          isCancelled: isCancelled,
-                        ),
-                  loadContent: (chapter) => onlineService.loadChapterForDownload(
-                    book,
-                    chapter,
-                    isCancelled: isCancelled,
-                  ),
-                  onProgress: onProgress,
-                  isCancelled: isCancelled,
-                );
-            return file.path;
-          } on BookDownloadCancelled {
-            return null;
-          } on FileSystemException {
-            throw const BookDownloadException('无法写入书籍存储目录，请在阅读设置中检查');
-          }
-        });
-      },
+      onOpenChapterDownload: (book, chapters) => unawaited(
+        context.push(
+          '/book-download',
+          extra: ChapterDownloadRouteArgs(book, initialChapters: chapters),
+        ),
+      ),
       onLoadCandidates: onlineService.findChangeSourceCandidates,
       onSwitchSource: (currentBook, candidate) async {
         final saveOnShelf = shelfBooks.any((b) => b.id == currentBook.id);
@@ -1914,13 +1873,13 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       aiSheetBuilder: (_, aiCtx) => AiFloatingPanel(
         modelName: settings.aiModel,
         compact: true,
+        readerPresentation: true,
         bookTitle: aiCtx.bookTitle,
         chapterTitle: aiCtx.chapterTitle,
         readingContext: aiCtx.chapterContent,
         settings: settings,
         chatService: ref.read(aiChatServiceProvider),
         resolveTools: () => _resolveAppAiTools(ref, settings),
-        onOpenAiConfig: () => unawaited(context.push('/settings/ai')),
       ),
       ttsOverlayBuilder: (
         _,

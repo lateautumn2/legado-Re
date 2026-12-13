@@ -29,6 +29,7 @@ class BookshelfScreen extends StatefulWidget {
     this.onOpenChangeSource,
     this.onEditBookSource,
     this.onClearBookCache,
+    this.onDownloadWholeBook,
     this.onDeleteBook,
     this.onOpenSources,
   });
@@ -57,6 +58,7 @@ class BookshelfScreen extends StatefulWidget {
   final ValueChanged<Book>? onOpenChangeSource;
   final ValueChanged<Book>? onEditBookSource;
   final Future<int> Function(Book book)? onClearBookCache;
+  final ValueChanged<Book>? onDownloadWholeBook;
   final ValueChanged<Book>? onDeleteBook;
   final VoidCallback? onOpenSources;
 
@@ -629,6 +631,17 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   widget.onEditBookSource!(book);
+                },
+              ),
+            if (!book.isLocal &&
+                book.mediaType == BookMediaType.text &&
+                widget.onDownloadWholeBook != null)
+              (
+                icon: Icons.download_outlined,
+                label: '全文下载',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  widget.onDownloadWholeBook?.call(book);
                 },
               ),
             if (!book.isLocal && widget.onClearBookCache != null)
