@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/legado_app.dart';
+import 'package:reader_app/app/local_book_importer.dart';
 import 'package:reader_app/app/providers.dart';
 
 const _novel = Book(
@@ -24,6 +25,22 @@ const _video = Book(
   mediaType: BookMediaType.video,
   lastReadAtEpochMs: 200,
 );
+
+class _ImportPickerSpy extends LocalBookImporter {
+  _ImportPickerSpy()
+    : super(
+        bookRepository: InMemoryBookRepository(),
+        chapterRepository: InMemoryChapterRepository(),
+      );
+
+  int calls = 0;
+
+  @override
+  Future<Book?> pickAndImport() async {
+    calls++;
+    return null;
+  }
+}
 
 void main() {
   test('reading options round-trip without changing unrelated settings', () {
@@ -45,6 +62,53 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
   }
+
+  testWidgets('首次导入先去设置目录，取消不选文件，设置后接着导入', (tester) async {
+    setViewport(tester);
+    final importer = _ImportPickerSpy();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          localBookImporterProvider.overrideWithValue(importer),
+          bookFileStoragePathProvider.overrideWith((ref) async => '测试默认目录'),
+        ],
+        child: const LegadoApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final import = find.text('添加本地书籍');
+
+    await tester.tap(import);
+    await tester.pumpAndSettle();
+    expect(find.text('先设置书籍存储目录'), findsOneWidget);
+    expect(importer.calls, 0);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(importer.calls, 0);
+
+    await tester.tap(import);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('去设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('阅读设置'), findsOneWidget);
+    expect(find.text('书籍存储目录').hitTestable(), findsOneWidget);
+    expect(importer.calls, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(importer.calls, 0);
+
+    await tester.tap(import);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('去设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('使用默认目录'));
+    await tester.pumpAndSettle();
+    expect(importer.calls, 1);
+    expect(find.text('先设置书籍存储目录'), findsNothing);
+    await tester.tap(import);
+    await tester.pumpAndSettle();
+    expect(importer.calls, 2);
+  });
 
   testWidgets('阅读设置即时改变书架排序选项和可见类型', (tester) async {
     setViewport(tester);

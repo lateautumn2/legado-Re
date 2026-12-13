@@ -204,6 +204,10 @@ class BookFileDirectoryNotifier extends Notifier<String?> {
     return rows == null || rows.isEmpty ? null : rows.first['value'] as String;
   }
 
+  /// Empty string means that the default was explicitly confirmed; null
+  /// means that the user has not selected any destination yet.
+  void useDefaultDirectory() => selectValidatedDirectory('');
+
   void selectValidatedDirectory(String? path) {
     final db = ref.read(databaseProvider);
     if (path == null) {
@@ -220,7 +224,10 @@ class BookFileDirectoryNotifier extends Notifier<String?> {
 }
 
 final bookFileStorageProvider = Provider<BookFileStorage>(
-  (ref) => BookFileStorage(customPath: ref.watch(bookFileDirectoryProvider)),
+  (ref) {
+    final path = ref.watch(bookFileDirectoryProvider);
+    return BookFileStorage(customPath: path == '' ? null : path);
+  },
 );
 
 final bookFileStoragePathProvider = FutureProvider<String>(

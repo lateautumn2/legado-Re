@@ -210,7 +210,9 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
       ),
       _appRoute(
         path: '/settings/reading',
-        builder: (context, state) => const _LibraryReadingSettingsRoute(),
+        builder: (context, state) => _LibraryReadingSettingsRoute(
+          configureStorage: state.uri.queryParameters['configureStorage'] == '1',
+        ),
       ),
       _appRoute(
         path: '/txt-toc-rules',
@@ -445,11 +447,48 @@ final Provider<void> _onlineAutoUpdateProvider = Provider<void>((ref) {
   });
 });
 
-class _BookshelfTab extends ConsumerWidget {
+class _BookshelfTab extends ConsumerStatefulWidget {
   const _BookshelfTab();
 
-  Future<void> _handleImport(BuildContext context, WidgetRef ref) async {
+  @override
+  ConsumerState<_BookshelfTab> createState() => _BookshelfTabState();
+}
+
+class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
+  bool _importing = false;
+
+  Future<void> _handleImport(BuildContext context) async {
+    if (_importing) return;
+    _importing = true;
     try {
+      if (ref.read(bookFileDirectoryProvider) == null) {
+        final accepted = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('先设置书籍存储目录'),
+            content: const Text('导入副本和下载的书籍会保存到同一个目录。你也可以使用应用默认目录。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('去设置'),
+              ),
+            ],
+          ),
+        );
+        if (!context.mounted || accepted != true) return;
+        final configured = await context.push<bool>(
+          '/settings/reading?configureStorage=1',
+        );
+        if (!context.mounted ||
+            configured != true ||
+            ref.read(bookFileDirectoryProvider) == null) {
+          return;
+        }
+      }
       final imported = await ref.read(localBookImporterProvider).pickAndImport();
       if (imported == null || !context.mounted) {
         return;
@@ -472,11 +511,13 @@ class _BookshelfTab extends ConsumerWidget {
           content: Text('导入失败: $error'),
         ),
       );
+    } finally {
+      _importing = false;
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final books = ref.watch(booksProvider);
     final groups = ref.watch(bookGroupsProvider);
     final settings = ref.watch(appSettingsProvider);
@@ -505,7 +546,7 @@ class _BookshelfTab extends ConsumerWidget {
       onChangeGridColumns: (cols) => ref
           .read(appSettingsProvider.notifier)
           .updateSettings(settings.copyWith(bookshelfGridColumns: cols)),
-      onImportLocalBook: () => unawaited(_handleImport(context, ref)),
+      onImportLocalBook: () => unawaited(_handleImport(context)),
       onRefreshAllToc: (orderedBooks, onActiveBook) async {
         final updated = await onlineService.refreshAllOnlineBooksToc(
           orderedBooks,
@@ -1347,7 +1388,9 @@ class _BackupConfigRoute extends ConsumerWidget {
 enum _BookDirectoryAction { choose, open, copy, reset }
 
 class _LibraryReadingSettingsRoute extends ConsumerStatefulWidget {
-  const _LibraryReadingSettingsRoute();
+  const _LibraryReadingSettingsRoute({required this.configureStorage});
+
+  final bool configureStorage;
 
   @override
   ConsumerState<_LibraryReadingSettingsRoute> createState() =>
@@ -1358,10 +1401,39 @@ class _LibraryReadingSettingsRouteState
     extends ConsumerState<_LibraryReadingSettingsRoute> {
   bool _working = false;
 
+  Future<void> _chooseBookStorage() async {
+    final selected = await FilePicker.platform.getDirectoryPath(
+      dialogTitle: '选择书籍存储目录',
+    );
+    if (!mounted || selected == null) return;
+    final newPath = await BookFileStorage.validateSelection(selected);
+    if (!mounted) return;
+    ref.read(bookFileDirectoryProvider.notifier).selectValidatedDirectory(newPath);
+    if (widget.configureStorage) {
+      context.pop(true);
+    } else {
+      _message('已更新书籍目录。已有书籍保留在原位置。');
+    }
+  }
+
+  void _useDefaultDirectory() {
+    if (_working) return;
+    try {
+      ref.read(bookFileDirectoryProvider.notifier).useDefaultDirectory();
+      context.pop(true);
+    } catch (_) {
+      if (mounted) _message('无法保存书籍存储目录，请重试。');
+    }
+  }
+
   Future<void> _editBookStorage(GlobalKey anchor) async {
     if (_working) return;
     setState(() => _working = true);
     try {
+      if (widget.configureStorage) {
+        await _chooseBookStorage();
+        return;
+      }
       final storage = ref.read(bookFileStorageProvider);
       final path = ref.read(bookFileStoragePathProvider).asData?.value;
       final action = await showFloatingMenu<_BookDirectoryAction>(
@@ -1392,15 +1464,7 @@ class _LibraryReadingSettingsRouteState
       if (!mounted || action == null) return;
       switch (action) {
         case _BookDirectoryAction.choose:
-          final selected = await FilePicker.platform.getDirectoryPath(
-            dialogTitle: '选择书籍存储目录',
-          );
-          if (!mounted || selected == null) return;
-          final newPath = await BookFileStorage.validateSelection(selected);
-          if (!mounted) return;
-          ref.read(bookFileDirectoryProvider.notifier)
-              .selectValidatedDirectory(newPath);
-          _message('已更新书籍目录。已有书籍保留在原位置。');
+          await _chooseBookStorage();
         case _BookDirectoryAction.open:
           final dir = await storage.directory();
           if (storage.customPath == null) await dir.create(recursive: true);
@@ -1413,7 +1477,7 @@ class _LibraryReadingSettingsRouteState
           if (mounted) _message('已复制当前路径');
         case _BookDirectoryAction.reset:
           ref.read(bookFileDirectoryProvider.notifier)
-              .selectValidatedDirectory(null);
+              .useDefaultDirectory();
           _message('已恢复默认目录。已有书籍保留在原位置。');
       }
     } catch (_) {
@@ -1434,6 +1498,8 @@ class _LibraryReadingSettingsRouteState
       onChanged: ref.read(appSettingsProvider.notifier).updateSettings,
       bookStoragePath: ref.watch(bookFileStoragePathProvider).asData?.value,
       onBookStorageTap: _editBookStorage,
+      configuringBookStorage: widget.configureStorage,
+      onUseDefaultBookStorage: _working ? null : _useDefaultDirectory,
     );
   }
 }

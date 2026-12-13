@@ -9,11 +9,15 @@ class LibraryReadingSettingsScreen extends StatefulWidget {
     required this.onChanged,
     this.bookStoragePath,
     this.onBookStorageTap,
+    this.configuringBookStorage = false,
+    this.onUseDefaultBookStorage,
   });
 
   final AppSettings settings;
   final String? bookStoragePath;
   final ValueChanged<GlobalKey>? onBookStorageTap;
+  final bool configuringBookStorage;
+  final VoidCallback? onUseDefaultBookStorage;
   final ValueChanged<AppSettings> onChanged;
 
   @override
@@ -69,6 +73,30 @@ class _LibraryReadingSettingsScreenState
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
         children: [
+          if (widget.configuringBookStorage) ...[
+            FloatingCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MinimalSettingRow(
+                    key: _bookStorage,
+                    icon: Icons.folder_outlined,
+                    title: '书籍存储目录',
+                    subtitle: widget.bookStoragePath ?? '应用默认目录',
+                    onTap: widget.onBookStorageTap == null
+                        ? null
+                        : () => widget.onBookStorageTap!(_bookStorage),
+                  ),
+                  const HairlineDivider(),
+                  MinimalSettingRow(
+                    title: '使用默认目录',
+                    onTap: widget.onUseDefaultBookStorage,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           FloatingCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -111,7 +139,8 @@ class _LibraryReadingSettingsScreenState
                     ),
                   ),
                 ),
-                if (widget.onBookStorageTap != null) ...[
+                if (!widget.configuringBookStorage &&
+                    widget.onBookStorageTap != null) ...[
                   const HairlineDivider(),
                   MinimalSettingRow(
                     key: _bookStorage,

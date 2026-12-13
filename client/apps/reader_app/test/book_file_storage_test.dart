@@ -80,6 +80,13 @@ void main() {
       );
       addTearDown(third.dispose);
       expect(third.read(bookFileDirectoryProvider), isNull);
+      third.read(bookFileDirectoryProvider.notifier).useDefaultDirectory();
+      final restarted = ProviderContainer(
+        overrides: [databaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(restarted.dispose);
+      expect(restarted.read(bookFileDirectoryProvider), isNotNull);
+      expect(restarted.read(bookFileStorageProvider).customPath, isNull);
     },
   );
 
