@@ -106,9 +106,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(importer.calls, 1);
     expect(find.text('先设置书籍存储目录'), findsNothing);
+
+    // A previous explicit default is still not a selected custom directory.
     await tester.tap(import);
     await tester.pumpAndSettle();
+    expect(find.text('先设置书籍存储目录'), findsOneWidget);
+    expect(importer.calls, 1);
+    await tester.tap(find.text('本次用默认目录'));
+    await tester.pumpAndSettle();
     expect(importer.calls, 2);
+
+    final scope = ProviderScope.containerOf(
+      tester.element(find.byType(LegadoApp)),
+    );
+    scope
+        .read(bookFileDirectoryProvider.notifier)
+        .selectValidatedDirectory('测试自选目录');
+    await tester.pumpAndSettle();
+    await tester.tap(import);
+    await tester.pumpAndSettle();
+    expect(find.text('先设置书籍存储目录'), findsNothing);
+    expect(importer.calls, 3);
   });
 
   testWidgets('阅读设置即时改变书架排序选项和可见类型', (tester) async {

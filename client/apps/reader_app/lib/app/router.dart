@@ -454,6 +454,8 @@ class _BookshelfTab extends ConsumerStatefulWidget {
   ConsumerState<_BookshelfTab> createState() => _BookshelfTabState();
 }
 
+enum _ImportDirectoryAction { settings, useDefault }
+
 class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
   bool _importing = false;
 
@@ -461,32 +463,38 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
     if (_importing) return;
     _importing = true;
     try {
-      if (ref.read(bookFileDirectoryProvider) == null) {
-        final accepted = await showDialog<bool>(
+      if (ref.read(bookFileStorageProvider).customPath == null) {
+        final action = await showDialog<_ImportDirectoryAction>(
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: const Text('先设置书籍存储目录'),
-            content: const Text('导入副本和下载的书籍会保存到同一个目录。你也可以使用应用默认目录。'),
+            content: const Text(
+              '还没有选择书籍存储目录。可以去设置选择文件夹，或继续将这次导入的书保存到应用默认目录。',
+            ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
+                onPressed: () => Navigator.of(dialogContext).pop(),
                 child: const Text('取消'),
               ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext)
+                    .pop(_ImportDirectoryAction.useDefault),
+                child: const Text('本次用默认目录'),
+              ),
               FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
+                onPressed: () => Navigator.of(dialogContext)
+                    .pop(_ImportDirectoryAction.settings),
                 child: const Text('去设置'),
               ),
             ],
           ),
         );
-        if (!context.mounted || accepted != true) return;
-        final configured = await context.push<bool>(
-          '/settings/reading?configureStorage=1',
-        );
-        if (!context.mounted ||
-            configured != true ||
-            ref.read(bookFileDirectoryProvider) == null) {
-          return;
+        if (!context.mounted || action == null) return;
+        if (action == _ImportDirectoryAction.settings) {
+          final configured = await context.push<bool>(
+            '/settings/reading?configureStorage=1',
+          );
+          if (!context.mounted || configured != true) return;
         }
       }
       final imported = await ref.read(bookDirectoryMigrationProvider).withFiles(
@@ -1429,7 +1437,7 @@ class _LibraryReadingSettingsRouteState
   }
 
   void _useDefaultDirectory() {
-    if (_working || ref.read(bookFileDirectoryProvider) != null) return;
+    if (_working || ref.read(bookFileStorageProvider).customPath != null) return;
     try {
       ref.read(bookFileDirectoryProvider.notifier).useDefaultDirectory();
       context.pop(true);
@@ -1508,7 +1516,7 @@ class _LibraryReadingSettingsRouteState
             : ref.watch(bookFileStoragePathProvider).asData?.value,
         onBookStorageTap: _editBookStorage,
         configuringBookStorage: widget.configureStorage &&
-            ref.watch(bookFileDirectoryProvider) == null,
+            ref.watch(bookFileStorageProvider).customPath == null,
         onUseDefaultBookStorage: _working ? null : _useDefaultDirectory,
       ),
     );
