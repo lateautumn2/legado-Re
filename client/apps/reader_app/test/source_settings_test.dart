@@ -186,6 +186,7 @@ void main() {
     expect(find.byType(SourceSettingsScreen), findsOneWidget);
     expect(find.text('缓存章数'), findsOneWidget);
     expect(find.text('换源线程'), findsOneWidget);
+    expect(find.text('章节失败时自动尝试换源'), findsNothing);
     final remote = find.ancestor(
       of: find.text('远程解析'),
       matching: find.byType(MinimalSettingRow),

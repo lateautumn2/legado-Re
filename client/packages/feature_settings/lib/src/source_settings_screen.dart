@@ -201,12 +201,6 @@ class SourceSettingsScreen extends StatelessWidget {
                       : '已配置',
                   onTap: () => _editEndpoint(context),
                 ),
-                const HairlineDivider(),
-                const MinimalSettingRow(
-                  title: '章节失败时自动尝试换源',
-                  icon: Icons.swap_horiz_rounded,
-                  subtitle: '尚未支持自动切换，可在阅读页手动换源',
-                ),
               ],
             ),
           ),
