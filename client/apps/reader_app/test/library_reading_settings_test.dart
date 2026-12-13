@@ -64,69 +64,20 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
-  testWidgets('首次导入先去设置目录，取消不选文件，设置后接着导入', (tester) async {
+  testWidgets('未选择自定义目录也可以直接导入本地书籍', (tester) async {
     setViewport(tester);
     final importer = _ImportPickerSpy();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          localBookImporterProvider.overrideWithValue(importer),
-          bookFileStoragePathProvider.overrideWith((ref) async => '测试默认目录'),
-        ],
+        overrides: [localBookImporterProvider.overrideWithValue(importer)],
         child: const LegadoApp(),
       ),
     );
     await tester.pumpAndSettle();
-    final import = find.text('添加本地书籍');
-
-    await tester.tap(import);
-    await tester.pumpAndSettle();
-    expect(find.text('先设置书籍存储目录'), findsOneWidget);
-    expect(importer.calls, 0);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(importer.calls, 0);
-
-    await tester.tap(import);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('去设置'));
-    await tester.pumpAndSettle();
-    expect(find.text('阅读设置'), findsOneWidget);
-    expect(find.text('书籍存储目录').hitTestable(), findsOneWidget);
-    expect(importer.calls, 0);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(importer.calls, 0);
-
-    await tester.tap(import);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('去设置'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('使用默认目录'));
+    await tester.tap(find.text('添加本地书籍'));
     await tester.pumpAndSettle();
     expect(importer.calls, 1);
-    expect(find.text('先设置书籍存储目录'), findsNothing);
-
-    // A previous explicit default is still not a selected custom directory.
-    await tester.tap(import);
-    await tester.pumpAndSettle();
-    expect(find.text('先设置书籍存储目录'), findsOneWidget);
-    expect(importer.calls, 1);
-    await tester.tap(find.text('本次用默认目录'));
-    await tester.pumpAndSettle();
-    expect(importer.calls, 2);
-
-    final scope = ProviderScope.containerOf(
-      tester.element(find.byType(LegadoApp)),
-    );
-    scope
-        .read(bookFileDirectoryProvider.notifier)
-        .selectValidatedDirectory('测试自选目录');
-    await tester.pumpAndSettle();
-    await tester.tap(import);
-    await tester.pumpAndSettle();
-    expect(find.text('先设置书籍存储目录'), findsNothing);
-    expect(importer.calls, 3);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('阅读设置即时改变书架排序选项和可见类型', (tester) async {

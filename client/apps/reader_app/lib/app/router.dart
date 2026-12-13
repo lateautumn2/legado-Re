@@ -454,8 +454,6 @@ class _BookshelfTab extends ConsumerStatefulWidget {
   ConsumerState<_BookshelfTab> createState() => _BookshelfTabState();
 }
 
-enum _ImportDirectoryAction { settings, useDefault }
-
 class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
   bool _importing = false;
 
@@ -463,40 +461,6 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
     if (_importing) return;
     _importing = true;
     try {
-      if (ref.read(bookFileStorageProvider).customPath == null) {
-        final action = await showDialog<_ImportDirectoryAction>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('先设置书籍存储目录'),
-            content: const Text(
-              '还没有选择书籍存储目录。可以去设置选择文件夹，或继续将这次导入的书保存到应用默认目录。',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('取消'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext)
-                    .pop(_ImportDirectoryAction.useDefault),
-                child: const Text('本次用默认目录'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext)
-                    .pop(_ImportDirectoryAction.settings),
-                child: const Text('去设置'),
-              ),
-            ],
-          ),
-        );
-        if (!context.mounted || action == null) return;
-        if (action == _ImportDirectoryAction.settings) {
-          final configured = await context.push<bool>(
-            '/settings/reading?configureStorage=1',
-          );
-          if (!context.mounted || configured != true) return;
-        }
-      }
       final imported = await ref.read(bookDirectoryMigrationProvider).withFiles(
         () => ref.read(localBookImporterProvider).pickAndImport(),
       );
@@ -827,6 +791,8 @@ class _SearchRoute extends ConsumerWidget {
   }
 }
 
+enum _DownloadDirectoryAction { settings, useDefault }
+
 class _BookInfoRoute extends ConsumerStatefulWidget {
   const _BookInfoRoute({required this.args});
 
@@ -1002,7 +968,44 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         }
         return refreshed;
       },
-      onDownload: (book, chapters, onProgress, isCancelled) {
+      onDownload: (book, chapters, onProgress, isCancelled) async {
+        if (ref.read(bookFileStorageProvider).customPath == null) {
+          final action = await showDialog<_DownloadDirectoryAction>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('建议使用公共目录'),
+              content: const Text(
+                '将书籍保存到系统允许写入的公共目录，在文件管理器里更容易找到。'
+                '你也可以继续下载到应用默认目录。',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('取消'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext)
+                      .pop(_DownloadDirectoryAction.useDefault),
+                  child: const Text('用默认目录下载'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext)
+                      .pop(_DownloadDirectoryAction.settings),
+                  child: const Text('去设置'),
+                ),
+              ],
+            ),
+          );
+          if (!context.mounted || isCancelled() || action == null) return null;
+          if (action == _DownloadDirectoryAction.settings) {
+            final selected = await context.push<bool>(
+              '/settings/reading?configureStorage=1',
+            );
+            if (!context.mounted || isCancelled() || selected != true) {
+              return null;
+            }
+          }
+        }
         return ref.read(bookDirectoryMigrationProvider).withFiles(() async {
           final storage = ref.read(bookFileStorageProvider);
           try {

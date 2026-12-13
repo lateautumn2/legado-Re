@@ -186,57 +186,94 @@ void main() {
     expect(await root.list().isEmpty, isTrue);
   });
 
-  testWidgets('从真实详情路由提交下载，在指定目录产生离线文件', (tester) async {
-    tester.view.physicalSize = const Size(420, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final chapters = InMemoryChapterRepository(
-      initialChapters: {
-        _book.id: [_one.copyWith(content: '缓存可离线读取的正文。')],
-      },
-    );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          initialBooksProvider.overrideWithValue(const [_book]),
-          chapterRepositoryProvider.overrideWithValue(chapters),
-          bookFileStorageProvider.overrideWithValue(storage),
-        ],
-        child: const LegadoApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final router = GoRouter.of(tester.element(find.byType(BookshelfScreen)));
-    unawaited(
-      router.push<void>(
-        '/book-info',
-        extra: const BookInfoRouteArgs(initialBook: _book),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final action = find.text('下载书籍');
-    expect(action, findsOneWidget);
+  for (final useDefault in [false, true]) {
+    testWidgets(useDefault ? '默认目录下载前建议公共目录，并允许继续' : '自选目录直接下载离线文件', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(420, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final chapters = InMemoryChapterRepository(
+        initialChapters: {
+          _book.id: [_one.copyWith(content: '缓存可离线读取的正文。')],
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            initialBooksProvider.overrideWithValue(const [_book]),
+            chapterRepositoryProvider.overrideWithValue(chapters),
+            bookFileStorageProvider.overrideWithValue(
+              useDefault
+                  ? BookFileStorage(documentsDirectory: () async => root)
+                  : storage,
+            ),
+          ],
+          child: const LegadoApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final router = GoRouter.of(tester.element(find.byType(BookshelfScreen)));
+      unawaited(
+        router.push<void>(
+          '/book-info',
+          extra: const BookInfoRouteArgs(initialBook: _book),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final action = find.text('下载书籍');
+      expect(action, findsOneWidget);
 
-    final saved = await tester.runAsync(() async {
-      await tester.tap(action);
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (DateTime.now().isBefore(deadline)) {
-        final files = await root
-            .list()
-            .where((e) => e.path.endsWith('.txt'))
-            .toList();
-        if (files.isNotEmpty) return files.single as File;
-        await Future<void>.delayed(const Duration(milliseconds: 25));
+      final suggestion = find.text('建议使用公共目录');
+      if (useDefault) {
+        await tester.tap(action);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(suggestion, findsOneWidget);
+        await tester.tap(find.text('去设置'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('书籍存储目录').hitTestable(), findsOneWidget);
+        router.pop();
+        await tester.pumpAndSettle();
+        expect(find.text('下载已取消'), findsOneWidget);
+
+        await tester.tap(action);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(suggestion, findsOneWidget);
       }
-      return null;
-    });
-    await tester.pumpAndSettle();
+      await tester.tap(useDefault ? find.text('用默认目录下载') : action);
+      final directory = useDefault
+          ? Directory('${root.path}${Platform.pathSeparator}books')
+          : root;
+      File? saved;
+      for (var i = 0; i < 120; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        final files = await tester.runAsync<List<File>>(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          if (!await directory.exists()) return <File>[];
+          return directory
+              .list()
+              .where((e) => e is File && e.path.endsWith('.txt'))
+              .cast<File>()
+              .toList();
+        });
+        saved = files?.firstOrNull;
+        if (saved != null &&
+            find.text('已下载：${saved.path}').evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
 
-    expect(saved, isNotNull);
-    expect(find.text('已下载：${saved!.path}'), findsOneWidget);
-    expect(saved.readAsStringSync(), contains('缓存可离线读取的正文。'));
-  });
+      expect(suggestion, findsNothing);
+      expect(saved, isNotNull);
+      expect(find.text('已下载：${saved!.path}'), findsOneWidget);
+      expect(saved.readAsStringSync(), contains('缓存可离线读取的正文。'));
+    });
+  }
 
   testWidgets('书籍详情可开始下载、显示进度且支持取消', (tester) async {
     final pending = Completer<String?>();
