@@ -166,7 +166,9 @@ class _SearchScreenState extends State<SearchScreen> {
       ),
     );
     if (!mounted || selection == null) return;
-    final nextScope = selection.isEmpty ? null : Set<String>.unmodifiable(selection);
+    final nextScope = selection.isEmpty
+        ? null
+        : Set<String>.unmodifiable(selection);
     if (_sameScope(_selectedSources, nextScope)) return;
     final shouldSearch = !_showInputHelp && _controller.text.trim().isNotEmpty;
     setState(() {
@@ -205,7 +207,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         horizontal: 12,
                         vertical: 4,
                       ),
-                      borderRadius: 99,
+                      role: AppSurfaceRole.input,
                       child: Row(
                         children: <Widget>[
                           Icon(
@@ -511,31 +513,30 @@ class _SearchSourcePickerState extends State<_SearchSourcePicker> {
         const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
-          child: InkWell(
+          child: FloatingCard(
             key: _formatAnchor,
             onTap: _chooseFormat,
-            borderRadius: BorderRadius.circular(999),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _formatLabel(activeFormat),
-                    style: TextStyle(
-                      color: tokens.inkPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 17,
+            role: AppSurfaceRole.pill,
+            elevated: false,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _formatLabel(activeFormat),
+                  style: TextStyle(
                     color: tokens.inkPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  AppComponentStyle.of(context).disclosureIcon,
+                  size: 17,
+                  color: tokens.accent,
+                ),
+              ],
             ),
           ),
         ),
@@ -550,21 +551,19 @@ class _SearchSourcePickerState extends State<_SearchSourcePicker> {
                   itemCount: visible.length,
                   itemBuilder: (context, index) {
                     final source = visible[index];
-                    return CheckboxListTile(
+                    final chosen = _selected.contains(source.url);
+                    return AppChoiceRow(
                       key: ValueKey(source.url),
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(source.name),
-                      subtitle: Text(
-                        '${_formatLabel(source.format)} · ${source.url}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      value: _selected.contains(source.url),
-                      onChanged: (checked) => setState(() {
-                        if (checked == true) {
-                          _selected.add(source.url);
-                        } else {
+                      label: source.name,
+                      subtitle:
+                          '${_formatLabel(source.format)} · ${source.url}',
+                      selected: chosen,
+                      multiSelect: true,
+                      onTap: () => setState(() {
+                        if (chosen) {
                           _selected.remove(source.url);
+                        } else {
+                          _selected.add(source.url);
                         }
                       }),
                     );

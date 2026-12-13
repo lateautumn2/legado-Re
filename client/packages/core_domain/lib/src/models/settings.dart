@@ -8,9 +8,7 @@ import 'package:core_domain/src/models/webdav_sync_settings.dart';
 /// Classic follows the existing paper/ink and accent preferences.
 enum AppStyle {
   liquidGlass(true),
-  frostedGlass(true),
   material(false),
-  cinema(true),
   aurora(true),
   editorial(true),
   floating(true),

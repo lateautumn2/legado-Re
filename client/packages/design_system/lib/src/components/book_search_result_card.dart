@@ -1,6 +1,8 @@
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/components/floating_card.dart';
 import 'package:design_system/src/components/minimal_book_cover.dart';
 import 'package:design_system/src/components/minimal_pill.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// A detailed result used by both book search and the change-source sheet.
@@ -26,8 +28,14 @@ class BookSearchResultCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final finish = AppComponentStyle.of(context);
+    final (double coverWidth, double coverHeight) = switch (finish.style) {
+      AppStyle.editorial || AppStyle.floating => (68, 96),
+      AppStyle.geometric || AppStyle.daylight => (56, 80),
+      _ => (60, 84),
+    };
     return FloatingCard(
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(finish.style == AppStyle.geometric ? 10 : 14),
       onTap: onTap,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -37,8 +45,8 @@ class BookSearchResultCard extends StatelessWidget {
             author: author,
             mediaLabel: sourceName,
             coverUrl: coverUrl,
-            width: 60,
-            height: 84,
+            width: coverWidth,
+            height: coverHeight,
             compact: true,
             showMediaBadge: false,
           ),

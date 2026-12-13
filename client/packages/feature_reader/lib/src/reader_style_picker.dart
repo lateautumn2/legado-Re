@@ -91,7 +91,7 @@ class _StylePreview extends StatelessWidget {
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: AppPressInkWell(
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),

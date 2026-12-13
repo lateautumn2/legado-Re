@@ -465,7 +465,7 @@ class _DockActionItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return InkWell(
+    return AppPressInkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Padding(
@@ -619,7 +619,7 @@ class _EdgeDockButton extends StatelessWidget {
         message: tooltip,
         child: Material(
           color: selected ? tokens.accentSoft : Colors.transparent,
-          child: InkWell(
+          child: AppPressInkWell(
             onTap: onTap,
             child: SizedBox(
               width: 44,
@@ -736,7 +736,7 @@ class _ReaderLockOverlayState extends State<ReaderLockOverlay>
                         width: tokens.hairlineWidth,
                       ),
                     ),
-                    child: InkWell(
+                    child: AppPressInkWell(
                       onTap: widget.onUnlock,
                       onLongPress: widget.onUnlock,
                       customBorder: const StadiumBorder(),
@@ -854,7 +854,7 @@ class ReaderSelectionActionBubble extends StatelessWidget {
             child: Semantics(
               label: action.label,
               button: true,
-              child: InkWell(
+              child: AppPressInkWell(
                 onTap: action.onTap,
                 borderRadius: BorderRadius.circular(10),
                 child: Column(

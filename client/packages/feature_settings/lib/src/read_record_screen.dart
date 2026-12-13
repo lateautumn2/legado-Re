@@ -108,7 +108,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
   }
 
   Future<void> _confirmClear() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('清空阅读记录'),
@@ -134,7 +134,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
     if (_pendingDeletes.contains(record.bookId)) return;
     setState(() => _pendingDeletes.add(record.bookId));
     try {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showAppDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('删除阅读记录'),
@@ -591,7 +591,7 @@ class _RecentBookCardState extends State<_RecentBookCard> {
     return Material(
       key: _anchor,
       type: MaterialType.transparency,
-      child: InkWell(
+      child: AppPressInkWell(
         borderRadius: BorderRadius.circular(9),
         onTap: widget.onOpen,
         onLongPress: widget.onMenu == null

@@ -98,6 +98,7 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
           data: reduceMotion
               ? theme.copyWith(
                   pageTransitionsTheme: AppTheme.reducedMotionTransitions,
+                  splashFactory: NoSplash.splashFactory,
                 )
               : theme,
           child: child ?? const SizedBox.shrink(),

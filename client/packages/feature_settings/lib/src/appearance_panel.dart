@@ -149,7 +149,7 @@ class AppearancePanel extends StatelessWidget {
                         isDark: isDark,
                       );
                       return Expanded(
-                        child: InkWell(
+                        child: AppPressInkWell(
                           onTap: () => onUpdateSettings(
                             settings.copyWith(accentPreset: accent),
                           ),

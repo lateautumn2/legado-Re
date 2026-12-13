@@ -270,9 +270,9 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: const Text('目录检查未完成，原目录已保留'),
+          content: Text('目录检查未完成，原目录已保留'),
         ),
       );
     } finally {
@@ -760,7 +760,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     children: gridActions.map((act) {
                       return SizedBox(
                         width: tileWidth,
-                        child: InkWell(
+                        child: AppPressInkWell(
                           onTap: act.onTap,
                           borderRadius: BorderRadius.circular(12),
                           child: Padding(
@@ -906,7 +906,6 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         context: context,
         title: '选择分组',
         builder: (sheetContext) {
-          final tokens = sheetContext.tokens;
           final options = <({String id, String name})>[
             (id: 'default', name: '默认 / 未分组'),
             for (final group in widget.userGroups)
@@ -916,11 +915,9 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             mainAxisSize: MainAxisSize.min,
             children: options.map((opt) {
               final selected = book.groupId == opt.id;
-              return MinimalSettingRow(
-                title: opt.name,
-                trailing: selected
-                    ? Icon(Icons.check_rounded, size: 18, color: tokens.accent)
-                    : null,
+              return AppChoiceRow(
+                label: opt.name,
+                selected: selected,
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   unawaited(widget.onChangeBookGroup!(book, opt.id));
@@ -979,7 +976,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    InkWell(
+                    AppPressInkWell(
                       key: _groupButtonKey,
                       onTap: () => unawaited(_openGroupPopover()),
                       borderRadius: BorderRadius.circular(999),
@@ -1018,7 +1015,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       message: widget.layout == BookshelfLayout.grid
                           ? '切换列表视图'
                           : '切换网格视图',
-                      child: InkWell(
+                      child: AppPressInkWell(
                         onTap: widget.onToggleLayout,
                         borderRadius: BorderRadius.circular(999),
                         child: Padding(
@@ -1035,7 +1032,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     ),
                     Tooltip(
                       message: '筛选书架',
-                      child: InkWell(
+                      child: AppPressInkWell(
                         onTap: () {
                           setState(() {
                             _searchingShelf = !_searchingShelf;
@@ -1062,7 +1059,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     ),
                     Tooltip(
                       message: '书架菜单',
-                      child: InkWell(
+                      child: AppPressInkWell(
                         key: _moreButtonKey,
                         onTap: () => unawaited(_openBookshelfMoreMenu()),
                         borderRadius: BorderRadius.circular(999),
@@ -1380,7 +1377,6 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
 
     return FloatingCard(
       padding: const EdgeInsets.all(10),
-      borderRadius: 14,
       onTap: () => widget.onOpenBook(book),
       onLongPress: () => _showBookActions(book),
       child: Row(

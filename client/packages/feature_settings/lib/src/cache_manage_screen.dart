@@ -62,7 +62,7 @@ class _CacheManageScreenState extends State<CacheManageScreen> {
     setState(() => _active = category.title);
     try {
       if (category.confirmClear case final message?) {
-        final approved = await showDialog<bool>(
+        final approved = await showAppDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: Text('删除${category.title}？'),

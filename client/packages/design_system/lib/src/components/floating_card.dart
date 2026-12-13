@@ -1,3 +1,5 @@
+import 'package:design_system/src/theme/app_component_style.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +15,7 @@ class FloatingCard extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.elevated = true,
+    this.role = AppSurfaceRole.card,
   });
 
   final Widget child;
@@ -24,20 +27,18 @@ class FloatingCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final bool elevated;
+  final AppSurfaceRole role;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final radius = borderRadius ?? tokens.radiusCard;
-    final resolvedRadius = BorderRadius.circular(radius);
+    final finish = AppComponentStyle.of(context);
+    final resolvedRadius = finish.radius(tokens, role, borderRadius);
 
-    Widget content = Padding(
-      padding: padding,
-      child: child,
-    );
+    Widget content = Padding(padding: padding, child: child);
 
     if (onTap != null || onLongPress != null) {
-      content = InkWell(
+      content = AppPressInkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         borderRadius: resolvedRadius,
@@ -49,36 +50,23 @@ class FloatingCard extends StatelessWidget {
 
     return Container(
       margin: margin,
-      decoration: BoxDecoration(
-        color: backgroundColor ?? tokens.cardSurface,
-        gradient: backgroundColor == null ? tokens.surfaceGradient : null,
-        borderRadius: resolvedRadius,
-        border: Border.all(
-          color: borderColor ?? tokens.hairlineBorder,
-          width: tokens.hairlineWidth,
-        ),
-        boxShadow: elevated
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: tokens.shadowColor,
-                  blurRadius: 24,
-                  spreadRadius: -4,
-                  offset: const Offset(0, 10),
-                ),
-                BoxShadow(
-                  color: tokens.shadowColor
-                      .withValues(alpha: tokens.shadowColor.a * 0.6),
-                  blurRadius: 4,
-                  offset: const Offset(0, 1.5),
-                ),
-              ]
-            : null,
+      decoration: finish.decoration(
+        tokens,
+        role,
+        radius: borderRadius,
+        color: backgroundColor,
+        borderColor: borderColor,
+        elevated: elevated,
       ),
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: resolvedRadius,
-        clipBehavior: Clip.antiAlias,
-        child: content,
+      child: finish.adorn(
+        tokens,
+        role,
+        Material(
+          type: MaterialType.transparency,
+          borderRadius: resolvedRadius,
+          clipBehavior: Clip.antiAlias,
+          child: content,
+        ),
       ),
     );
   }

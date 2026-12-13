@@ -128,7 +128,7 @@ class _DictRulesScreenState extends State<DictRulesScreen> {
   }
 
   Future<void> _delete(DictionaryRule rule) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('删除字典规则'),

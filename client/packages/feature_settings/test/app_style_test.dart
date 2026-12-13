@@ -12,7 +12,7 @@ double contrast(Color a, Color b) {
 
 void main() {
   test('existing and unknown style values retain the old reader palette', () {
-    for (final name in [null, 'future']) {
+    for (final name in [null, 'future', 'frostedGlass', 'cinema']) {
       final settings = AppSettings.fromJson({
         if (name != null) 'appStyle': name,
         'themePreset': 'warmPaper',
@@ -25,6 +25,7 @@ void main() {
   });
 
   test('every finish round trips with readable text and a distinct canvas', () {
+    expect(AppStyle.values, hasLength(8));
     final backgrounds = <Color>{};
     const old = AppSettings(themePreset: ThemePreset.warmPaper);
     for (final style in AppStyle.values) {
@@ -102,10 +103,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('柔雾玻璃'), findsNothing);
+      expect(find.text('沉浸影院'), findsNothing);
       if (width == 320) {
         expect(
           tester.getTopLeft(find.text('液态玻璃')).dy,
-          tester.getTopLeft(find.text('柔雾玻璃')).dy,
+          tester.getTopLeft(find.text('Material 设计')).dy,
         );
       }
       for (final style in AppStyle.values) {

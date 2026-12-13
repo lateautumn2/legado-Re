@@ -1,3 +1,5 @@
+import 'package:core_domain/core_domain.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -58,9 +60,11 @@ class MinimalBookCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final radius = this.borderRadius ?? (compact ? 10.0 : 12.0);
-    final borderRadius = BorderRadius.circular(radius);
-    final hasOuterBorder = radius > 0;
+    final finish = AppComponentStyle.of(context);
+    final borderRadius = finish.style == AppStyle.classic
+        ? BorderRadius.circular(this.borderRadius ?? (compact ? 10 : 12))
+        : finish.radius(tokens, AppSurfaceRole.row, this.borderRadius);
+    final hasOuterBorder = this.borderRadius != 0;
     final url = coverUrl?.trim() ?? '';
     final hasNetworkCover =
         url.startsWith('http://') || url.startsWith('https://');
@@ -110,23 +114,35 @@ class MinimalBookCover extends StatelessWidget {
     bool hasOuterBorder,
   ) {
     final paperTint = _pickEditorialTint(context);
-    final spineColor = tokens.inkMuted.withValues(alpha: 0.25);
+    final finish = AppComponentStyle.of(context);
+    final spineColor = tokens.inkMuted.withValues(alpha: .25);
+    final hasSpine = finish.ruled && finish.style != AppStyle.daylight;
+    final surface = finish.decoration(
+      tokens,
+      AppSurfaceRole.card,
+      elevated: false,
+    );
 
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(
-              tokens.cardSurface.withValues(alpha: 0.30),
-              paperTint,
+        gradient:
+            surface.gradient ??
+            LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color.alphaBlend(
+                  tokens.cardSurface.withValues(alpha: 0.30),
+                  paperTint,
+                ),
+                paperTint,
+                Color.alphaBlend(
+                  tokens.accent.withValues(alpha: 0.06),
+                  paperTint,
+                ),
+              ],
+              stops: const [0.0, 0.56, 1.0],
             ),
-            paperTint,
-            Color.alphaBlend(tokens.accent.withValues(alpha: 0.06), paperTint),
-          ],
-          stops: const [0.0, 0.56, 1.0],
-        ),
         borderRadius: borderRadius,
         border: hasOuterBorder
             ? Border.all(
@@ -137,18 +153,21 @@ class MinimalBookCover extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final spineLeft = (constraints.maxWidth * 0.11).clamp(5.0, 12.0);
+          final spineLeft = hasSpine
+              ? (constraints.maxWidth * .11).clamp(5.0, 12.0)
+              : 0.0;
           return Stack(
             children: <Widget>[
-              Positioned(
-                top: 0,
-                bottom: 0,
-                left: spineLeft,
-                child: SizedBox(
-                  width: tokens.hairlineWidth,
-                  child: ColoredBox(color: spineColor),
+              if (hasSpine)
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  left: spineLeft,
+                  child: SizedBox(
+                    width: tokens.hairlineWidth,
+                    child: ColoredBox(color: spineColor),
+                  ),
                 ),
-              ),
               if (!showEditorialText)
                 Center(
                   child: Icon(
@@ -178,7 +197,10 @@ class MinimalBookCover extends StatelessWidget {
                             ),
                             decoration: BoxDecoration(
                               color: tokens.cardSurface.withValues(alpha: 0.78),
-                              borderRadius: BorderRadius.circular(5),
+                              borderRadius: finish.radius(
+                                tokens,
+                                AppSurfaceRole.pill,
+                              ),
                               border: Border.all(
                                 color: tokens.hairlineBorder,
                                 width: tokens.hairlineWidth,
@@ -211,6 +233,7 @@ class MinimalBookCover extends StatelessWidget {
                         style: TextStyle(
                           color: tokens.inkPrimary,
                           fontSize: compact ? 9.5 : 13,
+                          fontFamily: finish.serif ? 'serif' : null,
                           fontWeight: FontWeight.w600,
                           height: 1.22,
                           letterSpacing: -0.1,

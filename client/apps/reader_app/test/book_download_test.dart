@@ -379,7 +379,15 @@ void main() {
           .value,
       1 / 3,
     );
+    expect(find.text('33%'), findsOneWidget);
+    expect(find.text('1 / 3 章'), findsOneWidget);
     await tester.tap(find.text('取消下载'));
+    await tester.pump();
+    expect(find.text('正在取消…'), findsOneWidget);
+    final cancelButton = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, '取消下载'),
+    );
+    expect(cancelButton.onPressed, isNull);
     expect(isCancelled(), isTrue);
     pending.completeError(const BookDownloadCancelled());
     await tester.pumpAndSettle();

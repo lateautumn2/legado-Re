@@ -7,6 +7,9 @@ abstract final class AppMotion {
   static const Duration tab = Duration(milliseconds: 260);
   static const Duration theme = Duration(milliseconds: 310);
   static const Duration menu = Duration(milliseconds: 190);
+  static const Duration pressIn = Duration(milliseconds: 85);
+  static const Duration pressOut = Duration(milliseconds: 150);
+  static const Duration dialog = Duration(milliseconds: 220);
   static const AnimationStyle sheet = AnimationStyle(
     duration: Duration(milliseconds: 310),
     reverseDuration: Duration(milliseconds: 215),
@@ -49,7 +52,7 @@ class _AndroidPageTransitions extends PredictiveBackPageTransitionsBuilder {
     Widget child,
   ) {
     final position = Tween<Offset>(
-      begin: const Offset(1, 0),
+      begin: const Offset(.12, 0),
       end: Offset.zero,
     ).chain(CurveTween(curve: AppMotion.settle)).animate(animation);
     return ValueListenableBuilder<bool>(
@@ -66,10 +69,17 @@ class _AndroidPageTransitions extends PredictiveBackPageTransitionsBuilder {
           dragging ? secondaryAnimation : kAlwaysDismissedAnimation,
           dragging
               ? surface!
-              : SlideTransition(
-                  textDirection: Directionality.of(context),
-                  position: position,
-                  child: surface,
+              : ColoredBox(
+                  color: Theme.of(
+                    context,
+                  ).scaffoldBackgroundColor.withAlpha(255),
+                  child: ClipRect(
+                    child: SlideTransition(
+                      textDirection: Directionality.of(context),
+                      position: position,
+                      child: surface,
+                    ),
+                  ),
                 ),
         );
       },
@@ -110,4 +120,132 @@ class _LiftPageTransitions extends PageTransitionsBuilder {
       ),
     );
   }
+}
+
+/// Presses the visual content, not its hit target. InkWell remains responsible
+/// for gesture arbitration, focus, keyboard activation, and semantics.
+class AppPressInkWell extends StatefulWidget {
+  const AppPressInkWell({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onDoubleTap,
+    this.onLongPress,
+    this.onHover,
+    this.borderRadius,
+    this.customBorder,
+    this.splashColor,
+    this.highlightColor,
+    this.hoverColor,
+    this.focusColor,
+    this.focusNode,
+    this.mouseCursor,
+    this.autofocus = false,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
+  final VoidCallback? onLongPress;
+  final ValueChanged<bool>? onHover;
+  final BorderRadius? borderRadius;
+  final ShapeBorder? customBorder;
+  final Color? splashColor;
+  final Color? highlightColor;
+  final Color? hoverColor;
+  final Color? focusColor;
+  final FocusNode? focusNode;
+  final MouseCursor? mouseCursor;
+  final bool autofocus;
+
+  @override
+  State<AppPressInkWell> createState() => _AppPressInkWellState();
+}
+
+class _AppPressInkWellState extends State<AppPressInkWell> {
+  bool _pressed = false;
+
+  bool get _enabled =>
+      widget.onTap != null ||
+      widget.onDoubleTap != null ||
+      widget.onLongPress != null;
+
+  @override
+  void didUpdateWidget(covariant AppPressInkWell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_enabled) _pressed = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = AppMotion.reduced(context);
+    return InkWell(
+      onTap: widget.onTap,
+      onDoubleTap: widget.onDoubleTap,
+      onLongPress: widget.onLongPress,
+      onHover: widget.onHover,
+      borderRadius: widget.borderRadius,
+      customBorder: widget.customBorder,
+      splashColor: widget.splashColor,
+      highlightColor: widget.highlightColor,
+      hoverColor: widget.hoverColor,
+      focusColor: widget.focusColor,
+      splashFactory: reduced ? NoSplash.splashFactory : null,
+      focusNode: widget.focusNode,
+      mouseCursor: widget.mouseCursor,
+      autofocus: widget.autofocus,
+      onHighlightChanged: (pressed) {
+        // InkWell may emit false synchronously while it rebuilds disabled.
+        if (_enabled && _pressed != pressed && mounted) {
+          setState(() => _pressed = pressed);
+        }
+      },
+      child: AnimatedScale(
+        scale: _pressed && _enabled && !reduced ? .965 : 1,
+        duration: reduced
+            ? Duration.zero
+            : (_pressed ? AppMotion.pressIn : AppMotion.pressOut),
+        curve: AppMotion.settle,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// A shared modal entrance. Keep the standard dialog route for focus trapping,
+/// safe areas, keyboard traversal, and explicit navigation results.
+Future<T?> showAppDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  bool useRootNavigator = true,
+}) {
+  final reduced = AppMotion.reduced(context);
+  return showDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    useRootNavigator: useRootNavigator,
+    animationStyle: reduced
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: AppMotion.dialog,
+            curve: AppMotion.settle,
+            reverseCurve: Curves.easeIn,
+          ),
+    builder: (context) {
+      final child = builder(context);
+      final animation = ModalRoute.of(context)?.animation;
+      if (animation == null || reduced) return child;
+      final progress = animation.drive(CurveTween(curve: AppMotion.settle));
+      return ScaleTransition(
+        scale: progress.drive(Tween<double>(begin: .94, end: 1)),
+        child: SlideTransition(
+          position: progress.drive(
+            Tween<Offset>(begin: const Offset(0, .035), end: Offset.zero),
+          ),
+          child: child,
+        ),
+      );
+    },
+  );
 }

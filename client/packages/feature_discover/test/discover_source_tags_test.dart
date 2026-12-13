@@ -46,7 +46,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('切换发现书源 (2)'), findsOneWidget);
 
-    Finder row(String name) => find.widgetWithText(MinimalSettingRow, name);
+    Finder row(String name) => find.widgetWithText(AppChoiceRow, name);
     Finder badge(String name, String label) => find.descendant(
       of: row(name),
       matching: find.widgetWithText(MinimalPill, label),

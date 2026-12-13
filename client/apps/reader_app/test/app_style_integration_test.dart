@@ -87,13 +87,13 @@ void main() {
       final initialBackground = Theme.of(
         tester.element(themeScreen),
       ).scaffoldBackgroundColor;
-      final cinema = find.text('沉浸影院');
-      await tester.ensureVisible(cinema);
-      await tester.tap(cinema);
+      final glass = find.text('液态玻璃');
+      await tester.ensureVisible(glass);
+      await tester.tap(glass);
       await tester.pumpAndSettle();
 
       final selected = await settingsRepository.load();
-      expect(selected.appStyle, AppStyle.cinema);
+      expect(selected.appStyle, AppStyle.liquidGlass);
       expect(selected.themePreset, ThemePreset.warmPaper);
       final active = Theme.of(tester.element(themeScreen));
       expect(active.brightness, Brightness.dark);

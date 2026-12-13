@@ -1,4 +1,5 @@
 import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,79 +24,91 @@ Future<T?> showFloatingSheet<T>({
     barrierColor: Colors.black.withValues(alpha: 0.28),
     builder: (sheetContext) {
       final tokens = sheetContext.tokens;
+      final finish = AppComponentStyle.of(sheetContext);
       final bottomInset = MediaQuery.viewInsetsOf(sheetContext).bottom;
 
       return SafeArea(
         child: Padding(
-          padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + bottomInset),
+          padding: EdgeInsets.fromLTRB(
+            finish.sheetInset,
+            12,
+            finish.sheetInset,
+            12 + bottomInset,
+          ),
           child: Center(
             heightFactor: 1.0,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
-              child: Material(
-                color: tokens.cardSurface,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(tokens.radiusCard + 4),
-                  side: BorderSide(
-                    color: tokens.hairlineBorder,
-                    width: tokens.hairlineWidth,
+              child: DecoratedBox(
+                decoration: finish.decoration(tokens, AppSurfaceRole.sheet),
+                child: Material(
+                  type: MaterialType.transparency,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: finish.radius(tokens, AppSurfaceRole.sheet),
                   ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    const SizedBox(height: 10),
-                    Center(
-                      child: Container(
-                        width: 34,
-                        height: 3.5,
-                        decoration: BoxDecoration(
-                          color: tokens.hairlineBorder,
-                          borderRadius: BorderRadius.circular(99),
+                  clipBehavior: Clip.antiAlias,
+                  child: finish.adorn(
+                    tokens,
+                    AppSurfaceRole.sheet,
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        const SizedBox(height: 10),
+                        Center(
+                          child: Container(
+                            width: finish.ruled ? 30 : 42,
+                            height: finish.ruled ? 2 : 4,
+                            decoration: BoxDecoration(
+                              color: finish.ruled
+                                  ? tokens.hairlineBorder
+                                  : tokens.accent.withValues(alpha: .5),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    if (hasTitle) ...<Widget>[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 14, 10),
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                resolvedTitle,
-                                style: TextStyle(
-                                  color: tokens.inkPrimary,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
+                        if (hasTitle) ...<Widget>[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 12, 14, 10),
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    resolvedTitle,
+                                    style: TextStyle(
+                                      color: tokens.inkPrimary,
+                                      fontSize: 16,
+                                      fontFamily: finish.serif ? 'serif' : null,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                IconButton(
+                                  onPressed: () =>
+                                      Navigator.of(sheetContext).pop(),
+                                  icon: Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                    color: tokens.inkMuted,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              onPressed: () => Navigator.of(sheetContext).pop(),
-                              icon: Icon(
-                                Icons.close_rounded,
-                                size: 18,
-                                color: tokens.inkMuted,
-                              ),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          ],
+                          ),
+                          const HairlineDivider(),
+                        ],
+                        Flexible(
+                          child: SingleChildScrollView(
+                            padding:
+                                contentPadding ??
+                                const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                            child: builder(sheetContext),
+                          ),
                         ),
-                      ),
-                      const HairlineDivider(),
-                    ],
-                    Flexible(
-                      child: SingleChildScrollView(
-                        padding:
-                            contentPadding ??
-                            const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                        child: builder(sheetContext),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),

@@ -1,4 +1,5 @@
 import 'package:design_system/src/components/hairline_divider.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,22 +14,6 @@ class AdaptiveNavItem {
   final String label;
   final IconData icon;
   final IconData selectedIcon;
-}
-
-List<BoxShadow> _floatingDockShadows(AppTokens tokens) {
-  return <BoxShadow>[
-    BoxShadow(
-      color: tokens.shadowColor,
-      blurRadius: 28,
-      spreadRadius: -4,
-      offset: const Offset(0, 12),
-    ),
-    BoxShadow(
-      color: tokens.shadowColor.withValues(alpha: tokens.shadowColor.a * 0.6),
-      blurRadius: 6,
-      offset: const Offset(0, 2),
-    ),
-  ];
 }
 
 /// A single moving selection surface, not two fading highlights. Implicit
@@ -51,9 +36,8 @@ class _NavigationLane extends StatelessWidget {
     if (items.isEmpty) return const SizedBox.shrink();
     final tokens = context.tokens;
     final duration = AppMotion.reduced(context) ? Duration.zero : AppMotion.tab;
-    final radius = BorderRadius.circular(
-      vertical ? tokens.radiusPill : tokens.radiusDock - 6,
-    );
+    final finish = AppComponentStyle.of(context);
+    final radius = finish.radius(tokens, AppSurfaceRole.pill);
     final alignment = items.length == 1
         ? 0.0
         : 2 * currentIndex / (items.length - 1) - 1;
@@ -73,14 +57,7 @@ class _NavigationLane extends StatelessWidget {
                 child: Container(
                   key: const ValueKey('nav-indicator'),
                   margin: EdgeInsets.symmetric(vertical: vertical ? 4 : 0),
-                  decoration: BoxDecoration(
-                    color: tokens.accentSoft,
-                    borderRadius: radius,
-                    border: Border.all(
-                      color: tokens.accent.withValues(alpha: .29),
-                      width: tokens.hairlineWidth,
-                    ),
-                  ),
+                  decoration: finish.tabDecoration(tokens),
                 ),
               ),
             ),
@@ -96,7 +73,7 @@ class _NavigationLane extends StatelessWidget {
             final button = Semantics(
               selected: selected,
               button: true,
-              child: InkWell(
+              child: AppPressInkWell(
                 onTap: () => onSelect(index),
                 borderRadius: radius,
                 child: Padding(
@@ -163,29 +140,33 @@ class FloatingBottomDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
 
+    final finish = AppComponentStyle.of(context);
     return Container(
       margin: embedded
           ? EdgeInsets.zero
           : const EdgeInsets.fromLTRB(22, 0, 22, 14),
-      padding: EdgeInsets.symmetric(horizontal: embedded ? 4 : 6, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.cardSurface,
-        gradient: tokens.surfaceGradient,
-        borderRadius: BorderRadius.circular(tokens.radiusDock),
-        border: Border.all(
-          color: tokens.hairlineBorder,
-          width: tokens.hairlineWidth,
-        ),
-        boxShadow: _floatingDockShadows(tokens),
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: embedded ? double.infinity : items.length * 84.0,
-        ),
-        child: _NavigationLane(
-          items: items,
-          currentIndex: currentIndex,
-          onSelect: onSelect,
+      decoration: finish.decoration(tokens, AppSurfaceRole.nav),
+      child: finish.adorn(
+        tokens,
+        AppSurfaceRole.nav,
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: embedded ? 4 : 6,
+            vertical: 6,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: embedded ? double.infinity : items.length * 84.0,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: _NavigationLane(
+                items: items,
+                currentIndex: currentIndex,
+                onSelect: onSelect,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -207,31 +188,28 @@ class _FloatingSearchOrb extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
 
+    final finish = AppComponentStyle.of(context);
+    final radius = finish.radius(tokens, AppSurfaceRole.nav);
     return Tooltip(
       message: tooltip,
       child: Container(
         width: 54,
         height: 54,
-        decoration: BoxDecoration(
-          color: tokens.cardSurface,
-          gradient: tokens.surfaceGradient,
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: tokens.hairlineBorder,
-            width: tokens.hairlineWidth,
-          ),
-          boxShadow: _floatingDockShadows(tokens),
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: Icon(
-              Icons.search_rounded,
-              size: 22,
-              color: tokens.inkPrimary,
+        decoration: finish.decoration(tokens, AppSurfaceRole.nav),
+        child: finish.adorn(
+          tokens,
+          AppSurfaceRole.nav,
+          Material(
+            type: MaterialType.transparency,
+            child: AppPressInkWell(
+              borderRadius: radius,
+              onTap: onTap,
+              onLongPress: onLongPress,
+              child: Icon(
+                Icons.search_rounded,
+                size: 22,
+                color: tokens.inkPrimary,
+              ),
             ),
           ),
         ),
@@ -264,91 +242,75 @@ class FloatingSideRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
 
+    final finish = AppComponentStyle.of(context);
     return Container(
       width: 78,
       margin: const EdgeInsets.fromLTRB(16, 16, 8, 16),
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-      decoration: BoxDecoration(
-        color: tokens.cardSurface,
-        gradient: tokens.surfaceGradient,
-        borderRadius: BorderRadius.circular(tokens.radiusCard + 4),
-        border: Border.all(
-          color: tokens.hairlineBorder,
-          width: tokens.hairlineWidth,
-        ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: tokens.shadowColor,
-            blurRadius: 24,
-            spreadRadius: -4,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        children: <Widget>[
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: tokens.accentSoft,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: tokens.accent.withValues(alpha: 0.3),
-                width: tokens.hairlineWidth,
-              ),
-            ),
-            child: Icon(
-              Icons.menu_book_outlined,
-              size: 19,
-              color: tokens.accent,
-            ),
-          ),
-          if (onSearchTap != null) ...<Widget>[
-            const SizedBox(height: 12),
-            Tooltip(
-              message: searchTooltip,
-              child: InkWell(
-                onTap: onSearchTap,
-                onLongPress: onSearchLongPress,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  decoration: BoxDecoration(
-                    color: tokens.cardSurfaceSubtle,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: tokens.hairlineBorder,
-                      width: tokens.hairlineWidth,
-                    ),
-                  ),
+      decoration: finish.decoration(tokens, AppSurfaceRole.nav),
+      child: finish.adorn(
+        tokens,
+        AppSurfaceRole.nav,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              children: <Widget>[
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: finish.tabDecoration(tokens),
                   child: Icon(
-                    Icons.search_rounded,
+                    Icons.menu_book_outlined,
                     size: 19,
-                    color: tokens.inkPrimary,
+                    color: tokens.accent,
                   ),
                 ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          Expanded(
-            child: SingleChildScrollView(
-              child: _NavigationLane(
-                items: items,
-                currentIndex: currentIndex,
-                onSelect: onSelect,
-                vertical: true,
-              ),
+                if (onSearchTap != null) ...<Widget>[
+                  const SizedBox(height: 12),
+                  Tooltip(
+                    message: searchTooltip,
+                    child: AppPressInkWell(
+                      onTap: onSearchTap,
+                      onLongPress: onSearchLongPress,
+                      borderRadius: finish.radius(tokens, AppSurfaceRole.pill),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: finish.decoration(
+                          tokens,
+                          AppSurfaceRole.pill,
+                          elevated: false,
+                        ),
+                        child: Icon(
+                          Icons.search_rounded,
+                          size: 19,
+                          color: tokens.inkPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: _NavigationLane(
+                      items: items,
+                      currentIndex: currentIndex,
+                      onSelect: onSelect,
+                      vertical: true,
+                    ),
+                  ),
+                ),
+                if (footer != null) ...<Widget>[
+                  const HairlineDivider(indent: 8, endIndent: 8),
+                  const SizedBox(height: 10),
+                  footer!,
+                ],
+              ],
             ),
           ),
-          if (footer != null) ...<Widget>[
-            const HairlineDivider(indent: 8, endIndent: 8),
-            const SizedBox(height: 10),
-            footer!,
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -453,7 +415,10 @@ class _AdaptiveBranchTransitionState extends State<AdaptiveBranchTransition>
                 position: active
                     ? slide
                     : const AlwaysStoppedAnimation(Offset.zero),
-                child: widget.branches[index],
+                child: FadeTransition(
+                  opacity: active ? _progress : kAlwaysCompleteAnimation,
+                  child: widget.branches[index],
+                ),
               ),
             ),
           ),

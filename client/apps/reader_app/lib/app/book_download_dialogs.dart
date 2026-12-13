@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:design_system/design_system.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,51 +23,64 @@ Future<bool> confirmBookDownloadDirectory(
   WidgetRef ref,
 ) async {
   if (ref.read(bookFileStorageProvider).customPath != null) return true;
-  final choice = await showDialog<_DestinationAction>(
+  final choice = await showAppDialog<_DestinationAction>(
     context: context,
     builder: (dialogContext) {
       void choose(_DestinationAction? action) =>
           Navigator.of(dialogContext).pop(action);
-      final buttonStyle = TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
+      const buttonPadding = EdgeInsets.symmetric(horizontal: 6);
+      final textStyle = TextButton.styleFrom(padding: buttonPadding);
+      Widget cancel() => TextButton(
+        style: textStyle,
+        onPressed: () => choose(null),
+        child: const Text('取消'),
       );
+      Widget useDefault() => TextButton(
+        style: textStyle,
+        onPressed: () => choose(_DestinationAction.useDefault),
+        child: const Text('用默认目录'),
+      );
+      Widget chooseFolder() => FilledButton(
+        style: FilledButton.styleFrom(padding: buttonPadding),
+        onPressed: () => choose(_DestinationAction.choose),
+        child: const Text('选择目录'),
+      );
+
+      final availableWidth = MediaQuery.sizeOf(dialogContext).width - 128;
+      final scaledLabel = MediaQuery.textScalerOf(dialogContext).scale(14);
+      final stackActions = availableWidth < scaledLabel * 14;
       return AlertDialog(
-        title: const Text('选择书籍存储目录'),
+        scrollable: true,
+        title: const _DownloadDialogHeading(
+          title: '选择书籍存储目录',
+          icon: Icons.folder_open_outlined,
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('建议选择可写的公共目录，下载后更容易在文件管理器里找到。也可以继续使用默认目录。'),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: TextButton(
-                    style: buttonStyle,
-                    onPressed: () => choose(null),
-                    child: const Text('取消'),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: TextButton(
-                    style: buttonStyle,
-                    onPressed: () => choose(_DestinationAction.useDefault),
-                    child: const Text('用默认目录'),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                    ),
-                    onPressed: () => choose(_DestinationAction.choose),
-                    child: const Text('选择目录'),
-                  ),
-                ),
-              ],
+            Text(
+              '建议选择公共目录，方便在文件管理器中找到下载的书籍。也可以继续用默认目录。',
+              style: Theme.of(dialogContext).textTheme.bodyMedium,
             ),
+            const SizedBox(height: 18),
+            if (stackActions)
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                spacing: 6,
+                overflowSpacing: 6,
+                children: [cancel(), useDefault(), chooseFolder()],
+              )
+            else
+              Row(
+                children: [
+                  Expanded(flex: 2, child: cancel()),
+                  const SizedBox(width: 4),
+                  Expanded(flex: 4, child: useDefault()),
+                  const SizedBox(width: 4),
+                  Expanded(flex: 4, child: chooseFolder()),
+                ],
+              ),
           ],
         ),
       );
@@ -109,7 +123,7 @@ Future<void> showWholeBookDownload(
   BuildContext context, {
   required WholeBookDownload download,
 }) async {
-  final result = await showDialog<({String? path, String? error})>(
+  final result = await showAppDialog<({String? path, String? error})>(
     context: context,
     barrierDismissible: false,
     builder: (_) => _WholeBookDownloadDialog(download: download),
@@ -162,31 +176,58 @@ class _WholeBookDownloadDialogState extends State<_WholeBookDownloadDialog> {
   @override
   Widget build(BuildContext context) {
     final progress = _progress;
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final fraction = progress == null || progress.total <= 0
+        ? null
+        : (progress.completed / progress.total).clamp(0.0, 1.0);
+    final status = _cancelled
+        ? '正在取消…'
+        : progress == null
+        ? '正在准备目录…'
+        : '${progress.completed} / ${progress.total} 章';
+
     return PopScope(
       canPop: false,
       child: AlertDialog(
-        title: const Text('全文下载'),
+        scrollable: true,
+        title: const _DownloadDialogHeading(
+          title: '全文下载',
+          icon: Icons.download_rounded,
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              _cancelled
-                  ? '正在取消…'
-                  : progress == null
-                  ? '正在准备目录…'
-                  : '${progress.completed} / ${progress.total} 章',
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: _cancelled,
+                    child: Text(status, style: text.bodyMedium),
+                  ),
+                ),
+                if (fraction != null) ...[
+                  const SizedBox(width: 12),
+                  Text(
+                    '${(fraction * 100).round()}%',
+                    style: text.labelLarge?.copyWith(color: colors.primary),
+                    textAlign: TextAlign.end,
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 12),
             LinearProgressIndicator(
-              value: progress == null
-                  ? null
-                  : progress.completed / progress.total,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(8),
+              value: fraction,
+              semanticsLabel: '下载进度',
             ),
           ],
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: _cancelled
                 ? null
                 : () => setState(() => _cancelled = true),
@@ -194,6 +235,42 @@ class _WholeBookDownloadDialogState extends State<_WholeBookDownloadDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _DownloadDialogHeading extends StatelessWidget {
+  const _DownloadDialogHeading({required this.title, required this.icon});
+
+  final String title;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final tokens = context.tokens;
+    final finish = AppComponentStyle.of(context);
+    return Row(
+      children: [
+        DecoratedBox(
+          decoration: finish.decoration(
+            tokens,
+            AppSurfaceRole.pill,
+            elevated: false,
+            selected: true,
+          ),
+          child: finish.adorn(
+            tokens,
+            AppSurfaceRole.pill,
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Icon(icon, size: 20, color: colors.onPrimaryContainer),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(child: Text(title)),
+      ],
     );
   }
 }

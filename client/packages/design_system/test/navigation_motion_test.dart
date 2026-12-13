@@ -7,6 +7,127 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   for (final reducedMotion in [false, true]) {
+    testWidgets('press gives reversible feedback (reduced=$reducedMotion)', (
+      tester,
+    ) async {
+      var hits = 0;
+      var enabled = true;
+      late StateSetter update;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(reduceMotion: reducedMotion),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                update = setState;
+                return AppPressInkWell(
+                  onTap: enabled ? () => hits++ : null,
+                  child: const SizedBox(width: 120, height: 48),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      final press = find.byType(AppPressInkWell);
+      final scale = find.byType(AnimatedScale);
+      final boxBefore = tester.getRect(press);
+      final gesture = await tester.startGesture(boxBefore.center);
+      await tester.pump(const Duration(milliseconds: 130));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(
+        tester.widget<AnimatedScale>(scale).scale,
+        reducedMotion ? 1 : .965,
+      );
+      expect(tester.getRect(press), boxBefore);
+      update(() => enabled = false);
+      await tester.pump();
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedScale>(scale).scale, 1);
+      expect(tester.takeException(), isNull);
+      expect(hits, 0);
+
+      update(() => enabled = true);
+      await tester.pump();
+      await tester.tapAt(boxBefore.center);
+      await tester.pumpAndSettle();
+      expect(hits, 1);
+      expect(tester.widget<AnimatedScale>(scale).scale, 1);
+    });
+
+    testWidgets(
+      'shared dialogs lift or show immediately (reduced=$reducedMotion)',
+      (tester) async {
+        Object? returned;
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(reduceMotion: reducedMotion),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    returned = await showAppDialog<String>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('Shared dialog'),
+                        actions: [
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.of(context).pop('closed'),
+                            child: const Text('Close'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        final title = find.text('Shared dialog');
+        final route = ModalRoute.of(tester.element(title))!;
+        expect(
+          route.transitionDuration,
+          reducedMotion ? Duration.zero : AppMotion.dialog,
+        );
+        final scale = find.ancestor(
+          of: title,
+          matching: find.byType(ScaleTransition),
+        );
+        if (reducedMotion) {
+          expect(scale, findsNothing);
+        } else {
+          expect(
+            tester.widget<ScaleTransition>(scale).scale.value,
+            closeTo(.94, .001),
+          );
+          await tester.pump(const Duration(milliseconds: 40));
+          expect(
+            tester.widget<ScaleTransition>(scale).scale.value,
+            inExclusiveRange(.94, 1),
+          );
+        }
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+        expect(title, findsNothing);
+        expect(returned, 'closed');
+      },
+    );
     testWidgets('branch transitions preserve state (reduced=$reducedMotion)', (
       tester,
     ) async {
@@ -259,7 +380,10 @@ void main() {
       final menu = find.text('Menu item');
       final scaleFinder = find.ancestor(
         of: menu,
-        matching: find.byType(ScaleTransition),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is ScaleTransition && widget.alignment != Alignment.center,
+        ),
       );
       final scale = tester.widget<ScaleTransition>(scaleFinder).scale;
       expect(scale.value, reducedMotion ? 1 : closeTo(0.96, 0.0001));

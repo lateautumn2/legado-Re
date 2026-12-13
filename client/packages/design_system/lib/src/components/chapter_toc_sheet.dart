@@ -6,6 +6,7 @@ import 'package:design_system/src/components/floating_card.dart';
 import 'package:design_system/src/components/floating_sheet.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/components/minimal_flat_tab.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -321,7 +322,7 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
                     message: '关闭',
                     child: Material(
                       color: Colors.transparent,
-                      child: InkWell(
+                      child: AppPressInkWell(
                         onTap: () => Navigator.of(context).pop(),
                         borderRadius: BorderRadius.circular(10),
                         splashColor: tokens.accentSoft,
@@ -627,7 +628,7 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
                                               ),
                                             ),
                                           ),
-                                          InkWell(
+                                          AppPressInkWell(
                                             onTap: () {
                                               Navigator.of(context).pop();
                                               unawaited(
@@ -652,7 +653,7 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
                                               ),
                                             ),
                                           ),
-                                          InkWell(
+                                          AppPressInkWell(
                                             onTap: () {
                                               widget.onDeleteHighlight?.call(
                                                 hl.id,
@@ -716,7 +717,7 @@ class _TocSubbarAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return InkWell(
+    return AppPressInkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(7),
       splashColor: tokens.accentSoft,
@@ -762,7 +763,7 @@ class _TocChapterRow extends StatelessWidget {
     final tokens = context.tokens;
     return Material(
       color: active ? tokens.accentSoft : Colors.transparent,
-      child: InkWell(
+      child: AppPressInkWell(
         onTap: onTap,
         splashColor: tokens.accentSoft,
         highlightColor: tokens.accentSoft.withValues(alpha: 0.45),

@@ -1,4 +1,6 @@
-﻿import 'package:design_system/src/tokens/app_tokens.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
+import 'package:design_system/src/theme/app_motion.dart';
+import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
 class MinimalPill extends StatelessWidget {
@@ -20,8 +22,8 @@ class MinimalPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final bgColor = selected ? tokens.accentSoft : tokens.cardSurface;
-    final borderColor = selected ? tokens.accent : tokens.hairlineBorder;
+    final finish = AppComponentStyle.of(context);
+
     final textColor = selected ? tokens.accent : tokens.inkSecondary;
 
     final inner = Padding(
@@ -29,8 +31,8 @@ class MinimalPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (icon != null) ...<Widget>[
-            Icon(icon, size: 15, color: textColor),
+          if (icon != null || (selected && !finish.ruled)) ...<Widget>[
+            Icon(icon ?? finish.optionMarker, size: 15, color: textColor),
             const SizedBox(width: 6),
           ],
           Flexible(
@@ -50,25 +52,23 @@ class MinimalPill extends StatelessWidget {
       ),
     );
 
-    final radius = BorderRadius.circular(tokens.radiusPill);
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: radius,
-        border: Border.all(
-          color: borderColor,
-          width: tokens.hairlineWidth,
-        ),
+    final radius = finish.radius(tokens, AppSurfaceRole.pill);
+    return AnimatedContainer(
+      duration: AppMotion.reduced(context) ? Duration.zero : AppMotion.tab,
+      decoration: finish.decoration(
+        tokens,
+        AppSurfaceRole.pill,
+        selected: selected,
+        elevated: false,
       ),
       child: onTap == null
-          ? inner
+          ? finish.adorn(tokens, AppSurfaceRole.pill, inner)
           : Material(
               color: Colors.transparent,
-              child: InkWell(
+              child: AppPressInkWell(
                 onTap: onTap,
                 borderRadius: radius,
-                child: inner,
+                child: finish.adorn(tokens, AppSurfaceRole.pill, inner),
               ),
             ),
     );

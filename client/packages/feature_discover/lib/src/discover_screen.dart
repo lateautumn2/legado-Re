@@ -808,13 +808,15 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         context: context,
         title: '切换发现书源 (${sources.length})',
         builder: (sheetContext) {
-          final tokens = sheetContext.tokens;
+          final finish = AppComponentStyle.of(sheetContext);
           return ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 380),
             child: ListView.separated(
               shrinkWrap: true,
               itemCount: sources.length,
-              separatorBuilder: (_, _) => const HairlineDivider(),
+              separatorBuilder: (_, _) => finish.ruled
+                  ? const HairlineDivider()
+                  : const SizedBox(height: 2),
               itemBuilder: (context, index) {
                 final item = sources[index];
                 final isSelected = selected?.url == item.url;
@@ -823,27 +825,19 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     : item.hasJsExplore
                     ? 'JS 脚本发现'
                     : item.url;
-                return MinimalSettingRow(
-                  title: item.name,
+                return AppChoiceRow(
+                  label: item.name,
+                  selected: isSelected,
                   subtitle: [
                     if (item.group.trim().isNotEmpty) item.group.trim(),
                     detail,
                   ].join(' · '),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      MinimalPill(
-                        label: item.isQysg ? '轻悦时光' : '阅读',
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2.5,
-                        ),
-                      ),
-                      if (isSelected) ...[
-                        const SizedBox(width: 8),
-                        Icon(Icons.check_rounded, size: 18, color: tokens.accent),
-                      ],
-                    ],
+                  trailing: MinimalPill(
+                    label: item.isQysg ? '轻悦时光' : '阅读',
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2.5,
+                    ),
                   ),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
@@ -905,7 +899,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   Expanded(
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: InkWell(
+                      child: AppPressInkWell(
                         onTap: sources.isEmpty ? null : _showSourcePicker,
                         borderRadius: BorderRadius.circular(10),
                         child: Padding(

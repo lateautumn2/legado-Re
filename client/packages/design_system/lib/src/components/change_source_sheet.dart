@@ -5,6 +5,7 @@ import 'package:design_system/src/components/floating_sheet.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/components/minimal_flat_tab.dart';
 import 'package:design_system/src/components/minimal_pill.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -55,7 +56,7 @@ class _ChangeSourceSheetState extends State<_ChangeSourceSheet> {
 
   Future<void> _choose(BookSourceCandidate candidate) async {
     if (_active != ChangeSourceMatch.exact) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showAppDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('确认换源'),

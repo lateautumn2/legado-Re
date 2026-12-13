@@ -1,3 +1,5 @@
+import 'package:design_system/src/theme/app_component_style.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,23 +23,25 @@ class MinimalSettingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
 
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 11),
+    final finish = AppComponentStyle.of(context);
+    final row = Container(
+      constraints: BoxConstraints(minHeight: finish.rowHeight),
+      padding: EdgeInsets.symmetric(vertical: 7, horizontal: finish.rowGutter),
+      decoration: finish.rowGutter == 0 || finish.ruled
+          ? null
+          : finish.decoration(tokens, AppSurfaceRole.row, elevated: false),
       child: Row(
         children: <Widget>[
           if (icon != null) ...<Widget>[
             Container(
               width: 32,
               height: 32,
-              decoration: BoxDecoration(
-                color: tokens.cardSurfaceSubtle,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: tokens.hairlineBorder,
-                  width: tokens.hairlineWidth,
-                ),
+              decoration: finish.decoration(
+                tokens,
+                AppSurfaceRole.pill,
+                elevated: false,
               ),
-              child: Icon(icon, size: 16, color: tokens.inkSecondary),
+              child: Icon(icon, size: 16, color: tokens.accent),
             ),
             const SizedBox(width: 12),
           ],
@@ -50,6 +54,7 @@ class MinimalSettingRow extends StatelessWidget {
                   style: TextStyle(
                     color: tokens.inkPrimary,
                     fontSize: 14,
+                    fontFamily: finish.serif ? 'serif' : null,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -57,10 +62,7 @@ class MinimalSettingRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     subtitle!,
-                    style: TextStyle(
-                      color: tokens.inkMuted,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: tokens.inkMuted, fontSize: 12),
                   ),
                 ],
               ],
@@ -70,11 +72,7 @@ class MinimalSettingRow extends StatelessWidget {
             const SizedBox(width: 10),
             trailing!,
           ] else if (onTap != null)
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: tokens.inkMuted,
-            ),
+            Icon(finish.disclosureIcon, size: 18, color: tokens.inkMuted),
         ],
       ),
     );
@@ -83,9 +81,9 @@ class MinimalSettingRow extends StatelessWidget {
       return row;
     }
 
-    return InkWell(
+    return AppPressInkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: finish.radius(tokens, AppSurfaceRole.row),
       child: row,
     );
   }

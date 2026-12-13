@@ -1,4 +1,5 @@
 import 'package:design_system/src/components/floating_card.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,11 +36,11 @@ class FloatingInput extends StatelessWidget {
     final multiline = maxLines > 1;
     final input = FloatingCard(
       elevated: false,
-      backgroundColor: tokens.cardSurfaceSubtle,
+      role: AppSurfaceRole.input,
       padding: multiline
           ? const EdgeInsets.all(12)
           : const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      borderRadius: multiline ? 14 : 12,
+
       child: TextFormField(
         controller: controller,
         initialValue: initialValue,

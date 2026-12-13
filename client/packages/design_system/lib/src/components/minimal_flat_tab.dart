@@ -1,3 +1,5 @@
+import 'package:design_system/src/theme/app_component_style.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,12 +24,14 @@ class MinimalFlatTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final finish = AppComponentStyle.of(context);
+    final duration = AppMotion.reduced(context) ? Duration.zero : AppMotion.tab;
     return Semantics(
       selected: selected,
       button: true,
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
+        child: AppPressInkWell(
           onTap: onTap,
           splashColor: tokens.accentSoft,
           highlightColor: tokens.accentSoft.withValues(alpha: 0.45),
@@ -36,6 +40,22 @@ class MinimalFlatTab extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
+                if (!finish.ruled)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        duration: duration,
+                        opacity: selected ? 1 : 0,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(
+                            vertical: 6,
+                            horizontal: 2,
+                          ),
+                          decoration: finish.tabDecoration(tokens),
+                        ),
+                      ),
+                    ),
+                  ),
                 Padding(
                   padding: padding.add(const EdgeInsets.only(bottom: 2)),
                   child: Center(
@@ -84,15 +104,19 @@ class MinimalFlatTab extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (selected && showIndicator)
+                if (showIndicator && finish.ruled)
                   Positioned(
                     bottom: 0,
-                    child: Container(
-                      width: 26,
+                    child: AnimatedContainer(
+                      duration: duration,
+                      width: selected ? 26 : 0,
                       height: 2.5,
                       decoration: BoxDecoration(
                         color: tokens.accent,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: finish.radius(
+                          tokens,
+                          AppSurfaceRole.pill,
+                        ),
                       ),
                     ),
                   ),

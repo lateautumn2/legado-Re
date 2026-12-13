@@ -1,4 +1,5 @@
 import 'package:core_domain/core_domain.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/theme/app_style_palette.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
@@ -62,6 +63,22 @@ class AppTheme {
       platformBrightness: platformBrightness,
     );
     final brightness = isDark ? Brightness.dark : Brightness.light;
+    final finish = AppComponentStyle.forStyle(appStyle);
+    final controlRadius = finish.radius(tokens, AppSurfaceRole.pill);
+    final cardShape = shapeFor(finish, tokens, AppSurfaceRole.card);
+    final sheetShape = shapeFor(finish, tokens, AppSurfaceRole.sheet);
+    final controlShape = RoundedRectangleBorder(borderRadius: controlRadius);
+    final inputShape = OutlineInputBorder(
+      borderRadius: finish.radius(tokens, AppSurfaceRole.input),
+      borderSide: BorderSide(color: tokens.hairlineBorder),
+    );
+    final titleTracking = switch (appStyle) {
+      AppStyle.editorial => 1.2,
+      AppStyle.liquidGlass => .4,
+      AppStyle.daylight => .25,
+      AppStyle.geometric => -.6,
+      _ => 0.0,
+    };
 
     final accentSurface = Color.alphaBlend(
       tokens.accentSoft,
@@ -103,18 +120,53 @@ class AppTheme {
       colorScheme: colorScheme,
       scaffoldBackgroundColor: tokens.canvasBg,
       dividerColor: tokens.hairlineBorder,
-      splashFactory: InkSparkle.splashFactory,
+      // Shader-free feedback is consistent on mobile and desktop renderers.
+      splashFactory: InkRipple.splashFactory,
+      splashColor: tokens.accent.withValues(alpha: .18),
+      highlightColor: tokens.accent.withValues(alpha: .09),
+      hoverColor: tokens.accent.withValues(alpha: .055),
+      focusColor: tokens.accent.withValues(alpha: .12),
       cardTheme: CardThemeData(
         color: tokens.cardSurface,
-        elevation: 0,
+        elevation: appStyle == AppStyle.floating ? 4 : 0,
         surfaceTintColor: Colors.transparent,
+        shape: cardShape,
+      ),
+      listTileTheme: ListTileThemeData(
+        dense: appStyle == AppStyle.geometric || appStyle == AppStyle.daylight,
+        minTileHeight: finish.rowHeight,
+        contentPadding: EdgeInsets.symmetric(horizontal: 12 + finish.rowGutter),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(tokens.radiusCard),
-          side: BorderSide(
-            color: tokens.hairlineBorder,
-            width: tokens.hairlineWidth,
-          ),
+          borderRadius: finish.radius(tokens, AppSurfaceRole.row),
         ),
+        selectedTileColor: accentSurface,
+        selectedColor: tokens.accent,
+        tileColor: finish.ruled ? null : tokens.cardSurfaceSubtle,
+        titleTextStyle: TextStyle(
+          fontFamily: headingFont,
+          color: tokens.inkPrimary,
+          fontSize: 14,
+          fontWeight: headingWeight,
+        ),
+        iconColor: tokens.inkSecondary,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        shape: shapeFor(finish, tokens, AppSurfaceRole.menu),
+        color: tokens.cardSurface,
+        surfaceTintColor: Colors.transparent,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: tokens.cardSurface,
+        shape: sheetShape,
+        surfaceTintColor: Colors.transparent,
+      ),
+      chipTheme: ChipThemeData(
+        shape: controlShape,
+        side: BorderSide(color: tokens.hairlineBorder),
+        backgroundColor: tokens.cardSurfaceSubtle,
+        selectedColor: accentSurface,
+        showCheckmark: finish.ruled,
+        padding: EdgeInsets.symmetric(horizontal: finish.optionGap + 3),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
@@ -165,13 +217,34 @@ class AppTheme {
         backgroundColor: tokens.cardSurface,
         surfaceTintColor: Colors.transparent,
         shadowColor: tokens.shadowColor,
-        elevation: 6,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(tokens.radiusCard),
-          side: BorderSide(
-            color: tokens.hairlineBorder,
-            width: tokens.hairlineWidth,
-          ),
+        elevation: appStyle == AppStyle.floating
+            ? 14
+            : finish.ruled
+            ? 0
+            : 6,
+        shape: appStyle == AppStyle.classic ? cardShape : sheetShape,
+        insetPadding: EdgeInsets.symmetric(
+          horizontal: finish.sheetInset + 6,
+          vertical: 20,
+        ),
+        titleTextStyle: TextStyle(
+          color: tokens.inkPrimary,
+          fontFamily: headingFont,
+          fontWeight: headingWeight,
+          fontSize: 20,
+          letterSpacing: titleTracking,
+        ),
+        contentTextStyle: TextStyle(
+          color: tokens.inkSecondary,
+          fontSize: 14,
+          height: 1.45,
+        ),
+        barrierColor: Colors.black.withValues(
+          alpha: appStyle == AppStyle.daylight
+              ? .24
+              : appStyle == AppStyle.floating
+              ? .54
+              : .40,
         ),
       ),
       appBarTheme: AppBarTheme(
@@ -180,7 +253,7 @@ class AppTheme {
           fontFamily: headingFont,
           fontSize: 19,
           fontWeight: headingWeight,
-          letterSpacing: appStyle == AppStyle.editorial ? 1.2 : 0,
+          letterSpacing: titleTracking,
         ),
         backgroundColor: Colors.transparent,
         foregroundColor: tokens.inkPrimary,
@@ -194,30 +267,61 @@ class AppTheme {
         selectionHandleColor: tokens.accent,
       ),
       inputDecorationTheme: InputDecorationThemeData(
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(tokens.radiusPill),
-        ),
+        border: inputShape,
+        enabledBorder:
+            appStyle == AppStyle.daylight || appStyle == AppStyle.editorial
+            ? UnderlineInputBorder(
+                borderSide: BorderSide(color: tokens.hairlineBorder),
+              )
+            : inputShape,
+        focusedBorder:
+            appStyle == AppStyle.daylight || appStyle == AppStyle.editorial
+            ? UnderlineInputBorder(
+                borderSide: BorderSide(color: tokens.accent, width: 2),
+              )
+            : inputShape.copyWith(
+                borderSide: BorderSide(color: tokens.accent, width: 1.5),
+              ),
+        filled: !finish.ruled,
+        fillColor: tokens.cardSurfaceSubtle,
         hintStyle: TextStyle(color: tokens.inkMuted),
         labelStyle: TextStyle(color: tokens.inkSecondary),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           side: BorderSide(color: tokens.hairlineBorder),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(tokens.radiusPill),
+          shape: controlShape,
+          textStyle: TextStyle(
+            fontFamily: headingFont,
+            fontWeight: headingWeight,
           ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(tokens.radiusPill),
+          shape: controlShape,
+          elevation: appStyle == AppStyle.floating ? 4 : 0,
+          textStyle: TextStyle(
+            fontFamily: headingFont,
+            fontWeight: headingWeight,
           ),
         ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(shape: controlShape),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: tokens.accent,
         linearTrackColor: tokens.hairlineBorder,
+        linearMinHeight: switch (appStyle) {
+          AppStyle.floating || AppStyle.material => 8,
+          AppStyle.editorial || AppStyle.daylight => 3,
+          _ => 5,
+        },
+        borderRadius:
+            appStyle == AppStyle.geometric || appStyle == AppStyle.editorial
+            ? BorderRadius.zero
+            : controlRadius,
       ),
       iconTheme: IconThemeData(color: tokens.inkPrimary, size: 20),
       switchTheme: SwitchThemeData(
@@ -277,7 +381,8 @@ class AppTheme {
         titleSmall: TextStyle(
           color: tokens.inkPrimary,
           fontSize: 14,
-          fontWeight: FontWeight.w500,
+          fontWeight: headingWeight,
+          fontFamily: headingFont,
         ),
         bodyMedium: TextStyle(
           color: tokens.inkSecondary,
@@ -294,6 +399,17 @@ class AppTheme {
       extensions: <ThemeExtension<dynamic>>[tokens],
     );
   }
+
+  static RoundedRectangleBorder shapeFor(
+    AppComponentStyle finish,
+    AppTokens tokens,
+    AppSurfaceRole role,
+  ) => RoundedRectangleBorder(
+    borderRadius: finish.radius(tokens, role),
+    side: finish.style == AppStyle.material
+        ? BorderSide.none
+        : BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth),
+  );
 }
 
 class _InstantPageTransitions extends PageTransitionsBuilder {

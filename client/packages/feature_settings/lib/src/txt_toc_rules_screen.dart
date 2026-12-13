@@ -121,7 +121,7 @@ class _TxtTocRulesScreenState extends State<TxtTocRulesScreen> {
   }
 
   Future<void> _delete(TxtTocRule rule) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('删除规则？'),

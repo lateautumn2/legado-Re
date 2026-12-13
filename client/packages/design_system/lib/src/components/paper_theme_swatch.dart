@@ -1,4 +1,5 @@
 import 'package:core_domain/core_domain.dart';
+import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/theme/app_theme.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,7 +32,7 @@ class PaperThemeSwatch extends StatelessWidget {
         ? AppTokens.inkDark(accentPreset)
         : previewLight;
 
-    return InkWell(
+    return AppPressInkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: AnimatedContainer(

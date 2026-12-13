@@ -1,4 +1,5 @@
 export 'src/components/adaptive_shell.dart';
+export 'src/components/app_choice_row.dart';
 export 'src/components/book_search_result_card.dart';
 export 'src/components/centered_loading.dart';
 export 'src/components/change_source_sheet.dart';
@@ -15,6 +16,7 @@ export 'src/components/minimal_pill.dart';
 export 'src/components/minimal_section_header.dart';
 export 'src/components/minimal_setting_row.dart';
 export 'src/components/paper_theme_swatch.dart';
+export 'src/theme/app_component_style.dart';
 export 'src/theme/app_motion.dart';
 export 'src/theme/app_theme.dart';
 export 'src/theme/reader_frame_painter.dart';
