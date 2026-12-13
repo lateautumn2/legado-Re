@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('long Chinese title fits a narrow thumbnail at 2x text scale', (
+  testWidgets('online book without an image uses cloth at 2x text scale', (
     tester,
   ) async {
     const title = '一部横跨山川海洋与星空的漫长幻想小说';
@@ -24,7 +24,6 @@ void main() {
               width: 42,
               height: 56,
               compact: true,
-              local: true,
             ),
           ),
         ),
@@ -56,7 +55,6 @@ void main() {
                 coverUrl: 'https://example.invalid/cover.png',
                 width: 90,
                 height: 124,
-                local: true,
               ),
             ),
           ),

@@ -1,5 +1,6 @@
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:design_system/src/components/cloth_book_cover.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -125,12 +126,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(MinimalBookCover),
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is Container &&
-                widget.decoration is BoxDecoration &&
-                (widget.decoration as BoxDecoration).gradient is LinearGradient,
-          ),
+          matching: find.byType(ClothBookCover),
         ),
         findsOneWidget,
       );

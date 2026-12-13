@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:reader_app/app/book_cover_cache.dart';
 
 typedef CacheFileStat = ({int count, int bytes});
 
@@ -15,6 +16,7 @@ typedef CacheFileStat = ({int count, int bytes});
 class AppCacheManagement {
   AppCacheManagement({
     required this.chapters,
+    this.bookCovers,
     Future<Directory> Function()? documentsDirectory,
     Future<Directory> Function()? temporaryDirectory,
     Future<void> Function()? clearWebResources,
@@ -34,6 +36,7 @@ class AppCacheManagement {
        _windows = windows ?? Platform.isWindows;
 
   final ChapterRepository chapters;
+  final BookCoverCache? bookCovers;
   final Future<Directory> Function() _documentsDirectory;
   final Future<Directory> Function() _temporaryDirectory;
   final Future<void> Function() _clearWebResources;
@@ -74,15 +77,18 @@ class AppCacheManagement {
   List<CacheCategory> get categories => [
     CacheCategory(
       title: '图片缓存',
-      description: '封面、插图及漫画的内存缓存，原始文件不会删除',
+      description: '书籍封面的磁盘缓存，以及封面、插图和漫画的内存缓存',
       icon: Icons.image_outlined,
-      measure: () async =>
-          formatSize(PaintingBinding.instance.imageCache.currentSizeBytes),
+      measure: () async => formatSize(
+        PaintingBinding.instance.imageCache.currentSizeBytes +
+            (await bookCovers?.sizeBytes() ?? 0),
+      ),
       clear: () async {
         final cache = PaintingBinding.instance.imageCache;
         cache.clear();
         cache.clearLiveImages();
-        return '已清理图片内存缓存';
+        await bookCovers?.clear();
+        return '已清理图片缓存';
       },
     ),
     CacheCategory(

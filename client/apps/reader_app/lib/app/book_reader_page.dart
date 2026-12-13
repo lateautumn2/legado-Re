@@ -31,8 +31,6 @@ class _BookReaderRoute extends PageRoute<void> {
   _BookReaderRoute(BookReaderPage page)
     : super(settings: page, allowSnapshotting: false);
 
-  bool _opened = false;
-
   BookReaderPage get _page => settings as BookReaderPage;
 
   @override
@@ -107,13 +105,8 @@ class _BookReaderRoute extends PageRoute<void> {
       child: child,
       builder: (context, content) {
         final settled = animation.value == 1;
-        if (!offstage && controller?.isCompleted == true) _opened = true;
         final reduced = AppMotion.reduced(context);
-        final frame = settled || reduced
-            ? const _BookFrame.open()
-            : _opened
-            ? _BookFrame.closing(1 - animation.value)
-            : _BookFrame.opening(animation.value);
+        final frame = _BookFrame.at(reduced ? 1 : animation.value);
         return _BookSurface(
           frame: frame,
           interactive: settled || reduced,
@@ -145,46 +138,27 @@ class _BookFrame {
     required this.size,
     required this.hinge,
     required this.backdrop,
-    required this.readerVisible,
+    required this.appearance,
     required this.coverOpacity,
   });
 
-  const _BookFrame.open()
-    : this(
-        size: 1,
-        hinge: 1,
-        backdrop: 0,
-        readerVisible: true,
-        coverOpacity: 0,
-      );
-
-  factory _BookFrame.opening(double t) {
-    final growth = _phase(t, 0, .58);
-    final turn = _phase(t, .58, .94);
+  /// Both scale and hinge follow a single position on the book's path.
+  /// Reversing, including when a gesture is canceled, never changes geometry
+  /// at the same controller value.
+  factory _BookFrame.at(double t) {
+    final motion = Curves.easeInOutSine.transform(t);
+    final fadeIn = Curves.easeOut.transform((t / .15).clamp(0.0, 1.0));
+    final fadeCover = Curves.easeIn.transform(
+      ((t - .78) / .22).clamp(0.0, 1.0),
+    );
     return _BookFrame(
-      size: .85 * growth + .15 * _phase(t, .85, 1),
-      hinge: turn,
-      backdrop: .38 * _phase(t, 0, .33),
-      readerVisible: t >= .58,
-      coverOpacity: _phase(t, 0, .13),
+      size: motion,
+      hinge: motion,
+      backdrop: .32 * 4 * motion * (1 - motion),
+      appearance: fadeIn,
+      coverOpacity: 1 - fadeCover,
     );
   }
-
-  factory _BookFrame.closing(double t) {
-    final shrink = _phase(t, 0, .61);
-    final fold = _phase(t, .61, .93);
-    return _BookFrame(
-      size: 1 - shrink,
-      hinge: 1 - fold,
-      backdrop: .38 * _phase(t, 0, .49) * (1 - _phase(t, .86, 1)),
-      readerVisible: true,
-      coverOpacity: 1 - _phase(t, .91, 1),
-    );
-  }
-
-  static double _phase(double t, double start, double end) => Curves
-      .easeInOutCubic
-      .transform(((t - start) / (end - start)).clamp(0.0, 1.0));
 
   /// Interpolation from a closed, small hardback to the spread-sized page.
   final double size;
@@ -192,7 +166,7 @@ class _BookFrame {
   /// 0 puts the cover on the paper; 1 turns it edge-on around its spine.
   final double hinge;
   final double backdrop;
-  final bool readerVisible;
+  final double appearance;
   final double coverOpacity;
 }
 
@@ -217,17 +191,11 @@ class _BookSurface extends StatelessWidget {
         final size = constraints.biggest;
         const coverAspect = .68;
         final smallHeight = math.min(size.height * .41, size.width * .62);
-        final largeHeight = math.min(
-          size.height * .84,
-          size.width * .86 / coverAspect,
-        );
-        final closedGrowth = (frame.size / .85).clamp(0.0, 1.0);
-        final coverHeight =
-            smallHeight + (largeHeight - smallHeight) * closedGrowth;
+        final smallWidth = smallHeight * coverAspect;
+        final width = smallWidth + (size.width - smallWidth) * frame.size;
+        final height = smallHeight + (size.height - smallHeight) * frame.size;
+        final coverHeight = math.min(height, width / coverAspect);
         final coverWidth = coverHeight * coverAspect;
-        final openGrowth = ((frame.size - .85) / .15).clamp(0.0, 1.0);
-        final width = coverWidth + (size.width - coverWidth) * openGrowth;
-        final height = coverHeight + (size.height - coverHeight) * openGrowth;
         final book = Rect.fromCenter(
           center: size.center(Offset.zero),
           width: width,
@@ -243,8 +211,6 @@ class _BookSurface extends StatelessWidget {
         final scale = size.width > 0 && size.height > 0
             ? math.max(width / size.width, height / size.height)
             : 1.0;
-        final paperVisible =
-            frame.readerVisible && (frame.hinge > 0 || frame.coverOpacity > 0);
         return AbsorbPointer(
           absorbing: !interactive,
           child: Stack(
@@ -254,74 +220,77 @@ class _BookSurface extends StatelessWidget {
                 ColoredBox(
                   color: palette.scrim.withValues(alpha: frame.backdrop),
                 ),
-              if (!interactive && (paperVisible || frame.coverOpacity > 0))
-                Positioned.fromRect(
-                  rect: book,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.all(radius),
-                      boxShadow: [
-                        BoxShadow(
-                          color: palette.shadow.withValues(
-                            alpha: .34 * frame.coverOpacity,
+              Opacity(
+                key: const ValueKey('reader-book'),
+                opacity: frame.appearance,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (!interactive)
+                      Positioned.fromRect(
+                        rect: book,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.all(radius),
+                            boxShadow: [
+                              BoxShadow(
+                                color: palette.shadow.withValues(
+                                  alpha: .34 * frame.coverOpacity,
+                                ),
+                                blurRadius: 24,
+                                offset: const Offset(0, 9),
+                              ),
+                            ],
                           ),
-                          blurRadius: 24,
-                          offset: const Offset(0, 9),
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-              Positioned.fill(
-                key: const ValueKey('reader-book-body-layer'),
-                child: ExcludeSemantics(
-                  excluding: !interactive,
-                  child: Opacity(
-                    opacity: paperVisible
-                        ? frame.hinge == 0
-                              ? frame.coverOpacity
-                              : 1
-                        : 0,
-                    child: ClipRRect(
-                      clipper: interactive ? null : _BookClip(book, radius),
-                      clipBehavior: interactive ? Clip.none : Clip.hardEdge,
-                      child: Transform.scale(
-                        key: const ValueKey('reader-book-paper'),
-                        scale: scale,
-                        child: child,
+                      ),
+                    Positioned.fill(
+                      key: const ValueKey('reader-book-body-layer'),
+                      child: ExcludeSemantics(
+                        excluding: !interactive,
+                        child: ClipRRect(
+                          clipper: interactive ? null : _BookClip(book, radius),
+                          clipBehavior: interactive ? Clip.none : Clip.hardEdge,
+                          child: Transform.scale(
+                            key: const ValueKey('reader-book-paper'),
+                            scale: scale,
+                            child: child,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                    if (size.width > 0 &&
+                        size.height > 0 &&
+                        frame.hinge < 1 &&
+                        frame.coverOpacity > 0)
+                      Positioned.fromRect(
+                        rect: coverRect,
+                        child: ExcludeSemantics(
+                          child: Transform(
+                            key: const ValueKey('reader-book-hinge'),
+                            alignment: Alignment.centerLeft,
+                            transform: Matrix4.identity()
+                              ..setEntry(3, 2, -.0007)
+                              ..rotateY(-math.pi / 2 * frame.hinge),
+                            child: Opacity(
+                              opacity: frame.coverOpacity,
+                              child: MinimalBookCover(
+                                title: cover.title,
+                                author: cover.author,
+                                coverUrl: cover.coverUrl,
+                                mediaLabel: '',
+                                local: cover.isLocal,
+                                showMediaBadge: false,
+                                decodeWidth: 480,
+                                borderRadius: 8,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              if (size.width > 0 &&
-                  size.height > 0 &&
-                  frame.hinge < 1 &&
-                  frame.coverOpacity > 0)
-                Positioned.fromRect(
-                  rect: coverRect,
-                  child: ExcludeSemantics(
-                    child: Transform(
-                      key: const ValueKey('reader-book-hinge'),
-                      alignment: Alignment.centerLeft,
-                      transform: Matrix4.identity()
-                        ..setEntry(3, 2, -.0007)
-                        ..rotateY(-math.pi / 2 * frame.hinge),
-                      child: Opacity(
-                        opacity: frame.coverOpacity,
-                        child: MinimalBookCover(
-                          title: cover.title,
-                          author: cover.author,
-                          coverUrl: cover.coverUrl,
-                          mediaLabel: '',
-                          local: cover.isLocal,
-                          showMediaBadge: false,
-                          borderRadius: 8,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
             ],
           ),
         );

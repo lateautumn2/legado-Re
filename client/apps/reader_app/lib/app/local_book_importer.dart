@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:book_parser/book_parser.dart';
@@ -25,7 +26,7 @@ class LocalBookImporter {
   final LocalBookParserFacade _parserFacade;
   final BookFileStorage? _storage;
 
-  Future<Book?> pickAndImport() async {
+  Future<Book?> pickAndImport({Future<void> Function()? onSelected}) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const <String>['txt', 'epub'],
@@ -35,6 +36,7 @@ class LocalBookImporter {
     }
 
     final picked = result.files.first;
+    await onSelected?.call();
 
     final Uint8List bytes;
     if (picked.path != null && picked.path!.isNotEmpty) {
@@ -69,7 +71,8 @@ class LocalBookImporter {
       docsDir = null;
     }
 
-    final parsed = await _parserFacade.parseBytes(
+    final parsed = await _parseOffMainIsolate(
+      _parserFacade,
       bytes,
       fileName: fileName,
       imageOutputDir: imageOutputDir,
@@ -105,4 +108,20 @@ class LocalBookImporter {
     await _chapterRepository.replaceChapters(savedBook.id, chapters);
     return savedBook;
   }
+
+  // Keep only the parser and serializable inputs in the closure; the importer
+  // itself owns repositories and must stay on the UI isolate.
+  static Future<ParsedBook> _parseOffMainIsolate(
+    LocalBookParserFacade parser,
+    Uint8List bytes, {
+    required String fileName,
+    String? imageOutputDir,
+  }) => Isolate.run(
+    () => parser.parseBytes(
+      bytes,
+      fileName: fileName,
+      imageOutputDir: imageOutputDir,
+    ),
+    debugName: 'local-book-parser',
+  );
 }

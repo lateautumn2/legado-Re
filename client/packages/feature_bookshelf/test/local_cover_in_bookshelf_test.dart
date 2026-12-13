@@ -22,7 +22,7 @@ void main() {
 
   for (final layout in BookshelfLayout.values) {
     testWidgets(
-      'local shelf uses cloth cover but online cover stays unchanged ($layout)',
+      'shelf renders cloth artwork for both local and online books without covers ($layout)',
       (tester) async {
         tester.view.physicalSize = const Size(320, 620);
         tester.view.devicePixelRatio = 1;
@@ -61,6 +61,19 @@ void main() {
           covers.singleWhere((cover) => cover.title == network.title).local,
           isFalse,
         );
+        for (final book in [local, network]) {
+          final cover = find.byWidgetPredicate(
+            (widget) =>
+                widget is MinimalBookCover && widget.title == book.title,
+          );
+          final artwork = find.descendant(
+            of: cover,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is CustomPaint && widget.painter != null,
+            ),
+          );
+          expect(artwork, findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
       },
     );

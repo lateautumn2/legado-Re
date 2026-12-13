@@ -106,20 +106,23 @@ Future<Object?> _back(
 }
 
 void main() {
-  testWidgets('书架打开：封面先放大再翻开；返回按钮先缩小再合盖', (tester) async {
+  testWidgets('书架开合：放大与翻开、缩小与合盖始终并行', (tester) async {
     await _open(tester);
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 125));
     expect(_hinge, findsOneWidget);
     final initialWidth = tester.getSize(_hinge).width;
-    expect(_coverRotation(tester), closeTo(1, .001));
+    final initialRotation = _coverRotation(tester);
+    expect(initialRotation, inExclusiveRange(0, 1));
 
-    await tester.pump(const Duration(milliseconds: 220));
-    expect(tester.getSize(_hinge).width, greaterThan(initialWidth * 1.7));
-    expect(_coverRotation(tester), closeTo(1, .001));
+    await tester.pump(const Duration(milliseconds: 195));
+    expect(tester.getSize(_hinge).width, greaterThan(initialWidth));
+    final middleRotation = _coverRotation(tester);
+    expect(middleRotation, lessThan(initialRotation));
     final state = tester.state(_reader);
 
     await tester.pump(const Duration(milliseconds: 195));
-    expect(_coverRotation(tester), lessThan(.95));
+    expect(_coverRotation(tester), lessThan(middleRotation));
+    expect(tester.getSize(_hinge).width, greaterThan(initialWidth * 1.7));
     expect(_paperScale(tester), greaterThan(.84));
     await tester.pumpAndSettle();
     expect(_hinge, findsNothing);
@@ -133,14 +136,21 @@ void main() {
     await tester.tap(find.byTooltip('返回'));
     await tester.pump();
 
-    await tester.pump(const Duration(milliseconds: 185));
-    expect(_paperScale(tester), lessThan(.8));
-    expect(_hinge, findsNothing);
+    await tester.pump(const Duration(milliseconds: 110));
+    final initialScale = _paperScale(tester);
+    final initialFold = _coverRotation(tester);
+    expect(initialScale, inExclusiveRange(.5, 1));
+    expect(initialFold, inExclusiveRange(0, .25));
 
-    await tester.pump(const Duration(milliseconds: 223));
-    expect(_paperScale(tester), lessThan(.5));
-    expect(_hinge, findsOneWidget);
-    expect(_coverRotation(tester), inExclusiveRange(0, 1));
+    await tester.pump(const Duration(milliseconds: 120));
+    final middleScale = _paperScale(tester);
+    final middleFold = _coverRotation(tester);
+    expect(middleScale, lessThan(initialScale));
+    expect(middleFold, greaterThan(initialFold));
+
+    await tester.pump(const Duration(milliseconds: 178));
+    expect(_paperScale(tester), lessThan(middleScale));
+    expect(_coverRotation(tester), greaterThan(middleFold));
 
     await tester.pumpAndSettle();
     expect(_reader, findsNothing);
@@ -158,7 +168,7 @@ void main() {
     expect(await _back(tester, 'startBackGesture', 0), isTrue);
     await _back(tester, 'updateBackGestureProgress', .38);
     await tester.pump();
-    expect(_paperScale(tester), lessThan(.8));
+    expect(_paperScale(tester), lessThan(.94));
     await _back(tester, 'cancelBackGesture');
     await tester.pumpAndSettle();
     expect(tester.state(_reader), same(state));
@@ -211,7 +221,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     await drag.moveBy(const Offset(238, 0));
     await tester.pump(const Duration(milliseconds: 60));
-    expect(_paperScale(tester), lessThan(.8));
+    expect(_paperScale(tester), lessThan(.94));
     await drag.up();
     await tester.pumpAndSettle();
     expect(_reader, findsNothing);

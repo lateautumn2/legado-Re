@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'book_cover_images.dart';
 import 'cloth_book_cover.dart';
 
 class MinimalBookCover extends StatelessWidget {
@@ -19,6 +22,7 @@ class MinimalBookCover extends StatelessWidget {
     this.borderRadius,
     this.showMediaBadge = true,
     this.showEditorialText = true,
+    this.decodeWidth,
   });
 
   final String title;
@@ -32,34 +36,7 @@ class MinimalBookCover extends StatelessWidget {
   final double? borderRadius;
   final bool showMediaBadge;
   final bool showEditorialText;
-
-  static const List<Color> _lightTints = <Color>[
-    Color(0xFFF3EFE6),
-    Color(0xFFEAF0EE),
-    Color(0xFFF2EAE6),
-    Color(0xFFECEEF4),
-    Color(0xFFEDF1E8),
-    Color(0xFFF1EDF3),
-  ];
-
-  static const List<Color> _darkTints = <Color>[
-    Color(0xFF1F2127),
-    Color(0xFF1A2324),
-    Color(0xFF251F1E),
-    Color(0xFF1D202A),
-    Color(0xFF1C231E),
-    Color(0xFF231E27),
-  ];
-
-  Color _pickEditorialTint(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final palette = isDark ? _darkTints : _lightTints;
-    final index = title.runes.fold<int>(
-      0,
-      (value, codePoint) => (value * 31 + codePoint) % 0x7fffffff,
-    );
-    return palette[index % palette.length];
-  }
+  final int? decodeWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -76,33 +53,37 @@ class MinimalBookCover extends StatelessWidget {
     final hasOuterBorder =
         this.borderRadius != 0 && finish.style == AppStyle.classic;
     final url = coverUrl?.trim() ?? '';
-    final hasNetworkCover =
-        url.startsWith('http://') || url.startsWith('https://');
+    final hasNetworkCover = hasRemoteBookCover(url);
+    final fallback = ClothBookCover(
+      title: title,
+      author: author,
+      borderRadius: borderRadius,
+      showTitle: showEditorialText,
+      mediaLabel: showMediaBadge ? mediaLabel.trim() : null,
+    );
 
-    final editorialCover = local
-        ? ClothBookCover(
-            title: title,
-            author: author,
-            borderRadius: borderRadius,
-            showTitle: showEditorialText,
-            mediaLabel: showMediaBadge ? mediaLabel.trim() : null,
-          )
-        : _buildEditorialCover(context, tokens, borderRadius, hasOuterBorder);
-
-    Widget body = editorialCover;
+    Widget body = fallback;
     if (hasNetworkCover) {
       body = ClipRRect(
         borderRadius: borderRadius,
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            editorialCover,
-            Image.network(
-              url,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            ),
-            if (hasOuterBorder)
+            fallback,
+            if (BookCoverImageScope.maybeOf(context) case final cache?)
+              _StoredCoverImage(
+                key: ValueKey(url),
+                cache: cache,
+                url: url,
+                decodeWidth: decodeWidth,
+              )
+            else
+              Image.network(
+                url,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            if (hasOuterBorder && !local)
               DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: borderRadius,
@@ -119,151 +100,64 @@ class MinimalBookCover extends StatelessWidget {
 
     return SizedBox(width: width, height: height, child: body);
   }
+}
 
-  Widget _buildEditorialCover(
-    BuildContext context,
-    AppTokens tokens,
-    BorderRadius borderRadius,
-    bool hasOuterBorder,
-  ) {
-    final paperTint = _pickEditorialTint(context);
-    final finish = AppComponentStyle.of(context);
-    final spineColor = tokens.inkMuted.withValues(alpha: .25);
-    final hasSpine = finish.serif || finish.style == AppStyle.classic;
+class _StoredCoverImage extends StatefulWidget {
+  const _StoredCoverImage({
+    super.key,
+    required this.cache,
+    required this.url,
+    this.decodeWidth,
+  });
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(
-              tokens.cardSurface.withValues(alpha: 0.30),
-              paperTint,
-            ),
-            paperTint,
-            Color.alphaBlend(tokens.accent.withValues(alpha: 0.06), paperTint),
-          ],
-          stops: const [0.0, 0.56, 1.0],
-        ),
-        borderRadius: borderRadius,
-        border: hasOuterBorder
-            ? Border.all(
-                color: tokens.hairlineBorder,
-                width: tokens.hairlineWidth,
-              )
-            : null,
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final spineLeft = hasSpine
-              ? (constraints.maxWidth * .11).clamp(5.0, 12.0)
-              : 0.0;
-          // The cover caption duplicates accessible result text. Keep its
-          // typesetting proportional to the cover at large system text sizes.
-          return MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 1.2,
-            child: Stack(
-              children: <Widget>[
-                if (hasSpine)
-                  Positioned(
-                    top: 0,
-                    bottom: 0,
-                    left: spineLeft,
-                    child: SizedBox(
-                      width: tokens.hairlineWidth,
-                      child: ColoredBox(color: spineColor),
-                    ),
-                  ),
-                if (!showEditorialText)
-                  Center(
-                    child: Icon(
-                      Icons.auto_stories_outlined,
-                      color: tokens.inkMuted,
-                      size: compact ? 18 : 24,
-                    ),
-                  )
-                else
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      spineLeft + (compact ? 6 : 9),
-                      compact ? 6 : 9,
-                      compact ? 6 : 9,
-                      compact ? 6 : 9,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        if (showMediaBadge)
-                          Align(
-                            alignment: Alignment.topRight,
-                            child: Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: compact ? 4 : 6,
-                                vertical: compact ? 1.5 : 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.cardSurface.withValues(
-                                  alpha: 0.78,
-                                ),
-                                borderRadius: finish.radius(
-                                  tokens,
-                                  AppSurfaceRole.pill,
-                                ),
-                              ),
-                              child: Text(
-                                mediaLabel,
-                                style: TextStyle(
-                                  color: tokens.inkSecondary,
-                                  fontSize: compact ? 7.5 : 9,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.4,
-                                ),
-                              ),
-                            ),
-                          ),
-                        const Spacer(),
-                        if (!compact) ...<Widget>[
-                          Container(
-                            width: 18,
-                            height: 1.2,
-                            color: tokens.accent.withValues(alpha: 0.7),
-                          ),
-                          const SizedBox(height: 6),
-                        ],
-                        Text(
-                          title,
-                          maxLines: compact ? 2 : 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.inkPrimary,
-                            fontSize: compact ? 9.5 : 13,
-                            fontFamily: finish.serif ? 'serif' : null,
-                            fontWeight: FontWeight.w600,
-                            height: 1.22,
-                            letterSpacing: -0.1,
-                          ),
-                        ),
-                        if (!compact && author.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 4),
-                          Text(
-                            author,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: tokens.inkMuted,
-                              fontSize: 10.5,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
+  final BookCoverImages cache;
+  final String url;
+  final int? decodeWidth;
+
+  @override
+  State<_StoredCoverImage> createState() => _StoredCoverImageState();
+}
+
+class _StoredCoverImageState extends State<_StoredCoverImage> {
+  BookCoverImages? _source;
+  int? _revision;
+  Future<Uint8List?>? _bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final revision = widget.cache.revisionFor(widget.url);
+    if (!identical(widget.cache, _source) || _revision != revision) {
+      _source = widget.cache;
+      _revision = revision;
+      _bytes = widget.cache.load(widget.url);
+    }
+    return FutureBuilder<Uint8List?>(
+      future: _bytes,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes == null) return const SizedBox.shrink();
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final pixels =
+                constraints.maxWidth * MediaQuery.devicePixelRatioOf(context);
+            final bucket = pixels <= 96
+                ? 96
+                : pixels <= 192
+                ? 192
+                : pixels <= 384
+                ? 384
+                : 720;
+            final pixelWidth = widget.decodeWidth ?? bucket;
+            return Image.memory(
+              bytes,
+              cacheWidth: pixelWidth,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            );
+          },
+        );
+      },
     );
   }
 }

@@ -37,7 +37,7 @@ class _ImportPickerSpy extends LocalBookImporter {
   int calls = 0;
 
   @override
-  Future<Book?> pickAndImport() async {
+  Future<Book?> pickAndImport({Future<void> Function()? onSelected}) async {
     calls++;
     return null;
   }

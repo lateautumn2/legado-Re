@@ -22,6 +22,7 @@ class BookshelfScreen extends StatefulWidget {
     this.onImportLocalBook,
     this.onRefreshAllToc,
     this.onRefreshBookToc,
+    this.onRefreshBookCover,
     this.onCreateGroup,
     this.onDeleteGroup,
     this.onChangeBookGroup,
@@ -51,6 +52,7 @@ class BookshelfScreen extends StatefulWidget {
     Future<void> Function(String? bookId) onActiveBook,
   )? onRefreshAllToc;
   final Future<TocRefreshReport> Function(Book book)? onRefreshBookToc;
+  final Future<bool> Function(Book book)? onRefreshBookCover;
   final Future<void> Function(String name)? onCreateGroup;
   final Future<void> Function(String groupId)? onDeleteGroup;
   final Future<void> Function(Book book, String groupId)? onChangeBookGroup;
@@ -76,6 +78,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   String _searchQuery = '';
   bool _refreshingAll = false;
   String? _refreshingBookId;
+  final Set<String> _refreshingCovers = <String>{};
 
   static const List<({String id, String label, IconData icon})>
       _builtinFilterOptions =
@@ -327,6 +330,25 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     } finally {
       await _showRefreshingBook(null);
     }
+  }
+
+  Future<void> _refreshBookCover(Book book) async {
+    if (!_refreshingCovers.add(book.id)) return;
+    bool success;
+    try {
+      success = await widget.onRefreshBookCover!(book);
+    } catch (_) {
+      success = false;
+    } finally {
+      _refreshingCovers.remove(book.id);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(success ? '封面已刷新' : '刷新封面失败，已保留原封面'),
+      ),
+    );
   }
 
   String _tocSummary(TocRefreshReport report) {
@@ -622,6 +644,16 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   unawaited(_refreshSingleBook(book));
+                },
+              ),
+            if (hasRemoteBookCover(book.coverUrl) &&
+                widget.onRefreshBookCover != null)
+              (
+                icon: Icons.image_outlined,
+                label: '刷新封面',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_refreshBookCover(book));
                 },
               ),
             if (!book.isLocal && widget.onEditBookSource != null)

@@ -1,5 +1,6 @@
 export 'src/components/adaptive_shell.dart';
 export 'src/components/app_choice_row.dart';
+export 'src/components/book_cover_images.dart';
 export 'src/components/book_search_result_card.dart';
 export 'src/components/centered_loading.dart';
 export 'src/components/change_source_sheet.dart';

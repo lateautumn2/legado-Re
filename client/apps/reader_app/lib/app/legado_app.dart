@@ -5,6 +5,7 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/book_cover_cache.dart';
 import 'package:reader_app/app/providers.dart';
 import 'package:reader_app/app/router.dart';
 
@@ -72,6 +73,7 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
     final router = ref.watch(goRouterProvider);
+    final coverCache = ref.watch(bookCoverCacheProvider);
 
     final reduceMotion = AppMotion.reduced(context);
     return MaterialApp.router(
@@ -101,7 +103,10 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
                   splashFactory: NoSplash.splashFactory,
                 )
               : theme,
-          child: child ?? const SizedBox.shrink(),
+          child: BookCoverImageScope(
+            images: coverCache,
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
       },
     );

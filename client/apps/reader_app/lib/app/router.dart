@@ -23,6 +23,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/ai_conversation_store.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
+import 'package:reader_app/app/book_cover_cache.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_download.dart';
 import 'package:reader_app/app/book_download_dialogs.dart';
@@ -489,6 +490,7 @@ class _BookshelfTab extends ConsumerStatefulWidget {
 
 class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
   bool _importing = false;
+  bool _showImportLoading = false;
   bool _wholeDownloadActive = false;
 
   Future<void> _handleWholeBookDownload(BuildContext context, Book book) async {
@@ -530,7 +532,14 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
     _importing = true;
     try {
       final imported = await ref.read(bookDirectoryMigrationProvider).withFiles(
-        () => ref.read(localBookImporterProvider).pickAndImport(),
+        () => ref.read(localBookImporterProvider).pickAndImport(
+          onSelected: () async {
+            if (!context.mounted) return;
+            setState(() => _showImportLoading = true);
+            // Paint the feedback before a large book starts decoding.
+            await WidgetsBinding.instance.endOfFrame;
+          },
+        ),
       );
       if (imported == null || !context.mounted) {
         return;
@@ -542,7 +551,10 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           content: Text('已导入《${imported.title}》 (${imported.totalChapters} 章)'),
         ),
       );
-      unawaited(context.push('/reader/${imported.id}'));
+      if (ref.read(goRouterProvider).routeInformationProvider.value.uri.path ==
+          '/bookshelf') {
+        unawaited(context.push('/reader/${imported.id}'));
+      }
     } catch (error) {
       if (!context.mounted) {
         return;
@@ -555,6 +567,9 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       );
     } finally {
       _importing = false;
+      if (mounted && _showImportLoading) {
+        setState(() => _showImportLoading = false);
+      }
     }
   }
 
@@ -566,7 +581,7 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
     final onlineService = ref.read(onlineBookServiceProvider);
 
     ref.watch(_onlineAutoUpdateProvider);
-    return BookshelfScreen(
+    final shelf = BookshelfScreen(
       books: books,
       userGroups: groups,
       layout: settings.bookshelfLayout,
@@ -597,6 +612,8 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         await ref.read(booksProvider.notifier).refresh();
         return updated;
       },
+      onRefreshBookCover: (book) =>
+          ref.read(bookCoverCacheProvider).refresh(book.coverUrl ?? ''),
       onRefreshBookToc: (book) async {
         final updated = await onlineService.refreshAllOnlineBooksToc([book]);
         if (updated.succeeded > 0) {
@@ -655,6 +672,53 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         );
       },
       onOpenSources: () => unawaited(context.push('/sources')),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        shelf,
+        if (_showImportLoading)
+          Positioned.fill(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ModalBarrier(
+                  color: Theme.of(context).colorScheme.scrim.withValues(
+                    alpha: .28,
+                  ),
+                  dismissible: false,
+                ),
+                Center(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: FloatingCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 17,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              '正在导入书籍…',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1268,6 +1332,7 @@ class _CacheManageRoute extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cache = AppCacheManagement(
+      bookCovers: ref.read(bookCoverCacheProvider),
       chapters: ref.read(chapterRepositoryProvider),
     );
     return CacheManageScreen(categories: cache.categories);
