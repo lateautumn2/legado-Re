@@ -81,6 +81,7 @@ class AppCacheManagement {
       icon: Icons.image_outlined,
       measure: () async => formatSize(
         PaintingBinding.instance.imageCache.currentSizeBytes +
+            (bookCovers?.memorySizeBytes ?? 0) +
             (await bookCovers?.sizeBytes() ?? 0),
       ),
       clear: () async {

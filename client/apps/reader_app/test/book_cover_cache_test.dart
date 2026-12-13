@@ -139,14 +139,41 @@ void main() {
         bookCovers: cache,
       );
       final imageRow = manager.categories.first;
-      expect(await imageRow.measure!(), '${first.length} B');
+      expect(await imageRow.measure!(), '${first.length * 2} B');
       final inFlight = cache.load(b);
       await started.future;
       expect(await imageRow.clear!(), '已清理图片缓存');
       finish.complete(second);
       expect(await inFlight, isNull);
       expect(await cache.sizeBytes(), 0);
+      expect(cache.memorySizeBytes, 0);
       expect(await unrelated.readAsString(), 'keep');
+    },
+  );
+
+  test(
+    'hot covers reuse image bytes and bound the number of entries',
+    () async {
+      var directoryReads = 0;
+      final cache = BookCoverCache(
+        baseDirectory: () async {
+          directoryReads++;
+          return directory;
+        },
+        download: (_) async => first,
+      );
+      addTearDown(cache.dispose);
+      final original = await cache.load(a);
+      expect(directoryReads, 1);
+      expect(await cache.load(a), same(original));
+      expect(directoryReads, 1);
+      for (var i = 0; i < 48; i++) {
+        await cache.load('https://covers.example/other-$i.png');
+      }
+      expect(cache.memorySizeBytes, 48 * first.length);
+      expect(await cache.load(a), isNot(same(original)));
+      expect(cache.memorySizeBytes, 48 * first.length);
+      expect(directoryReads, 50);
     },
   );
 

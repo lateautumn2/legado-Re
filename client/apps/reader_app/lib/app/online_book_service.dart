@@ -656,7 +656,7 @@ class OnlineBookService {
       }
     }
 
-    var chapters = await _chapterRepo.listChapters(updatedBook.id);
+    List<BookChapter>? chapters;
     if (source.isQysg || source.ruleToc != null) {
       final effectiveTocBook = updatedBook.tocUrl.isNotEmpty
           ? updatedBook
@@ -680,7 +680,10 @@ class OnlineBookService {
       }
     }
     await _bookRepo.upsertBook(updatedBook);
-    return (book: updatedBook, chapters: chapters);
+    return (
+      book: updatedBook,
+      chapters: chapters ?? await _chapterRepo.listChapters(updatedBook.id),
+    );
   }
 
   Future<({Book book, List<BookChapter> chapters})> refreshBookToc(
@@ -938,7 +941,7 @@ class OnlineBookService {
     final scopeUrl =
         book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl;
 
-    if (!forceRefresh) {
+    if (!forceRefresh || book.isLocal) {
       final cached =
           await _chapterRepo.getChapterContent(book.id, chapter.index);
       if (cached != null && cached.trim().isNotEmpty) {
@@ -954,11 +957,8 @@ class OnlineBookService {
     }
 
     if (book.isLocal) {
-      final stored =
-          await _chapterRepo.getChapterContent(book.id, chapter.index);
-      final rawLocal = (stored != null && stored.trim().isNotEmpty)
-          ? stored
-          : (chapter.content ?? '本章暂无正文内容。');
+      // The saved body was already checked above, even for a local refresh.
+      final rawLocal = chapter.content ?? '本章暂无正文内容。';
       return applyReplaceRules
           ? _replaceEngine.apply(
               rawLocal,
@@ -1075,21 +1075,23 @@ class OnlineBookService {
       return;
     }
     final generation = ++_prefetchGeneration;
+    _pendingPrefetch.clear();
     final source = await _findSourceByUrlOrName(
       sourceUrl: book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl,
       sourceName: book.originName,
     );
-    if (source == null || !source.enabled || _prefetchClosed) return;
-    final chapters = await _chapterRepo.listChapters(book.id);
-    if (_prefetchClosed || generation != _prefetchGeneration) return;
-    final index = chapters.indexWhere(
-      (chapter) => chapter.id == current.id && chapter.url == current.url,
+    if (source == null ||
+        !source.enabled ||
+        _prefetchClosed ||
+        generation != _prefetchGeneration ||
+        current.bookId != book.id) {
+      return;
+    }
+    final lookahead = await _chapterRepo.listReadableAfter(
+      current,
+      count.clamp(0, 20),
     );
-    if (index < 0) return;
-    final lookahead = chapters
-        .skip(index + 1)
-        .where((chapter) => !chapter.isVolume && chapter.url.trim().isNotEmpty)
-        .take(count.clamp(0, 20));
+    if (_prefetchClosed || generation != _prefetchGeneration) return;
     _wantedPrefetch = {
       for (final chapter in lookahead) (book.id, chapter.url, chapter.index),
     };

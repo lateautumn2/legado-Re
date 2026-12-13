@@ -64,6 +64,25 @@ Book book(String host) => Book(
   tocUrl: 'https://$host/toc',
 );
 
+class _CountingChapterRepository extends InMemoryChapterRepository {
+  _CountingChapterRepository({super.initialChapters});
+
+  int fullReads = 0;
+  int? lookaheadLimit;
+
+  @override
+  Future<List<BookChapter>> listChapters(String bookId) {
+    fullReads++;
+    return super.listChapters(bookId);
+  }
+
+  @override
+  Future<List<BookChapter>> listReadableAfter(BookChapter current, int limit) {
+    lookaheadLimit = limit;
+    return super.listReadableAfter(current, limit);
+  }
+}
+
 OnlineBookService service(
   _Network http,
   List<BookSource> sources,
@@ -319,7 +338,7 @@ void main() {
           ),
       ];
       final books = InMemoryBookRepository(initialBooks: [selected]);
-      final chapters = InMemoryChapterRepository(
+      final chapters = _CountingChapterRepository(
         initialChapters: {selected.id: rows},
       );
       final http = _Network();
@@ -333,6 +352,8 @@ void main() {
       await online.prefetchNextChapters(selected, rows[0], count: 0);
       expect(http.opened, isEmpty);
       await online.prefetchNextChapters(selected, rows[0], count: 2);
+      expect(chapters.fullReads, 0);
+      expect(chapters.lookaheadLimit, 2);
       await tester.pump();
       expect(http.opened.map((entry) => entry.$1.path), ['/2']);
       http.finish(0);

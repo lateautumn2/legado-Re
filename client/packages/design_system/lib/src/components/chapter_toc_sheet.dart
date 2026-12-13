@@ -6,6 +6,7 @@ import 'package:design_system/src/components/floating_card.dart';
 import 'package:design_system/src/components/floating_sheet.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/components/minimal_flat_tab.dart';
+import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
@@ -132,7 +133,9 @@ class _TocSheetBody extends StatefulWidget {
 class _TocSheetBodyState extends State<_TocSheetBody> {
   static const double _tocListHeight = 368.0;
   static const double _tocRowMinHeight = 46.0;
-  static const double _tocRowStride = 46.75;
+  static const double _tocTitleFontSize = 13.5;
+  static const double _tocTitleLineHeight = 1.45;
+  static const double _tocVerticalPadding = 13.0;
 
   int _activeTab = 0; // 0: 目录, 1: 书签, 2: 笔记
   bool _tocDesc = false; // 默认正序
@@ -140,26 +143,63 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
   bool _highlightDesc = true; // 默认倒序
 
   late final ScrollController _tocScrollController;
+  bool _controllerReady = false;
+  int _currentListIndex = -1;
   late List<Bookmark> _localBookmarks;
   late List<ReadingHighlight> _localHighlights;
 
   @override
   void initState() {
     super.initState();
-    final initialVisualIndex = widget.chapters.indexWhere(
-      (c) => c.index == widget.currentChapterIndex,
-    );
-    final initialOffset = initialVisualIndex > 0
-        ? math.max(
-            0.0,
-            initialVisualIndex * _tocRowStride -
-                (_tocListHeight - _tocRowStride) / 2,
-          )
-        : 0.0;
-    _tocScrollController = ScrollController(initialScrollOffset: initialOffset);
+    _updateCurrentListIndex();
     _localBookmarks = List<Bookmark>.from(widget.bookmarks);
     _localHighlights = List<ReadingHighlight>.from(widget.highlights);
   }
+
+  void _updateCurrentListIndex() {
+    final current = widget.currentChapterIndex;
+    _currentListIndex = current == null
+        ? -1
+        : widget.chapters.indexWhere((chapter) => chapter.index == current);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TocSheetBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.chapters, widget.chapters) ||
+        oldWidget.currentChapterIndex != widget.currentChapterIndex) {
+      _updateCurrentListIndex();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_controllerReady) return;
+    _controllerReady = true;
+    final (_, _, extent) = _tocMetrics(context);
+    _tocScrollController = ScrollController(
+      initialScrollOffset: _currentListIndex < 0
+          ? 0
+          : _centeredOffset(_currentListIndex, extent, _tocListHeight),
+    );
+  }
+
+  static (double, double, double) _tocMetrics(BuildContext context) {
+    final style = AppComponentStyle.of(context);
+    final fontSize = MediaQuery.textScalerOf(context).scale(_tocTitleFontSize);
+    final rowHeight = math.max(
+      _tocRowMinHeight,
+      (fontSize * _tocTitleLineHeight).ceilToDouble() + _tocVerticalPadding * 2,
+    );
+    final divider = style.ruled
+        ? context.tokens.hairlineWidth
+        : style.optionGap / 2;
+    return (rowHeight, divider, rowHeight + divider);
+  }
+
+  static double _centeredOffset(int index, double extent, double viewport) =>
+      math.max(0.0, index * extent - math.max(0.0, (viewport - extent) / 2));
 
   @override
   void dispose() {
@@ -167,26 +207,21 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
     super.dispose();
   }
 
-  void _locateCurrentChapter(List<BookChapter> orderedChapters) {
-    if (!_tocScrollController.hasClients || orderedChapters.isEmpty) {
-      return;
-    }
-    final visualIndex = orderedChapters.indexWhere(
-      (c) => c.index == widget.currentChapterIndex,
-    );
-    if (visualIndex < 0) {
-      return;
-    }
-    final viewportHeight = _tocScrollController.position.viewportDimension;
-    final centeredOffset =
-        visualIndex * _tocRowStride -
-        math.max(0.0, (viewportHeight - _tocRowStride) / 2);
-    final targetOffset = centeredOffset.clamp(
-      0.0,
-      _tocScrollController.position.maxScrollExtent,
-    );
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (reduceMotion) {
+  void _locateCurrentChapter(double extent) {
+    if (!_tocScrollController.hasClients || _currentListIndex < 0) return;
+    final visualIndex = _tocDesc
+        ? widget.chapters.length - 1 - _currentListIndex
+        : _currentListIndex;
+    final position = _tocScrollController.position;
+    final viewportHeight = position.viewportDimension;
+    final targetOffset = _centeredOffset(
+      visualIndex,
+      extent,
+      viewportHeight,
+    ).clamp(0.0, position.maxScrollExtent);
+    // Do not draw intermediate rows across thousands of chapters.
+    if (AppMotion.reduced(context) ||
+        (targetOffset - position.pixels).abs() > viewportHeight * 3) {
       _tocScrollController.jumpTo(targetOffset);
       return;
     }
@@ -222,9 +257,7 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
       _ => '共 ${_localHighlights.length} 条划线与笔记',
     };
 
-    final orderedChapters = _tocDesc
-        ? widget.chapters.reversed.toList(growable: false)
-        : widget.chapters;
+    final (rowHeight, dividerHeight, chapterExtent) = _tocMetrics(context);
     final orderedBookmarks = List<Bookmark>.from(_localBookmarks)
       ..sort(
         (a, b) => _bookmarkDesc
@@ -381,7 +414,7 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
                         _TocSubbarAction(
                           icon: Icons.my_location_rounded,
                           label: '定位',
-                          onTap: () => _locateCurrentChapter(orderedChapters),
+                          onTap: () => _locateCurrentChapter(chapterExtent),
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -419,29 +452,43 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
           height: _tocListHeight,
           child: switch (_activeTab) {
             0 =>
-              orderedChapters.isEmpty
+              widget.chapters.isEmpty
                   ? _EmptySheetState(
                       icon: Icons.format_list_bulleted_rounded,
                       message: widget.emptyMessage,
                     )
-                  : ListView.separated(
+                  : ListView.builder(
                       controller: _tocScrollController,
                       padding: EdgeInsets.zero,
-                      itemCount: orderedChapters.length,
-                      separatorBuilder: (_, _) => const HairlineDivider(),
+                      itemExtent: chapterExtent,
+                      itemCount: widget.chapters.length,
                       itemBuilder: (itemCtx, idx) {
-                        final ch = orderedChapters[idx];
-                        final active = ch.index == widget.currentChapterIndex;
-                        return _TocChapterRow(
-                          title: widget.chapterTitle?.call(ch) ?? ch.title,
-                          active: active,
-                          minHeight: _tocRowMinHeight,
-                          onTap: widget.onSelectChapter == null
-                              ? null
-                              : () {
-                                  Navigator.of(context).pop();
-                                  widget.onSelectChapter!(ch);
-                                },
+                        final index = _tocDesc
+                            ? widget.chapters.length - 1 - idx
+                            : idx;
+                        final ch = widget.chapters[index];
+                        final active = index == _currentListIndex;
+                        return Column(
+                          children: [
+                            Expanded(
+                              child: _TocChapterRow(
+                                title:
+                                    widget.chapterTitle?.call(ch) ?? ch.title,
+                                active: active,
+                                minHeight: rowHeight,
+                                onTap: widget.onSelectChapter == null
+                                    ? null
+                                    : () {
+                                        Navigator.of(context).pop();
+                                        widget.onSelectChapter!(ch);
+                                      },
+                              ),
+                            ),
+                            if (idx + 1 < widget.chapters.length)
+                              const HairlineDivider()
+                            else
+                              SizedBox(height: dividerHeight),
+                          ],
                         );
                       },
                     ),

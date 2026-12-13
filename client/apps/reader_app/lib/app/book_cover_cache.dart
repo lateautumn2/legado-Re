@@ -29,6 +29,8 @@ class BookCoverCache extends BookCoverImages {
        _download = download;
 
   static const maxImageBytes = 6 * 1024 * 1024;
+  static const _hotByteLimit = 8 * 1024 * 1024;
+  static const _hotEntryLimit = 48;
   static final _cacheName = RegExp(r'^[a-f0-9]{64}\.cover(?:\.pending)?$');
   static const _requestBudget = Duration(seconds: 16);
 
@@ -39,6 +41,10 @@ class BookCoverCache extends BookCoverImages {
   final _refreshing = <String, Future<bool>>{};
   final _failed = LinkedHashSet<String>();
   final _revisions = <String, int>{};
+  final _hot = LinkedHashMap<String, Uint8List>();
+  int _hotBytes = 0;
+
+  int get memorySizeBytes => _hotBytes;
   final _waiters = Queue<Completer<void>>();
   Future<void> _mutation = Future<void>.value();
   HttpClient? _httpClient;
@@ -60,12 +66,35 @@ class BookCoverCache extends BookCoverImages {
     if (key == null || _disposed) return Future<Uint8List?>.value();
     final existing = _inFlight[key];
     if (existing != null) return existing;
+    final recent = _hot.remove(key);
+    if (recent != null) {
+      _hot[key] = recent;
+      return Future<Uint8List?>.value(recent);
+    }
     final generation = _generation;
     late final Future<Uint8List?> job;
-    job = _load(key, generation, _refreshing[key]).whenComplete(() {
-      if (identical(_inFlight[key], job)) _inFlight.remove(key);
-    });
+    job = _load(key, generation, _refreshing[key])
+        .then((bytes) {
+          if (generation != _generation || _disposed) return null;
+          if (bytes != null) _storeHot(key, bytes);
+          return bytes;
+        })
+        .whenComplete(() {
+          if (identical(_inFlight[key], job)) _inFlight.remove(key);
+        });
     return _inFlight[key] = job;
+  }
+
+  void _storeHot(String key, Uint8List bytes) {
+    // Reuse the same bytes (and Flutter image key) after a list item remount.
+    final old = _hot.remove(key);
+    _hotBytes -= old?.lengthInBytes ?? 0;
+    if (bytes.lengthInBytes > _hotByteLimit) return;
+    _hot[key] = bytes;
+    _hotBytes += bytes.lengthInBytes;
+    while (_hotBytes > _hotByteLimit || _hot.length > _hotEntryLimit) {
+      _hotBytes -= _hot.remove(_hot.keys.first)!.lengthInBytes;
+    }
   }
 
   Future<Uint8List?> _load(
@@ -124,6 +153,7 @@ class BookCoverCache extends BookCoverImages {
       requireDisk: true,
     );
     if (bytes == null || generation != _generation || _disposed) return false;
+    _storeHot(key, bytes);
     _revisions[key] = (_revisions[key] ?? 0) + 1;
     notifyListeners();
     return true;
@@ -389,6 +419,8 @@ class BookCoverCache extends BookCoverImages {
     _inFlight.clear();
     _refreshing.clear();
     _failed.clear();
+    _hot.clear();
+    _hotBytes = 0;
     // Do not invalidate visible covers immediately; that would download them
     // again just as the user finishes clearing the cache.
     await _serialize(() async {
@@ -405,6 +437,8 @@ class BookCoverCache extends BookCoverImages {
   void dispose() {
     _disposed = true;
     _generation++;
+    _hot.clear();
+    _hotBytes = 0;
     _httpClient?.close(force: true);
     super.dispose();
   }

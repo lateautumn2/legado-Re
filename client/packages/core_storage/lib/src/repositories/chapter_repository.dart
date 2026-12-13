@@ -13,6 +13,9 @@ Set<String> uniqueChapterUrls(List<BookChapter> chapters) {
 
 abstract interface class ChapterRepository {
   Future<List<BookChapter>> listChapters(String bookId);
+
+  /// Bounded lookahead anchored to an unchanged chapter in the saved catalog.
+  Future<List<BookChapter>> listReadableAfter(BookChapter current, int limit);
   Future<BookChapter?> getChapter(String bookId, int index);
   Future<String?> getChapterContent(String bookId, int index);
   Future<void> saveChapterContent(String bookId, int index, String content);
@@ -44,6 +47,27 @@ class InMemoryChapterRepository implements ChapterRepository {
     return List<BookChapter>.unmodifiable(
       _chaptersByBook[bookId] ?? const <BookChapter>[],
     );
+  }
+
+  @override
+  Future<List<BookChapter>> listReadableAfter(
+    BookChapter current,
+    int limit,
+  ) async {
+    final chapters = _chaptersByBook[current.bookId];
+    if (chapters == null || limit <= 0) return const [];
+    final anchor = chapters.indexWhere(
+      (chapter) =>
+          chapter.index == current.index &&
+          chapter.id == current.id &&
+          chapter.url == current.url,
+    );
+    if (anchor < 0) return const [];
+    return chapters
+        .skip(anchor + 1)
+        .where((chapter) => !chapter.isVolume && chapter.url.trim().isNotEmpty)
+        .take(limit)
+        .toList(growable: false);
   }
 
   @override

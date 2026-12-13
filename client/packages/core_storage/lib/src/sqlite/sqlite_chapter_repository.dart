@@ -37,6 +37,46 @@ class SqliteChapterRepository implements ChapterRepository {
   }
 
   @override
+  Future<List<BookChapter>> listReadableAfter(
+    BookChapter current,
+    int limit,
+  ) async {
+    if (limit <= 0) return const [];
+    // The (book_id, chapter_index) index seeks directly to the next chapter.
+    // The anchor guard rejects stale reader snapshots after TOC replacement.
+    final rows = _database.raw.select(
+      '''
+      SELECT id, book_id, chapter_index, title, url, start_offset, end_offset, is_volume
+      FROM book_chapters
+      WHERE book_id = ? AND chapter_index > ?
+        AND is_volume = 0
+        AND TRIM(url, char(
+          9, 10, 11, 12, 13, 32, 133, 160, 5760,
+          8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,
+          8232, 8233, 8239, 8287, 12288, 65279
+        )) != ''
+        AND EXISTS (
+          SELECT 1 FROM book_chapters AS current
+          WHERE current.id = ? AND current.book_id = ?
+            AND current.chapter_index = ? AND current.url = ?
+        )
+      ORDER BY chapter_index ASC
+      LIMIT ?;
+      ''',
+      [
+        current.bookId,
+        current.index,
+        current.id,
+        current.bookId,
+        current.index,
+        current.url,
+        limit,
+      ],
+    );
+    return rows.map((row) => _fromRow(row)).toList(growable: false);
+  }
+
+  @override
   Future<BookChapter?> getChapter(String bookId, int index) async {
     final rows = _database.raw.select(
       '''
