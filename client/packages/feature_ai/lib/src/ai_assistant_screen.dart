@@ -1,25 +1,34 @@
-﻿import 'package:core_domain/core_domain.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_ai/src/ai_chat_service.dart';
+import 'package:feature_ai/src/ai_conversation_history.dart';
 import 'package:feature_ai/src/ai_floating_panel.dart';
 import 'package:feature_ai/src/ai_models.dart';
 import 'package:material_ui/material_ui.dart';
 
-class AiAssistantScreen extends StatelessWidget {
+class AiAssistantScreen extends StatefulWidget {
   const AiAssistantScreen({
     super.key,
     required this.modelName,
     this.settings,
     this.chatService,
     this.resolveTools,
-    this.onOpenSettings,
+    this.history,
   });
 
   final String modelName;
   final AppSettings? settings;
   final AiChatService? chatService;
   final Future<List<AiToolDefinition>> Function()? resolveTools;
-  final VoidCallback? onOpenSettings;
+  final AiConversationHistory? history;
+
+  @override
+  State<AiAssistantScreen> createState() => _AiAssistantScreenState();
+}
+
+class _AiAssistantScreenState extends State<AiAssistantScreen> {
+  final _panel = GlobalKey<AiFloatingPanelState>();
+  final _fallbackHistory = InMemoryAiConversationHistory();
 
   @override
   Widget build(BuildContext context) {
@@ -29,30 +38,24 @@ class AiAssistantScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('AI 阅读助手'),
         actions: <Widget>[
-          if (onOpenSettings != null)
-            IconButton(
-              tooltip: 'AI 设置',
-              onPressed: onOpenSettings,
-              icon: const Icon(Icons.tune_rounded),
-            ),
+          IconButton(
+            tooltip: '历史对话',
+            onPressed: () => _panel.currentState?.openHistory(),
+            icon: const Icon(Icons.history_rounded),
+          ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: <Widget>[
-          const MinimalSectionHeader(
-            title: '伴读与工具调用',
-            subtitle: '流式对话 - 内置书架/统计工具 - MCP 扩展',
-          ),
-          const SizedBox(height: 12),
           FloatingCard(
             child: AiFloatingPanel(
-              modelName: modelName,
-              compact: false,
-              settings: settings,
-              chatService: chatService,
-              resolveTools: resolveTools,
-              onOpenAiConfig: onOpenSettings,
+              key: _panel,
+              modelName: widget.modelName,
+              settings: widget.settings,
+              chatService: widget.chatService,
+              resolveTools: widget.resolveTools,
+              history: widget.history ?? _fallbackHistory,
             ),
           ),
         ],

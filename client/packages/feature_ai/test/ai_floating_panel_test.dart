@@ -7,7 +7,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
+      const MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: AiFloatingPanel(
@@ -17,7 +17,6 @@ void main() {
               bookTitle: '当前小说',
               chapterTitle: '第一章',
               readingContext: '阅读片段',
-              onOpenAiConfig: () => fail('Reader settings shortcut was tapped'),
             ),
           ),
         ),
@@ -42,22 +41,35 @@ void main() {
     expect(find.text('一句话总结本章'), findsNothing);
   });
 
-  testWidgets('standalone AI keeps readiness and settings shortcut', (
+  testWidgets('standalone AI has a clean header and history control', (
     tester,
   ) async {
-    var opened = false;
     await tester.pumpWidget(
-      MaterialApp(
-        home: AiAssistantScreen(
-          modelName: 'center-model',
-          onOpenSettings: () => opened = true,
-        ),
-      ),
+      const MaterialApp(home: AiAssistantScreen(modelName: 'center-model')),
     );
-    expect(find.text('内置工具就绪'), findsOneWidget);
-    expect(find.byTooltip('AI 设置'), findsOneWidget);
-    expect(find.text('配置 AI'), findsOneWidget);
-    await tester.tap(find.byTooltip('AI 设置'));
-    expect(opened, isTrue);
+    expect(find.text('center-model'), findsOneWidget);
+    expect(find.textContaining('我是阅读 Re AI 助手'), findsOneWidget);
+    expect(find.text('内置工具就绪'), findsNothing);
+    expect(find.byTooltip('AI 设置'), findsNothing);
+    expect(find.text('配置 AI'), findsNothing);
+    await tester.tap(find.byTooltip('历史对话'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无历史对话'), findsOneWidget);
+    await tester.tap(find.text('新建对话'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '要删除的对话');
+    await tester.tap(find.text('发送'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('历史对话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('删除对话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('要删除的对话'), findsNothing);
+    await tester.tap(find.byTooltip('历史对话'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无历史对话'), findsOneWidget);
   });
 }

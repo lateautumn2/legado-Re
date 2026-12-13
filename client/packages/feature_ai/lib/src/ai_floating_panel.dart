@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_ai/src/ai_chat_service.dart';
+import 'package:feature_ai/src/ai_conversation_history.dart';
 import 'package:feature_ai/src/ai_models.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,7 +19,7 @@ class AiFloatingPanel extends StatefulWidget {
     this.settings,
     this.chatService,
     this.resolveTools,
-    this.onOpenAiConfig,
+    this.history,
   });
 
   final String modelName;
@@ -30,23 +31,26 @@ class AiFloatingPanel extends StatefulWidget {
   final AppSettings? settings;
   final AiChatService? chatService;
   final Future<List<AiToolDefinition>> Function()? resolveTools;
-  final VoidCallback? onOpenAiConfig;
+  final AiConversationHistory? history;
 
   @override
-  State<AiFloatingPanel> createState() => _AiFloatingPanelState();
+  AiFloatingPanelState createState() => AiFloatingPanelState();
 }
 
-class _AiFloatingPanelState extends State<AiFloatingPanel> {
+class AiFloatingPanelState extends State<AiFloatingPanel> {
   final TextEditingController _promptController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
-  final List<AiChatMessage> _messages = <AiChatMessage>[
-    const AiChatMessage(
-      id: 'welcome',
-      role: AiRole.assistant,
-      content: '你好，我是阅读R AI 助手。你可以让我总结章节、分析人物关系，或调用书架与书源工具帮你找书。',
-    ),
-  ];
+  static const _welcome = AiChatMessage(
+    id: 'welcome',
+    role: AiRole.assistant,
+    content: '你好，我是阅读 Re AI 助手。可以帮你总结章节、梳理人物关系，也可以从书架和书源中找书。',
+  );
+  final List<AiChatMessage> _messages = <AiChatMessage>[_welcome];
+
+  String? _conversationId;
+  int _requestGeneration = 0;
+  bool _historyOpen = false;
 
   StreamSubscription<AiStreamEvent>? _streamSub;
   bool _streaming = false;
@@ -54,6 +58,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
 
   @override
   void dispose() {
+    if (_streaming) _persistConversation(showFailure: false);
     unawaited(_streamSub?.cancel());
     _promptController.dispose();
     _scrollController.dispose();
@@ -62,7 +67,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      if (mounted && _scrollController.hasClients) {
         unawaited(
           _scrollController.animateTo(
             _scrollController.position.maxScrollExtent,
@@ -92,7 +97,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
   }
 
   Future<void> _send([String? presetPrompt]) async {
-    if (_streaming) {
+    if (_streaming || _historyOpen) {
       return;
     }
     final text = (presetPrompt ?? _promptController.text).trim();
@@ -104,7 +109,9 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
       _promptController.clear();
     }
 
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final timestamp = DateTime.now();
+    final now = timestamp.millisecondsSinceEpoch;
+    _conversationId ??= timestamp.microsecondsSinceEpoch.toString();
     final userMsg = AiChatMessage(
       id: 'user_$now',
       role: AiRole.user,
@@ -127,17 +134,18 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
           AiChatMessage(
             id: 'unconfigured_$now',
             role: AiRole.assistant,
-            content: widget.readerPresentation || widget.onOpenAiConfig == null
-                ? '尚未配置 OpenAI 兼容服务或 API Key。\n请到「设置 → AI 设置」填写 Base URL、API Key 与模型。'
-                : '尚未配置 OpenAI 兼容服务或 API Key。\n请点击上方「配置 AI」填写 Base URL、API Key 与模型后即可开启流式对话与 MCP 工具调用。',
+            content:
+                '尚未配置 OpenAI 兼容服务或 API Key。\n请到「设置 → AI 设置」填写 Base URL、API Key 与模型。',
             createdAtMs: now + 1,
           ),
         );
       });
+      _persistConversation();
       _scrollToBottom();
       return;
     }
 
+    final generation = ++_requestGeneration;
     final assistantId = 'assistant_$now';
     setState(() {
       _messages.add(userMsg);
@@ -152,6 +160,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
       _streaming = true;
       _statusBanner = '正在思考...';
     });
+    _persistConversation();
     _scrollToBottom();
 
     var resolvedTools = const <AiToolDefinition>[];
@@ -163,8 +172,18 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
       }
     }
 
+    if (!mounted || generation != _requestGeneration) return;
+    await _streamSub?.cancel();
+    if (!mounted || generation != _requestGeneration) return;
+
     final history = _messages
-        .where((m) => m.id != 'welcome' && m.id != assistantId)
+        .where(
+          (m) =>
+              m.id != 'welcome' &&
+              m.id != assistantId &&
+              !m.id.startsWith('unconfigured_') &&
+              m.content.isNotEmpty,
+        )
         .toList(growable: false);
 
     final stream = service.streamChat(
@@ -176,10 +195,9 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
       tools: resolvedTools,
     );
 
-    await _streamSub?.cancel();
     _streamSub = stream.listen(
       (event) {
-        if (!mounted) {
+        if (!mounted || generation != _requestGeneration) {
           return;
         }
         setState(() {
@@ -212,10 +230,11 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
             _statusBanner = null;
           }
         });
+        if (event.error != null || event.isDone) _persistConversation();
         _scrollToBottom();
       },
       onError: (Object error) {
-        if (!mounted) {
+        if (!mounted || generation != _requestGeneration) {
           return;
         }
         setState(() {
@@ -226,27 +245,199 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
           _streaming = false;
           _statusBanner = null;
         });
+        _persistConversation();
+        _scrollToBottom();
       },
       onDone: () {
-        if (mounted) {
+        if (!mounted || generation != _requestGeneration) return;
+        _streamSub = null;
+        if (_streaming) {
           setState(() {
             _streaming = false;
             _statusBanner = null;
           });
+          _persistConversation();
         }
       },
     );
   }
 
   Future<void> _stopStreaming() async {
+    ++_requestGeneration;
     await _streamSub?.cancel();
     _streamSub = null;
     if (mounted) {
       setState(() {
         _streaming = false;
         _statusBanner = null;
+        _messages.removeWhere((message) => message.content.isEmpty);
       });
+      _persistConversation();
     }
+  }
+
+  void _persistConversation({bool showFailure = true}) {
+    final id = _conversationId;
+    final history = widget.history;
+    if (id == null || history == null) return;
+    final messages = _messages
+        .where(
+          (message) => message.id != 'welcome' && message.content.isNotEmpty,
+        )
+        .toList(growable: false);
+    if (!messages.any((message) => message.role == AiRole.user)) return;
+    try {
+      history.write(
+        AiConversation(
+          id: id,
+          updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+          messages: messages,
+        ),
+      );
+    } catch (_) {
+      if (showFailure) _showHistoryError('无法保存历史对话');
+    }
+  }
+
+  void _showHistoryError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> openHistory() async {
+    final history = widget.history;
+    if (history == null || _historyOpen) return;
+    if (_streaming) {
+      _showHistoryError('请等待回复完成，或先停止生成');
+      return;
+    }
+    List<AiConversation> entries;
+    try {
+      entries = history.readAll();
+    } catch (_) {
+      _showHistoryError('无法读取历史对话');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    _historyOpen = true;
+    try {
+      final selection = await showFloatingSheet<(bool, AiConversation?)>(
+        context: context,
+        title: '历史对话',
+        builder: (sheetContext) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            FilledButton.icon(
+              onPressed: () => Navigator.of(sheetContext).pop((true, null)),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('新建对话'),
+            ),
+            const SizedBox(height: 12),
+            if (entries.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 18),
+                child: Center(child: Text('暂无历史对话')),
+              )
+            else
+              SizedBox(
+                height: (entries.length * 72.0)
+                    .clamp(0.0, MediaQuery.sizeOf(sheetContext).height * .45)
+                    .toDouble(),
+                child: ListView.builder(
+                  padding: EdgeInsets.zero,
+                  primary: false,
+                  itemCount: entries.length,
+                  itemBuilder: (_, index) {
+                    final entry = entries[index];
+                    final when = DateTime.fromMillisecondsSinceEpoch(
+                      entry.updatedAtMs,
+                    );
+                    final localizations = MaterialLocalizations.of(
+                      sheetContext,
+                    );
+                    return ListTile(
+                      leading: Icon(
+                        entry.id == _conversationId
+                            ? Icons.mark_chat_read_outlined
+                            : Icons.chat_bubble_outline_rounded,
+                      ),
+                      title: Text(
+                        entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${localizations.formatShortDate(when)} '
+                        '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(when))}',
+                      ),
+                      trailing: IconButton(
+                        tooltip: '删除对话',
+                        onPressed: () =>
+                            Navigator.of(sheetContext).pop((false, entry)),
+                        icon: const Icon(Icons.delete_outline_rounded),
+                      ),
+                      onTap: () =>
+                          Navigator.of(sheetContext).pop((true, entry)),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || selection == null) return;
+      final (open, entry) = selection;
+      if (open) {
+        _switchConversation(entry);
+      } else if (entry != null) {
+        final confirmed = await showAppDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('删除对话？'),
+            content: Text(
+              entry.title,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('删除'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        try {
+          history.delete(entry.id);
+          if (_conversationId == entry.id) _switchConversation(null);
+        } catch (_) {
+          _showHistoryError('无法删除对话');
+        }
+      }
+    } finally {
+      _historyOpen = false;
+    }
+  }
+
+  void _switchConversation(AiConversation? entry) {
+    if (entry != null && entry.id == _conversationId) return;
+    _promptController.clear();
+    setState(() {
+      _conversationId = entry?.id;
+      _messages
+        ..clear()
+        ..add(_welcome)
+        ..addAll(entry?.messages ?? const <AiChatMessage>[]);
+    });
+    _scrollToBottom();
   }
 
   void _clearConversation() {
@@ -269,11 +460,6 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final hasConfig =
-        (widget.settings?.aiBaseUrl.trim().isNotEmpty ?? false) &&
-        (widget.settings?.aiApiKey.trim().isNotEmpty ?? false);
-    final mcpCount =
-        widget.settings?.mcpServers.where((s) => s.enabled).length ?? 0;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -288,30 +474,10 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
               icon: Icons.auto_awesome_outlined,
               selected: true,
             ),
-            if (!widget.readerPresentation)
-              MinimalPill(
-                label: mcpCount > 0 ? 'MCP ($mcpCount)' : '内置工具就绪',
-                icon: Icons.extension_outlined,
-              ),
             if (widget.bookTitle != null && widget.bookTitle!.isNotEmpty)
               MinimalPill(
                 label: '《${widget.bookTitle!}》',
                 icon: Icons.menu_book_outlined,
-              ),
-            if (!widget.readerPresentation && widget.onOpenAiConfig != null)
-              MinimalPill(
-                label: hasConfig ? 'AI 设置' : '配置 AI',
-                icon: Icons.tune_rounded,
-                selected: !hasConfig,
-                onTap: widget.onOpenAiConfig,
-              ),
-            if (!widget.readerPresentation &&
-                _messages.length > 1 &&
-                !_streaming)
-              MinimalPill(
-                label: '清空对话',
-                icon: Icons.delete_sweep_outlined,
-                onTap: _clearConversation,
               ),
           ],
         ),
@@ -481,7 +647,7 @@ class _AiFloatingPanelState extends State<AiFloatingPanel> {
                   maxLines: 3,
                   onSubmitted: (_) => unawaited(_send()),
                   decoration: InputDecoration(
-                    hintText: '输入阅读问题、MCP 指令或书源查询...',
+                    hintText: '输入阅读问题，或试试让助手帮你找书…',
                     hintStyle: TextStyle(color: tokens.inkMuted, fontSize: 13),
                     border: InputBorder.none,
                   ),

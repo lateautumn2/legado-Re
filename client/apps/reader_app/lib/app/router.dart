@@ -21,6 +21,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:reader_app/app/ai_conversation_store.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_download.dart';
@@ -1198,7 +1199,7 @@ class _AiRoute extends ConsumerWidget {
       settings: settings,
       chatService: ref.read(aiChatServiceProvider),
       resolveTools: () => _resolveAppAiTools(ref, settings),
-      onOpenSettings: () => unawaited(context.push('/settings/ai')),
+      history: ref.watch(aiConversationHistoryProvider),
     );
   }
 }
