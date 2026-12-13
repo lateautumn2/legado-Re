@@ -22,8 +22,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
+import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_download.dart';
-import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/cache_management.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
 import 'package:reader_app/app/providers.dart';
@@ -489,7 +489,9 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           return;
         }
       }
-      final imported = await ref.read(localBookImporterProvider).pickAndImport();
+      final imported = await ref.read(bookDirectoryMigrationProvider).withFiles(
+        () => ref.read(localBookImporterProvider).pickAndImport(),
+      );
       if (imported == null || !context.mounted) {
         return;
       }
@@ -992,32 +994,34 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         }
         return refreshed;
       },
-      onDownload: (book, chapters, onProgress, isCancelled) async {
-        final storage = ref.read(bookFileStorageProvider);
-        try {
-          final file = await ref.read(bookDownloadServiceProvider).download(
-                book: book,
-                storage: storage,
-                loadChapters: () async => chapters.isNotEmpty
-                    ? chapters
-                    : await onlineService.loadCatalogForDownload(
-                        book,
-                        isCancelled: isCancelled,
-                      ),
-                loadContent: (chapter) => onlineService.loadChapterForDownload(
-                  book,
-                  chapter,
+      onDownload: (book, chapters, onProgress, isCancelled) {
+        return ref.read(bookDirectoryMigrationProvider).withFiles(() async {
+          final storage = ref.read(bookFileStorageProvider);
+          try {
+            final file = await ref.read(bookDownloadServiceProvider).download(
+                  book: book,
+                  storage: storage,
+                  loadChapters: () async => chapters.isNotEmpty
+                      ? chapters
+                      : await onlineService.loadCatalogForDownload(
+                          book,
+                          isCancelled: isCancelled,
+                        ),
+                  loadContent: (chapter) => onlineService.loadChapterForDownload(
+                    book,
+                    chapter,
+                    isCancelled: isCancelled,
+                  ),
+                  onProgress: onProgress,
                   isCancelled: isCancelled,
-                ),
-                onProgress: onProgress,
-                isCancelled: isCancelled,
-              );
-          return file.path;
-        } on BookDownloadCancelled {
-          return null;
-        } on FileSystemException {
-          throw const BookDownloadException('无法写入书籍存储目录，请在阅读设置中检查');
-        }
+                );
+            return file.path;
+          } on BookDownloadCancelled {
+            return null;
+          } on FileSystemException {
+            throw const BookDownloadException('无法写入书籍存储目录，请在阅读设置中检查');
+          }
+        });
       },
       onLoadCandidates: onlineService.findChangeSourceCandidates,
       onSwitchSource: (currentBook, candidate) async {
@@ -1400,19 +1404,27 @@ class _LibraryReadingSettingsRoute extends ConsumerStatefulWidget {
 class _LibraryReadingSettingsRouteState
     extends ConsumerState<_LibraryReadingSettingsRoute> {
   bool _working = false;
+  bool _movingFiles = false;
 
   Future<void> _chooseBookStorage() async {
     final selected = await FilePicker.platform.getDirectoryPath(
       dialogTitle: '选择书籍存储目录',
     );
     if (!mounted || selected == null) return;
-    final newPath = await BookFileStorage.validateSelection(selected);
-    if (!mounted) return;
-    ref.read(bookFileDirectoryProvider.notifier).selectValidatedDirectory(newPath);
-    if (widget.configureStorage) {
-      context.pop(true);
-    } else {
-      _message('已更新书籍目录。已有书籍保留在原位置。');
+    setState(() => _movingFiles = true);
+    try {
+      final result = await ref.read(bookFileDirectoryProvider.notifier).moveTo(selected);
+      if (!mounted) return;
+      if (widget.configureStorage) {
+        context.pop(true);
+      } else {
+        final detail = result.oldCopiesKept == 0
+            ? ''
+            : '，有 ${result.oldCopiesKept} 个旧副本未删除';
+        _message('已更新书籍目录，迁移 ${result.moved} 个文件$detail。');
+      }
+    } finally {
+      if (mounted) setState(() => _movingFiles = false);
     }
   }
 
@@ -1471,8 +1483,10 @@ class _LibraryReadingSettingsRouteState
           await Clipboard.setData(ClipboardData(text: path!));
           if (mounted) _message('已复制当前路径');
       }
+    } on BookDirectoryMigrationException catch (error) {
+      if (mounted) _message(error.message);
     } catch (_) {
-      if (mounted) _message('无法访问此目录，请选择应用可写的本地文件夹。');
+      if (mounted) _message('迁移未完成，原目录不变。请检查目录权限或可用空间。');
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -1484,14 +1498,19 @@ class _LibraryReadingSettingsRouteState
 
   @override
   Widget build(BuildContext context) {
-    return LibraryReadingSettingsScreen(
-      settings: ref.watch(appSettingsProvider),
-      onChanged: ref.read(appSettingsProvider.notifier).updateSettings,
-      bookStoragePath: ref.watch(bookFileStoragePathProvider).asData?.value,
-      onBookStorageTap: _editBookStorage,
-      configuringBookStorage: widget.configureStorage &&
-          ref.watch(bookFileDirectoryProvider) == null,
-      onUseDefaultBookStorage: _working ? null : _useDefaultDirectory,
+    return PopScope(
+      canPop: !_movingFiles,
+      child: LibraryReadingSettingsScreen(
+        settings: ref.watch(appSettingsProvider),
+        onChanged: ref.read(appSettingsProvider.notifier).updateSettings,
+        bookStoragePath: _movingFiles
+            ? '正在迁移书籍，请稍候…'
+            : ref.watch(bookFileStoragePathProvider).asData?.value,
+        onBookStorageTap: _editBookStorage,
+        configuringBookStorage: widget.configureStorage &&
+            ref.watch(bookFileDirectoryProvider) == null,
+        onUseDefaultBookStorage: _working ? null : _useDefaultDirectory,
+      ),
     );
   }
 }

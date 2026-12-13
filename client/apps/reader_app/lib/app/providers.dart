@@ -10,6 +10,7 @@ import 'package:feature_ai/feature_ai.dart';
 import 'package:feature_tts/feature_tts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/local_book_importer.dart';
 import 'package:reader_app/app/online_book_service.dart';
@@ -186,6 +187,10 @@ final Provider<List<ReplaceRule>> initialReplaceRulesProvider =
 final Provider<List<Bookmark>> initialAllBookmarksProvider =
     Provider<List<Bookmark>>((ref) => const <Bookmark>[]);
 
+final bookDirectoryMigrationProvider = Provider<BookDirectoryMigration>(
+  (ref) => BookDirectoryMigration(),
+);
+
 final bookFileDirectoryProvider =
     NotifierProvider<BookFileDirectoryNotifier, String?>(
       BookFileDirectoryNotifier.new,
@@ -209,7 +214,57 @@ class BookFileDirectoryNotifier extends Notifier<String?> {
   void useDefaultDirectory() => selectValidatedDirectory('');
 
   void selectValidatedDirectory(String? path) {
+    _savePath(ref.read(databaseProvider), path);
+    state = path;
+  }
+
+  Future<BookDirectoryMove> moveTo(String selectedPath) async {
     final db = ref.read(databaseProvider);
+    final migration = ref.read(bookDirectoryMigrationProvider);
+    late String committedPath;
+    late Map<String, String> relocated;
+    final result = await migration.move(
+      previous: BookFileStorage(customPath: state == '' ? null : state),
+      selectedPath: selectedPath,
+      localBookPaths: () => db == null
+          ? ref.read(booksProvider).where((book) => book.isLocal)
+                .map((book) => book.filePath).whereType<String>()
+          : db.raw.select(
+              'SELECT file_path FROM books WHERE is_local = 1 AND file_path IS NOT NULL;',
+            ).map((row) => row['file_path'] as String),
+      commit: (newPath, paths) {
+        if (db != null) {
+          final sql = db.raw;
+          sql.execute('BEGIN IMMEDIATE;');
+          try {
+            for (final entry in paths.entries) {
+              sql.execute(
+                'UPDATE books SET file_path = ?, '
+                'origin_url = CASE WHEN origin_url = ? THEN ? ELSE origin_url END '
+                'WHERE is_local = 1 AND file_path = ?;',
+                [entry.value, entry.key, entry.value, entry.key],
+              );
+            }
+            _savePath(db, newPath);
+            sql.execute('COMMIT;');
+          } catch (_) {
+            sql.execute('ROLLBACK;');
+            rethrow;
+          }
+        }
+        committedPath = newPath;
+        relocated = paths;
+      },
+    );
+    // Notifications must not throw into the file rollback after SQLite commits.
+    if (ref.mounted) {
+      state = committedPath;
+      ref.read(booksProvider.notifier).relocateFiles(relocated);
+    }
+    return result;
+  }
+
+  void _savePath(LegadoDatabase? db, String? path) {
     if (path == null) {
       db?.raw.execute('DELETE FROM app_kv WHERE key = ?;', [_key]);
     } else {
@@ -219,7 +274,6 @@ class BookFileDirectoryNotifier extends Notifier<String?> {
         [_key, path],
       );
     }
-    state = path;
   }
 }
 
@@ -422,6 +476,20 @@ class BooksNotifier extends Notifier<List<Book>> {
       return;
     }
     state = books;
+  }
+
+  void relocateFiles(Map<String, String> paths) {
+    if (paths.isEmpty) return;
+    state = [
+      for (final book in state)
+        if (paths[book.isLocal ? book.filePath : null] case final String destination)
+          book.copyWith(
+            filePath: destination,
+            originUrl: book.originUrl == book.filePath ? destination : book.originUrl,
+          )
+        else
+          book,
+    ];
   }
 
   void addImportedBook(Book book) {
