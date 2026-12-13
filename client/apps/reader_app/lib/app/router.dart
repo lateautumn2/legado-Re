@@ -1385,7 +1385,7 @@ class _BackupConfigRoute extends ConsumerWidget {
   }
 }
 
-enum _BookDirectoryAction { choose, open, copy, reset }
+enum _BookDirectoryAction { choose, open, copy }
 
 class _LibraryReadingSettingsRoute extends ConsumerStatefulWidget {
   const _LibraryReadingSettingsRoute({required this.configureStorage});
@@ -1417,7 +1417,7 @@ class _LibraryReadingSettingsRouteState
   }
 
   void _useDefaultDirectory() {
-    if (_working) return;
+    if (_working || ref.read(bookFileDirectoryProvider) != null) return;
     try {
       ref.read(bookFileDirectoryProvider.notifier).useDefaultDirectory();
       context.pop(true);
@@ -1454,11 +1454,6 @@ class _LibraryReadingSettingsRouteState
               value: _BookDirectoryAction.copy,
               label: '复制当前路径',
             ),
-          if (storage.customPath != null)
-            const FloatingMenuItem(
-              value: _BookDirectoryAction.reset,
-              label: '恢复默认目录',
-            ),
         ],
       );
       if (!mounted || action == null) return;
@@ -1475,10 +1470,6 @@ class _LibraryReadingSettingsRouteState
         case _BookDirectoryAction.copy:
           await Clipboard.setData(ClipboardData(text: path!));
           if (mounted) _message('已复制当前路径');
-        case _BookDirectoryAction.reset:
-          ref.read(bookFileDirectoryProvider.notifier)
-              .useDefaultDirectory();
-          _message('已恢复默认目录。已有书籍保留在原位置。');
       }
     } catch (_) {
       if (mounted) _message('无法访问此目录，请选择应用可写的本地文件夹。');
@@ -1498,7 +1489,8 @@ class _LibraryReadingSettingsRouteState
       onChanged: ref.read(appSettingsProvider.notifier).updateSettings,
       bookStoragePath: ref.watch(bookFileStoragePathProvider).asData?.value,
       onBookStorageTap: _editBookStorage,
-      configuringBookStorage: widget.configureStorage,
+      configuringBookStorage: widget.configureStorage &&
+          ref.watch(bookFileDirectoryProvider) == null,
       onUseDefaultBookStorage: _working ? null : _useDefaultDirectory,
     );
   }

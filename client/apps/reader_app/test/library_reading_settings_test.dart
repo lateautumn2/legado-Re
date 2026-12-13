@@ -6,6 +6,7 @@ import 'package:feature_settings/feature_settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/legado_app.dart';
 import 'package:reader_app/app/local_book_importer.dart';
 import 'package:reader_app/app/providers.dart';
@@ -116,6 +117,9 @@ void main() {
       ProviderScope(
         overrides: [
           initialBooksProvider.overrideWithValue(const [_novel, _video]),
+          bookFileStorageProvider.overrideWithValue(
+            BookFileStorage(customPath: '测试书库目录'),
+          ),
           bookFileStoragePathProvider.overrideWith((ref) async => '测试书库目录'),
           initialSettingsProvider.overrideWithValue(
             const AppSettings(enableReplaceRules: false),
@@ -143,6 +147,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('选择存储目录'), findsOneWidget);
     expect(find.text('复制当前路径'), findsOneWidget);
+    expect(find.text('恢复默认目录'), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
@@ -211,6 +216,9 @@ void main() {
             AppSettings(libraryReading: preferences),
           ),
           initialBooksProvider.overrideWithValue(const [_novel, _video]),
+          bookFileStorageProvider.overrideWithValue(
+            BookFileStorage(customPath: '测试书库目录'),
+          ),
           bookFileStoragePathProvider.overrideWith((ref) async => '测试书库目录'),
           chapterRepositoryProvider.overrideWithValue(chapters),
         ],
