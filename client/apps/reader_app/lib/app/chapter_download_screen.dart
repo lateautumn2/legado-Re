@@ -4,22 +4,15 @@ import 'dart:io';
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/book_download.dart';
+import 'package:reader_app/app/book_download_dialogs.dart';
 import 'package:reader_app/app/providers.dart';
 
-enum _DirectoryAction { settings, useDefault }
-
 class ChapterDownloadRouteArgs {
-  const ChapterDownloadRouteArgs(
-    this.book, {
-    this.wholeBook = false,
-    this.initialChapters = const [],
-  });
+  const ChapterDownloadRouteArgs(this.book, {this.initialChapters = const []});
 
   final Book book;
-  final bool wholeBook;
   final List<BookChapter> initialChapters;
 }
 
@@ -28,7 +21,6 @@ class ChapterDownloadScreen extends ConsumerStatefulWidget {
 
   final ChapterDownloadRouteArgs args;
   Book get book => args.book;
-  bool get wholeBook => args.wholeBook;
 
   @override
   ConsumerState<ChapterDownloadScreen> createState() =>
@@ -70,56 +62,12 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
       setState(() {
         _catalog = [...catalog]..sort((a, b) => a.index.compareTo(b.index));
         _selected.clear();
-        if (widget.wholeBook) {
-          for (var i = 0; i < _catalog.length; i++) {
-            if (!_catalog[i].isVolume) _selected.add(i);
-          }
-        }
       });
-      if (widget.wholeBook && _selected.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_startDownload());
-        });
-      }
     } catch (_) {
       if (mounted) setState(() => _catalogError = '目录加载失败，请重试');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
-  }
-
-  Future<bool> _chooseDestination() async {
-    if (ref.read(bookFileStorageProvider).customPath != null) return true;
-    final action = await showDialog<_DirectoryAction>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('建议使用公共目录'),
-        content: const Text(
-          '将书籍保存到系统允许写入的公共目录，在文件管理器里更容易找到。'
-          '你也可以继续下载到应用默认目录。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(_DirectoryAction.useDefault),
-            child: const Text('用默认目录下载'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(_DirectoryAction.settings),
-            child: const Text('去设置'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || action == null) return false;
-    if (action == _DirectoryAction.useDefault) return true;
-    return await context.push<bool>('/settings/reading?configureStorage=1') ==
-        true;
   }
 
   Future<void> _startDownload() async {
@@ -138,7 +86,7 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
     });
     bool cancelled() => !mounted || _cancelled;
     try {
-      if (!await _chooseDestination() || !mounted) return;
+      if (!await confirmBookDownloadDirectory(context, ref) || !mounted) return;
       final online = ref.read(onlineBookServiceProvider);
       final downloadService = ref.read(bookDownloadServiceProvider);
       final storage = ref.read(bookFileStorageProvider);
@@ -187,7 +135,7 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
     final progress = _progress;
     return Scaffold(
       backgroundColor: context.tokens.canvasBg,
-      appBar: AppBar(title: Text(widget.wholeBook ? '全文下载' : '分章下载')),
+      appBar: AppBar(title: const Text('分章下载')),
       body: SafeArea(
         top: false,
         child: Column(
@@ -220,70 +168,64 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
             else if (selectable == 0)
               const Expanded(child: Center(child: Text('目录中没有可下载的章节')))
             else ...[
-              if (widget.wholeBook)
-                Expanded(
-                  child: Center(child: Text('共 $selectable 章，将保存为一个 TXT')),
-                )
-              else ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    children: [
-                      Text('已选 ${_selected.length} / $selectable 章'),
-                      TextButton(
-                        onPressed: _preparing || _selected.length == selectable
-                            ? null
-                            : () => setState(() {
-                                for (var i = 0; i < _catalog.length; i++) {
-                                  if (!_catalog[i].isVolume) _selected.add(i);
-                                }
-                              }),
-                        child: const Text('全选'),
-                      ),
-                      TextButton(
-                        onPressed: _preparing || _selected.isEmpty
-                            ? null
-                            : () => setState(_selected.clear),
-                        child: const Text('清空'),
-                      ),
-                    ],
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text('已选 ${_selected.length} / $selectable 章'),
+                    TextButton(
+                      onPressed: _preparing || _selected.length == selectable
+                          ? null
+                          : () => setState(() {
+                              for (var i = 0; i < _catalog.length; i++) {
+                                if (!_catalog[i].isVolume) _selected.add(i);
+                              }
+                            }),
+                      child: const Text('全选'),
+                    ),
+                    TextButton(
+                      onPressed: _preparing || _selected.isEmpty
+                          ? null
+                          : () => setState(_selected.clear),
+                      child: const Text('清空'),
+                    ),
+                  ],
                 ),
-                const HairlineDivider(),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: _catalog.length,
-                    itemBuilder: (context, index) {
-                      final chapter = _catalog[index];
-                      if (chapter.isVolume) {
-                        return ListTile(
-                          title: Text(
-                            chapter.title,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        );
-                      }
-                      return CheckboxListTile(
-                        value: _selected.contains(index),
-                        title: Text(chapter.title),
-                        onChanged: _preparing
-                            ? null
-                            : (checked) {
-                                setState(() {
-                                  if (checked == true) {
-                                    _selected.add(index);
-                                  } else {
-                                    _selected.remove(index);
-                                  }
-                                });
-                              },
+              ),
+              const HairlineDivider(),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: _catalog.length,
+                  itemBuilder: (context, index) {
+                    final chapter = _catalog[index];
+                    if (chapter.isVolume) {
+                      return ListTile(
+                        title: Text(
+                          chapter.title,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
                       );
-                    },
-                  ),
+                    }
+                    return CheckboxListTile(
+                      value: _selected.contains(index),
+                      title: Text(chapter.title),
+                      onChanged: _preparing
+                          ? null
+                          : (checked) {
+                              setState(() {
+                                if (checked == true) {
+                                  _selected.add(index);
+                                } else {
+                                  _selected.remove(index);
+                                }
+                              });
+                            },
+                    );
+                  },
                 ),
-              ],
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
                 child: Column(
@@ -316,7 +258,7 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
                         onPressed: _preparing || _selected.isEmpty
                             ? null
                             : _startDownload,
-                        child: Text(widget.wholeBook ? '下载全文' : '下载所选章节'),
+                        child: const Text('下载所选章节'),
                       ),
                   ],
                 ),

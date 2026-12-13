@@ -6,11 +6,13 @@ import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:core_storage/core_storage.dart';
 import 'package:feature_bookshelf/feature_bookshelf.dart';
+import 'package:feature_reader/feature_reader.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/book_download.dart';
+import 'package:reader_app/app/book_download_dialogs.dart';
 import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/legado_app.dart';
 import 'package:reader_app/app/online_book_service.dart';
@@ -190,14 +192,15 @@ void main() {
     (false, false),
     (true, false),
     (false, true),
+    (true, true),
   ]) {
     final name = wholeBook
-        ? '书架长按仅提供全文下载，完整目录写入单个 TXT'
+        ? (useDefault ? '默认目录：全文下载先选位置再显示进度' : '自选目录：全文下载弹窗留在书架')
         : useDefault
-        ? '详情页分章下载前建议公共目录，并允许继续'
-        : '详情页勾选指定章节并下载离线文件';
+        ? '分章下载前建议公共目录，并允许继续'
+        : '勾选指定章节并下载离线文件';
     testWidgets(name, (tester) async {
-      tester.view.physicalSize = const Size(420, 1000);
+      tester.view.physicalSize = Size(useDefault ? 360 : 420, 880);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -235,20 +238,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('下载书籍'), findsNothing);
       expect(find.text('全文下载'), findsNothing);
-      expect(find.text('分章下载'), findsOneWidget);
+      expect(find.text('分章下载'), findsNothing);
+      router.pop();
+      await tester.pumpAndSettle();
+      final shelfLocation = router.routeInformationProvider.value.uri;
       final action = find.text('下载所选章节');
       if (wholeBook) {
-        router.pop();
-        await tester.pumpAndSettle();
         await tester.longPress(find.text(_book.title).first);
         await tester.pumpAndSettle();
         expect(find.text('分章下载'), findsNothing);
         await tester.tap(find.text('全文下载'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
-        expect(find.text('全文下载'), findsOneWidget);
+        expect(find.byType(BookshelfScreen), findsOneWidget);
+        expect(router.routeInformationProvider.value.uri, shelfLocation);
+        expect(find.byType(AlertDialog), findsOneWidget);
         expect(find.byType(CheckboxListTile), findsNothing);
+        expect(
+          find.byType(LinearProgressIndicator),
+          useDefault ? findsNothing : findsOneWidget,
+        );
       } else {
+        unawaited(router.push<void>('/reader/${_book.id}'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ReaderScreen), findsOneWidget);
+        await tester.tapAt(const Offset(180, 440));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
+        expect(find.text('批量下载'), findsNothing);
         await tester.tap(find.text('分章下载'));
         await tester.pumpAndSettle();
         expect(find.text('已选 0 / 2 章'), findsOneWidget);
@@ -269,27 +287,26 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('已选 1 / 2 章'), findsOneWidget);
       }
-      final suggestion = find.text('建议使用公共目录');
+      final suggestion = find.text('选择书籍存储目录');
       if (useDefault) {
-        await tester.tap(action);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
+        if (!wholeBook) {
+          await tester.tap(action);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+        }
         expect(suggestion, findsOneWidget);
-        await tester.tap(find.text('去设置'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(find.text('书籍存储目录').hitTestable(), findsOneWidget);
-        router.pop();
-        await tester.pumpAndSettle();
-        expect(find.text('已选 1 / 2 章'), findsOneWidget);
-
+        final useDefaultButton = find.text('用默认目录');
+        expect(
+          tester.getCenter(find.text('取消')).dy,
+          tester.getCenter(useDefaultButton).dy,
+        );
+        expect(
+          tester.getCenter(find.text('选择目录')).dy,
+          tester.getCenter(useDefaultButton).dy,
+        );
+        await tester.tap(useDefaultButton);
+      } else if (!wholeBook) {
         await tester.tap(action);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 400));
-        expect(suggestion, findsOneWidget);
-      }
-      if (!wholeBook) {
-        await tester.tap(useDefault ? find.text('用默认目录下载') : action);
       }
       final directory = useDefault
           ? Directory('${root.path}${Platform.pathSeparator}books')
@@ -328,6 +345,47 @@ void main() {
       }
     });
   }
+
+  testWidgets('全文进度弹窗支持取消，并保留原页面', (tester) async {
+    final pending = Completer<File>();
+    late bool Function() isCancelled;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => unawaited(
+                showWholeBookDownload(
+                  context,
+                  download: (onProgress, cancel) {
+                    isCancelled = cancel;
+                    onProgress((completed: 1, total: 3));
+                    return pending.future;
+                  },
+                ),
+              ),
+              child: const Text('书架原页面'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('书架原页面'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 3 章'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      1 / 3,
+    );
+    await tester.tap(find.text('取消下载'));
+    expect(isCancelled(), isTrue);
+    pending.completeError(const BookDownloadCancelled());
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('书架原页面'), findsOneWidget);
+  });
 
   test('单章、不同选章与整本 TXT 使用独立文件名', () async {
     Future<File> export(List<BookChapter> chapters, {bool subset = false}) =>

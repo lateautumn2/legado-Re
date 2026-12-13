@@ -340,7 +340,7 @@ void main() {
       expect(find.text('本地书籍不支持换源'), findsOneWidget);
     });
 
-    testWidgets('R2 More sheet renders book info card, 4x2 grid, bookmark toggle, address, loginUi, replace return reload & batch placeholder',
+    testWidgets('R2 More sheet renders book info card, 4x2 grid, bookmark toggle, address, loginUi, replace return reload & chapter download',
         (tester) async {
       tester.view.physicalSize = const Size(375, 812);
       tester.view.devicePixelRatio = 1.0;
@@ -349,6 +349,7 @@ void main() {
 
       var replaceRuleApplied = false;
       var infoOpened = false;
+      var chapterDownloadOpened = false;
       String? savedVarJson;
       final bookmarks = <Bookmark>[];
 
@@ -377,6 +378,7 @@ void main() {
                 () => bookmarks.removeWhere((b) => b.id == id),
               ),
               onOpenBookInfo: () async => infoOpened = true,
+              onOpenChapterDownload: () => chapterDownloadOpened = true,
               onOpenReplaceRules: () async => replaceRuleApplied = true,
               onSaveSourceVariable: (_, val) async => savedVarJson = val,
               loadChapterContent: (chapter, {forceRefresh = false}) async =>
@@ -404,8 +406,7 @@ void main() {
         '替换净化',
         '换源',
         '刷新',
-        '批量下载',
-        '敬请期待',
+        '分章下载',
       ]) {
         expect(find.text(label), findsOneWidget);
       }
@@ -416,10 +417,12 @@ void main() {
       expect(find.text('已添书签'), findsOneWidget);
       expect(bookmarks, hasLength(1));
 
-      // Tap 批量下载 placeholder
-      await tester.tap(find.text('批量下载'));
+      expect(find.text('批量下载'), findsNothing);
+      expect(find.text('敬请期待'), findsNothing);
+      await tester.tap(find.text('分章下载'));
       await tester.pumpAndSettle();
-      expect(find.text('批量下载功能将在后续版本上线'), findsOneWidget);
+      expect(chapterDownloadOpened, isTrue);
+      expect(find.text('书籍与更多功能'), findsNothing);
 
       // Re-open More -> test 替换净化 returns and reloads chapter
       await tester.tap(find.byTooltip('更多'));

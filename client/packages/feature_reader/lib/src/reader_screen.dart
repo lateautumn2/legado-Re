@@ -64,6 +64,7 @@ class ReaderScreen extends StatefulWidget {
     this.onSearchInBook,
     this.onOpenChangeSource,
     this.onOpenBookInfo,
+    this.onOpenChapterDownload,
     this.onOpenReplaceRules,
     this.onAddReplaceRule,
     this.onSaveSourceVariable,
@@ -103,6 +104,7 @@ class ReaderScreen extends StatefulWidget {
   final Future<List<ReaderSearchMatch>> Function(String query)? onSearchInBook;
   final Future<void> Function()? onOpenChangeSource;
   final Future<void> Function()? onOpenBookInfo;
+  final VoidCallback? onOpenChapterDownload;
   final Future<void> Function()? onOpenReplaceRules;
   final Future<void> Function(ReplaceRule rule)? onAddReplaceRule;
   final Future<void> Function(String sourceUrl, String variableJson)?
@@ -1299,8 +1301,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           onOpenReplaceRules: () => unawaited(_handleOpenReplaceRules()),
           onOpenChangeSource: _handleChangeSourceTap,
           onRefreshChapter: () => unawaited(_refreshCurrentChapter()),
-          onTapBatchDownloadPlaceholder: () =>
-              _showToast('批量下载功能将在后续版本上线'),
+          onOpenChapterDownload: widget.onOpenChapterDownload,
         ),
       ),
     );

@@ -19,7 +19,6 @@ class BookInfoScreen extends StatefulWidget {
     this.onAddToBookshelf,
     this.onRemoveFromBookshelf,
     this.onStartReading,
-    this.onOpenChapterDownload,
     this.onLoadAnnotations,
     this.onSelectBookmark,
     this.onDeleteBookmark,
@@ -55,7 +54,6 @@ class BookInfoScreen extends StatefulWidget {
     int? chapterIndex,
   })?
   onStartReading;
-  final void Function(Book book, List<BookChapter> chapters)? onOpenChapterDownload;
   final Future<bool> Function(
     String url,
     String title,
@@ -643,16 +641,6 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                             icon: Icons.bookmark_outline_rounded,
                             title: '进度：$_readingPosition',
                           ),
-                          if (!_book.isLocal &&
-                              _book.mediaType == BookMediaType.text &&
-                              widget.onOpenChapterDownload != null) ...[
-                            const HairlineDivider(),
-                            MinimalSettingRow(
-                              icon: Icons.download_outlined,
-                              title: '分章下载',
-                              onTap: () => widget.onOpenChapterDownload!(_book, _chapters),
-                            ),
-                          ],
                         ],
                       ),
                     ),

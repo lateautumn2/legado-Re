@@ -23,6 +23,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
+import 'package:reader_app/app/book_download.dart';
+import 'package:reader_app/app/book_download_dialogs.dart';
 import 'package:reader_app/app/cache_management.dart';
 import 'package:reader_app/app/chapter_download_screen.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
@@ -471,6 +473,41 @@ class _BookshelfTab extends ConsumerStatefulWidget {
 
 class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
   bool _importing = false;
+  bool _wholeDownloadActive = false;
+
+  Future<void> _handleWholeBookDownload(BuildContext context, Book book) async {
+    if (_wholeDownloadActive) return;
+    _wholeDownloadActive = true;
+    try {
+      if (!await confirmBookDownloadDirectory(context, ref) ||
+          !context.mounted) {
+        return;
+      }
+      final online = ref.read(onlineBookServiceProvider);
+      final service = ref.read(bookDownloadServiceProvider);
+      final storage = ref.read(bookFileStorageProvider);
+      final coordinator = ref.read(bookDirectoryMigrationProvider);
+      await showWholeBookDownload(
+        context,
+        download: (onProgress, isCancelled) => coordinator.withFiles(
+          () => service.download(
+            book: book,
+            storage: storage,
+            loadChapters: () => online.loadCatalogForDownload(
+              book, isCancelled: isCancelled,
+            ),
+            loadContent: (chapter) => online.loadChapterForDownload(
+              book, chapter, isCancelled: isCancelled,
+            ),
+            onProgress: onProgress,
+            isCancelled: isCancelled,
+          ),
+        ),
+      );
+    } finally {
+      _wholeDownloadActive = false;
+    }
+  }
 
   Future<void> _handleImport(BuildContext context) async {
     if (_importing) return;
@@ -588,12 +625,8 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         }
         unawaited(context.push('/sources/edit', extra: matched));
       },
-      onDownloadWholeBook: (book) => unawaited(
-        context.push(
-          '/book-download',
-          extra: ChapterDownloadRouteArgs(book, wholeBook: true),
-        ),
-      ),
+      onDownloadWholeBook: (book) =>
+          unawaited(_handleWholeBookDownload(context, book)),
       onClearBookCache: (book) =>
           ref.read(chapterRepositoryProvider).clearCachedChaptersForBook(book.id),
       onDeleteBook: (book) {
@@ -987,12 +1020,6 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         }
         return refreshed;
       },
-      onOpenChapterDownload: (book, chapters) => unawaited(
-        context.push(
-          '/book-download',
-          extra: ChapterDownloadRouteArgs(book, initialChapters: chapters),
-        ),
-      ),
       onLoadCandidates: onlineService.findChangeSourceCandidates,
       onSwitchSource: (currentBook, candidate) async {
         final saveOnShelf = shelfBooks.any((b) => b.id == currentBook.id);
@@ -1797,6 +1824,14 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
           setState(() => _chapters = refreshedChapters);
         }
       },
+      onOpenChapterDownload: book.isLocal || book.mediaType != BookMediaType.text
+          ? null
+          : () => unawaited(
+                context.push(
+                  '/book-download',
+                  extra: ChapterDownloadRouteArgs(book, initialChapters: _chapters),
+                ),
+              ),
       onOpenReplaceRules: () => context.push('/replace-rules'),
       onAddReplaceRule: (rule) =>
           ref.read(replaceRulesProvider.notifier).upsertRule(rule),

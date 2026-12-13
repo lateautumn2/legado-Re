@@ -37,7 +37,7 @@ Future<void> showReaderMoreSheet({
   required VoidCallback onOpenReplaceRules,
   required VoidCallback onOpenChangeSource,
   required VoidCallback onRefreshChapter,
-  required VoidCallback onTapBatchDownloadPlaceholder,
+  VoidCallback? onOpenChapterDownload,
 }) {
   var localBookmarked = isBookmarked;
 
@@ -219,13 +219,14 @@ Future<void> showReaderMoreSheet({
                   Expanded(
                     child: _MoreGridTile(
                       icon: Icons.download_rounded,
-                      label: '批量下载',
-                      dimmed: true,
-                      badgeText: '敬请期待',
-                      onTap: () {
-                        Navigator.of(sheetContext).pop();
-                        onTapBatchDownloadPlaceholder();
-                      },
+                      label: '分章下载',
+                      dimmed: onOpenChapterDownload == null,
+                      onTap: onOpenChapterDownload == null
+                          ? null
+                          : () {
+                              Navigator.of(sheetContext).pop();
+                              onOpenChapterDownload();
+                            },
                     ),
                   ),
                 ],
@@ -245,15 +246,13 @@ class _MoreGridTile extends StatelessWidget {
     required this.onTap,
     this.selected = false,
     this.dimmed = false,
-    this.badgeText,
   });
 
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool selected;
   final bool dimmed;
-  final String? badgeText;
 
   @override
   Widget build(BuildContext context) {
@@ -276,39 +275,7 @@ class _MoreGridTile extends StatelessWidget {
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Stack(
-          clipBehavior: Clip.none,
-          children: <Widget>[
-            box,
-            if (badgeText != null && badgeText!.isNotEmpty)
-              Positioned(
-                top: -6,
-                right: -12,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.cardSurface,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: tokens.hairlineBorder,
-                      width: tokens.hairlineWidth,
-                    ),
-                  ),
-                  child: Text(
-                    badgeText!,
-                    style: TextStyle(
-                      color: tokens.inkMuted,
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+        box,
         const SizedBox(height: 6),
         Text(
           label,
