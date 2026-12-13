@@ -4,6 +4,90 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('Material uses one neutral surface ladder and a tonal selection', () {
+    final theme = AppTheme.build(
+      ThemePreset.warmPaper,
+      AccentPreset.terracotta,
+      appStyle: AppStyle.material,
+    );
+    final tokens = theme.extension<AppTokens>()!;
+    final finish = AppComponentStyle.forStyle(AppStyle.material);
+    final roles = theme.colorScheme;
+    expect(tokens.canvasBg, roles.surface);
+    expect(tokens.cardSurface, roles.surfaceContainerLow);
+    expect(tokens.cardSurfaceSubtle, roles.surfaceContainerHigh);
+    expect(tokens.accent, roles.primary);
+    expect(finish.selectionFill(tokens), roles.secondaryContainer);
+    expect(finish.selectionInk(tokens), roles.onSecondaryContainer);
+    expect(roles.primary.g, greaterThan(roles.primary.r));
+    expect(roles.primary.g, greaterThan(roles.primary.b));
+    expect(
+      roles.surface.computeLuminance(),
+      greaterThan(tokens.cardSurface.computeLuminance()),
+    );
+    expect(
+      tokens.cardSurface.computeLuminance(),
+      greaterThan(tokens.cardSurfaceSubtle.computeLuminance()),
+    );
+  });
+
+  testWidgets(
+    'styles only rule editorial and white lists, never hide structural dividers',
+    (tester) async {
+      const decorative = ValueKey('list-rule');
+      const structural = ValueKey('page-rule');
+      Finder painted(Key key) => find.descendant(
+        of: find.byKey(key),
+        matching: find.byType(ColoredBox),
+      );
+      for (final style in AppStyle.values) {
+        final theme = AppTheme.build(
+          ThemePreset.paperLight,
+          AccentPreset.slateTeal,
+          appStyle: style,
+        );
+        final finish = AppComponentStyle.forStyle(style);
+        final tokens = theme.extension<AppTokens>()!;
+        expect(finish.pageGutter, greaterThanOrEqualTo(16));
+        expect(finish.rowGutter, greaterThanOrEqualTo(10));
+        for (final role in [
+          AppSurfaceRole.input,
+          AppSurfaceRole.row,
+          AppSurfaceRole.pill,
+        ]) {
+          final decoration = finish.decoration(tokens, role, selected: true);
+          expect(decoration.border, isNull);
+          expect(decoration.boxShadow, isNull);
+          expect(decoration.gradient, isNull);
+        }
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: const Scaffold(
+              body: Column(
+                children: [
+                  HairlineDivider(key: decorative),
+                  HairlineDivider(key: structural, structural: true),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(painted(structural), findsOneWidget);
+        if (style == AppStyle.editorial || style == AppStyle.daylight) {
+          expect(painted(decorative), findsOneWidget);
+          expect(
+            tester.getSize(painted(decorative)).width,
+            tester.getSize(painted(structural)).width - 2 * finish.rowGutter,
+          );
+        } else {
+          expect(painted(decorative), findsNothing, reason: style.name);
+        }
+      }
+    },
+  );
+
   test('all eight styles have distinct component structure', () {
     final rowMetrics = <(double, double, double)>{};
     final markers = <IconData>{};

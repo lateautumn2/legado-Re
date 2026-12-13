@@ -115,6 +115,8 @@ class MyScreen extends StatelessWidget {
         AdaptiveShell.floatingDockReserveHeight +
         24;
 
+    final finish = AppComponentStyle.of(context);
+    final gutter = finish.pageGutter;
     final grouped = <String, List<_MyEntry>>{};
     for (final entry in _buildEntries()) {
       grouped.putIfAbsent(entry.group, () => <_MyEntry>[]).add(entry);
@@ -124,7 +126,7 @@ class MyScreen extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 12),
           child: Text(
             '设置',
             style: Theme.of(
@@ -132,19 +134,24 @@ class MyScreen extends StatelessWidget {
             ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
         ),
-        const HairlineDivider(),
         Expanded(
           child: ListView(
-            padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPadding),
+            padding: EdgeInsets.fromLTRB(gutter, 8, gutter, bottomPadding),
             children: <Widget>[
               ...grouped.entries.map((section) {
                 return Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
+                  padding: EdgeInsets.only(bottom: finish.cardGap),
                   child: FloatingCard(
+                    padding: const EdgeInsets.fromLTRB(8, 16, 8, 8),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        MinimalSectionHeader(title: section.key),
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: finish.rowGutter,
+                          ),
+                          child: MinimalSectionHeader(title: section.key),
+                        ),
                         const SizedBox(height: 4),
                         ...List<Widget>.generate(section.value.length, (index) {
                           final entry = section.value[index];

@@ -60,16 +60,14 @@ Future<T?> showFloatingSheet<T>({
                             width: finish.ruled ? 30 : 42,
                             height: finish.ruled ? 2 : 4,
                             decoration: BoxDecoration(
-                              color: finish.ruled
-                                  ? tokens.hairlineBorder
-                                  : tokens.accent.withValues(alpha: .5),
+                              color: tokens.inkMuted.withValues(alpha: .4),
                               borderRadius: BorderRadius.circular(99),
                             ),
                           ),
                         ),
                         if (hasTitle) ...<Widget>[
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 12, 14, 10),
+                            padding: const EdgeInsets.fromLTRB(18, 10, 10, 4),
                             child: Row(
                               children: <Widget>[
                                 Expanded(
@@ -77,7 +75,7 @@ Future<T?> showFloatingSheet<T>({
                                     resolvedTitle,
                                     style: TextStyle(
                                       color: tokens.inkPrimary,
-                                      fontSize: 16,
+                                      fontSize: 18,
                                       fontFamily: finish.serif ? 'serif' : null,
                                       fontWeight: FontWeight.w600,
                                     ),

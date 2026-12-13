@@ -160,6 +160,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final selection = await showFloatingSheet<Set<String>>(
       context: context,
       title: '筛选搜索书源',
+      contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
       builder: (_) => _SearchSourcePicker(
         sources: widget.availableSources.where(_canSearch).toList(),
         selected: _selectedSources,
@@ -185,6 +186,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final shelfMatches = _matchingShelfBooks;
+    final gutter = AppComponentStyle.of(context).pageGutter;
 
     return Scaffold(
       backgroundColor: tokens.canvasBg,
@@ -192,7 +194,7 @@ class _SearchScreenState extends State<SearchScreen> {
         child: Column(
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 12, 8),
+              padding: EdgeInsets.fromLTRB(gutter - 8, 12, gutter - 8, 8),
               child: Row(
                 children: <Widget>[
                   IconButton(
@@ -234,6 +236,9 @@ class _SearchScreenState extends State<SearchScreen> {
                                   fontSize: 13.5,
                                 ),
                                 border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                filled: false,
                                 isDense: true,
                               ),
                               style: TextStyle(
@@ -279,7 +284,6 @@ class _SearchScreenState extends State<SearchScreen> {
                 ],
               ),
             ),
-            const HairlineDivider(),
             Expanded(
               child: _showInputHelp
                   ? _buildInputHelp(context, shelfMatches)
@@ -292,8 +296,9 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildInputHelp(BuildContext context, List<Book> shelfMatches) {
+    final gutter = AppComponentStyle.of(context).pageGutter;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+      padding: EdgeInsets.fromLTRB(gutter, 14, gutter, 28),
       children: <Widget>[
         if (shelfMatches.isNotEmpty) ...<Widget>[
           FloatingCard(
@@ -366,7 +371,9 @@ class _SearchScreenState extends State<SearchScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.symmetric(
+            horizontal: AppComponentStyle.of(context).pageGutter,
+          ),
           child: Row(
             children: [
               for (final match in BookSearchMatch.values)
@@ -384,7 +391,6 @@ class _SearchScreenState extends State<SearchScreen> {
             ],
           ),
         ),
-        const HairlineDivider(),
         Expanded(child: _buildMatchList(context)),
       ],
     );
@@ -412,11 +418,17 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     }
 
+    final finish = AppComponentStyle.of(context);
     return ListView.separated(
       key: ValueKey((_searchVersion, _activeMatch)),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+      padding: EdgeInsets.fromLTRB(
+        finish.pageGutter,
+        12,
+        finish.pageGutter,
+        28,
+      ),
       itemCount: results.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      separatorBuilder: (_, _) => SizedBox(height: finish.cardGap),
       itemBuilder: (context, index) {
         final item = results[index];
         return BookSearchResultCard(
@@ -495,6 +507,7 @@ class _SearchSourcePickerState extends State<_SearchSourcePicker> {
               source.name.toLowerCase().contains(_query);
         })
         .toList(growable: false);
+    final finish = AppComponentStyle.of(context);
     final view = MediaQuery.of(context);
     final height = (view.size.height - view.viewInsets.bottom) * 0.48;
     return Column(
@@ -510,7 +523,7 @@ class _SearchSourcePickerState extends State<_SearchSourcePicker> {
             isDense: true,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerLeft,
           child: FloatingCard(
@@ -532,7 +545,7 @@ class _SearchSourcePickerState extends State<_SearchSourcePicker> {
                 ),
                 const SizedBox(width: 4),
                 Icon(
-                  AppComponentStyle.of(context).disclosureIcon,
+                  Icons.keyboard_arrow_down_rounded,
                   size: 17,
                   color: tokens.accent,
                 ),
@@ -540,12 +553,21 @@ class _SearchSourcePickerState extends State<_SearchSourcePicker> {
             ),
           ),
         ),
-        SizedBox(
-          height: height.clamp(100.0, 440.0),
+        const SizedBox(height: 8),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: height.clamp(100.0, 440.0)),
           child: visible.isEmpty
-              ? const Center(child: Text('没有匹配的可搜索书源'))
-              : ListView.builder(
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: Text('没有匹配的可搜索书源')),
+                )
+              : ListView.separated(
+                  shrinkWrap: true,
                   primary: false,
+                  padding: EdgeInsets.zero,
+                  separatorBuilder: (_, _) => finish.ruled
+                      ? const HairlineDivider()
+                      : const SizedBox.shrink(),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   itemCount: visible.length,
@@ -570,8 +592,10 @@ class _SearchSourcePickerState extends State<_SearchSourcePicker> {
                   },
                 ),
         ),
-        const HairlineDivider(),
+        const SizedBox(height: 12),
         Wrap(
+          spacing: 8,
+          runSpacing: 6,
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [

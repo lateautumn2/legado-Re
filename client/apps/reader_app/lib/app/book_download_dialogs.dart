@@ -51,10 +51,7 @@ Future<bool> confirmBookDownloadDirectory(
       final stackActions = availableWidth < scaledLabel * 14;
       return AlertDialog(
         scrollable: true,
-        title: const _DownloadDialogHeading(
-          title: '选择书籍存储目录',
-          icon: Icons.folder_open_outlined,
-        ),
+        title: const Text('选择书籍存储目录'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -191,10 +188,7 @@ class _WholeBookDownloadDialogState extends State<_WholeBookDownloadDialog> {
       canPop: false,
       child: AlertDialog(
         scrollable: true,
-        title: const _DownloadDialogHeading(
-          title: '全文下载',
-          icon: Icons.download_rounded,
-        ),
+        title: const Text('全文下载'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -218,16 +212,12 @@ class _WholeBookDownloadDialogState extends State<_WholeBookDownloadDialog> {
               ],
             ),
             const SizedBox(height: 12),
-            LinearProgressIndicator(
-              minHeight: 8,
-              borderRadius: BorderRadius.circular(8),
-              value: fraction,
-              semanticsLabel: '下载进度',
-            ),
+            LinearProgressIndicator(value: fraction, semanticsLabel: '下载进度'),
           ],
         ),
         actions: [
           OutlinedButton(
+            style: OutlinedButton.styleFrom(side: BorderSide.none),
             onPressed: _cancelled
                 ? null
                 : () => setState(() => _cancelled = true),
@@ -235,42 +225,6 @@ class _WholeBookDownloadDialogState extends State<_WholeBookDownloadDialog> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _DownloadDialogHeading extends StatelessWidget {
-  const _DownloadDialogHeading({required this.title, required this.icon});
-
-  final String title;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final tokens = context.tokens;
-    final finish = AppComponentStyle.of(context);
-    return Row(
-      children: [
-        DecoratedBox(
-          decoration: finish.decoration(
-            tokens,
-            AppSurfaceRole.pill,
-            elevated: false,
-            selected: true,
-          ),
-          child: finish.adorn(
-            tokens,
-            AppSurfaceRole.pill,
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: Icon(icon, size: 20, color: colors.onPrimaryContainer),
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Flexible(child: Text(title)),
-      ],
     );
   }
 }

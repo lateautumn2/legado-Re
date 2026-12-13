@@ -24,14 +24,16 @@ class MinimalPill extends StatelessWidget {
     final tokens = context.tokens;
     final finish = AppComponentStyle.of(context);
 
-    final textColor = selected ? tokens.accent : tokens.inkSecondary;
+    final textColor = selected
+        ? finish.selectionInk(tokens)
+        : tokens.inkSecondary;
 
     final inner = Padding(
       padding: padding,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (icon != null || (selected && !finish.ruled)) ...<Widget>[
+          if (icon != null || (selected && onTap != null)) ...<Widget>[
             Icon(icon ?? finish.optionMarker, size: 15, color: textColor),
             const SizedBox(width: 6),
           ],

@@ -58,6 +58,18 @@ void main() {
           );
         }
       }
+      final finish = AppComponentStyle.forStyle(style);
+      final selection = finish.selectionFill(tokens);
+      for (final foreground in [
+        finish.selectionInk(tokens),
+        tokens.inkSecondary,
+      ]) {
+        expect(
+          contrast(foreground, selection),
+          greaterThanOrEqualTo(4.5),
+          reason: '$style selected row text on $selection',
+        );
+      }
       final colors = theme.colorScheme;
       expect(
         contrast(colors.onPrimary, colors.primary),

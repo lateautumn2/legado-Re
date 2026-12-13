@@ -54,10 +54,28 @@ class _NavigationLane extends StatelessWidget {
               child: FractionallySizedBox(
                 widthFactor: vertical ? 1 : 1 / items.length,
                 heightFactor: vertical ? 1 / items.length : 1,
-                child: Container(
-                  key: const ValueKey('nav-indicator'),
-                  margin: EdgeInsets.symmetric(vertical: vertical ? 4 : 0),
-                  decoration: finish.tabDecoration(tokens),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      top: finish.underlinedTabs
+                          ? 0
+                          : vertical
+                          ? 10
+                          : 3,
+                    ),
+                    child: Container(
+                      key: const ValueKey('nav-indicator'),
+                      width: finish.underlinedTabs ? 24 : 50,
+                      height: finish.underlinedTabs ? 2 : 28,
+                      decoration: finish.underlinedTabs
+                          ? BoxDecoration(
+                              color: tokens.accent,
+                              borderRadius: BorderRadius.circular(2),
+                            )
+                          : finish.tabDecoration(tokens),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -91,17 +109,19 @@ class _NavigationLane extends StatelessWidget {
                         child: Icon(
                           selected ? item.selectedIcon : item.icon,
                           size: 20,
-                          color: color,
+                          color: selected && !finish.underlinedTabs
+                              ? finish.selectionInk(tokens)
+                              : color,
                         ),
                       ),
-                      SizedBox(height: vertical ? 4 : 2),
+                      SizedBox(height: vertical ? 6 : 5),
                       Text(
                         item.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: color,
-                          fontSize: vertical ? 11 : 10.5,
+                          fontSize: 11,
                           fontWeight: selected
                               ? FontWeight.w600
                               : FontWeight.w500,

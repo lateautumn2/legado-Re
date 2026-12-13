@@ -1,9 +1,108 @@
 import 'package:core_domain/core_domain.dart';
+import 'package:design_system/design_system.dart';
 import 'package:feature_discover/feature_discover.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  for (final style in AppStyle.values) {
+    testWidgets(
+      '${style.name} picker fits its content at 320 dp with enlarged text',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final theme = AppTheme.build(
+          ThemePreset.paperLight,
+          AccentPreset.slateTeal,
+          appStyle: style,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.5)),
+              child: child!,
+            ),
+            home: SearchScreen(
+              bookshelfBooks: const [],
+              historyKeywords: const [],
+              availableSources: const [
+                BookSource(
+                  url: 'https://cloud.test',
+                  name: '云笺',
+                  searchUrl: 'a',
+                ),
+                BookSource(
+                  url: 'https://wind.test',
+                  name: '风起书屋',
+                  searchUrl: 'b',
+                ),
+              ],
+              onSearch: (_, {sourceUrls}) async => [],
+              onRecordKeyword: (_) async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final field = tester.widget<TextField>(find.byType(TextField));
+        expect(field.decoration!.enabledBorder, InputBorder.none);
+        expect(field.decoration!.focusedBorder, InputBorder.none);
+        final bar = find.ancestor(
+          of: find.byType(TextField),
+          matching: find.byType(FloatingCard),
+        );
+        final ring = find.descendant(
+          of: bar,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.position == DecorationPosition.foreground &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).border?.top.color ==
+                    theme.colorScheme.primary,
+          ),
+        );
+        expect(ring, findsOneWidget);
+        await tester.tap(find.byTooltip('搜索范围'));
+        await tester.pumpAndSettle();
+        final sheet = find.byType(BottomSheet);
+        final list = find.descendant(
+          of: sheet,
+          matching: find.byType(ListView),
+        );
+        final rows = find.descendant(
+          of: sheet,
+          matching: find.byType(AppChoiceRow),
+        );
+        expect(rows, findsNWidgets(2));
+        final occupied =
+            tester.getBottomLeft(rows.last).dy -
+            tester.getTopLeft(rows.first).dy;
+        expect(tester.getSize(list).height, closeTo(occupied, 1));
+        expect(tester.getTopLeft(rows.first).dx, greaterThanOrEqualTo(30));
+        await tester.tap(find.text('云笺'));
+        await tester.pumpAndSettle();
+        if (style == AppStyle.material || style == AppStyle.geometric) {
+          expect(find.byIcon(Icons.check_box_rounded), findsOneWidget);
+          expect(
+            find.byIcon(Icons.check_box_outline_blank_rounded),
+            findsOneWidget,
+          );
+        }
+        final apply = find.text('应用（1）');
+        await tester.ensureVisible(apply);
+        await tester.tap(apply);
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('collapsed picker filters sources and sends exact URLs', (
     tester,
   ) async {

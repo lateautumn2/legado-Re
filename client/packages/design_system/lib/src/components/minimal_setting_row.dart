@@ -27,23 +27,29 @@ class MinimalSettingRow extends StatelessWidget {
     final row = Container(
       constraints: BoxConstraints(minHeight: finish.rowHeight),
       padding: EdgeInsets.symmetric(vertical: 7, horizontal: finish.rowGutter),
-      decoration: finish.rowGutter == 0 || finish.ruled
-          ? null
-          : finish.decoration(tokens, AppSurfaceRole.row, elevated: false),
+      decoration: finish.separateRows
+          ? finish.decoration(tokens, AppSurfaceRole.row, elevated: false)
+          : null,
       child: Row(
         children: <Widget>[
           if (icon != null) ...<Widget>[
             Container(
               width: 32,
               height: 32,
-              decoration: finish.decoration(
-                tokens,
-                AppSurfaceRole.pill,
-                elevated: false,
+              decoration: finish.containedIcons
+                  ? finish.decoration(
+                      tokens,
+                      AppSurfaceRole.pill,
+                      elevated: false,
+                    )
+                  : null,
+              child: Icon(
+                icon,
+                size: finish.containedIcons ? 17 : 20,
+                color: tokens.accent,
               ),
-              child: Icon(icon, size: 16, color: tokens.accent),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
           ],
           Expanded(
             child: Column(
@@ -53,7 +59,7 @@ class MinimalSettingRow extends StatelessWidget {
                   title,
                   style: TextStyle(
                     color: tokens.inkPrimary,
-                    fontSize: 14,
+                    fontSize: 15,
                     fontFamily: finish.serif ? 'serif' : null,
                     fontWeight: FontWeight.w500,
                   ),

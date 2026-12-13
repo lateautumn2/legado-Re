@@ -4,18 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 extension StyleDescription on AppStyle {
   (String, String, IconData) get _details => switch (this) {
-    AppStyle.liquidGlass => ('液态玻璃', '镜面切光 · 通透控件', Icons.water_drop_outlined),
-    AppStyle.material => (
-      'Material 设计',
-      '圆润模块 · 单选标记',
-      Icons.category_outlined,
-    ),
-    AppStyle.aurora => ('Arc 柔彩', '非对称胶囊 · 极光色带', Icons.view_quilt_rounded),
-    AppStyle.editorial => ('Re 书志', '衬线眉题 · 书签选中', Icons.menu_book_outlined),
-    AppStyle.floating => ('悬浮空间', '深层浮岛 · 底部光轨', Icons.view_in_ar_outlined),
-    AppStyle.geometric => ('几何视窗', '直角切片 · 红色导轨', Icons.grid_view_rounded),
-    AppStyle.daylight => ('纯净昼白', '纸白网格 · 细线列表', Icons.grid_4x4_rounded),
-    AppStyle.classic => ('Re 原色', '纸感留白 · 简洁分隔', Icons.auto_stories_outlined),
+    AppStyle.liquidGlass => ('液态玻璃', '深海蓝 · 浮层高光', Icons.water_drop_outlined),
+    AppStyle.material => ('Material 设计', '松石绿 · 柔和色阶', Icons.category_outlined),
+    AppStyle.aurora => ('Arc 柔彩', '暮紫杏桃 · 非对称弧角', Icons.view_quilt_rounded),
+    AppStyle.editorial => ('Re 书志', '暖墨麦金 · 细线分栏', Icons.menu_book_outlined),
+    AppStyle.floating => ('悬浮空间', '雾蓝浮岛 · 留白分组', Icons.view_in_ar_outlined),
+    AppStyle.geometric => ('几何视窗', '石墨朱红 · 硬朗块面', Icons.grid_view_rounded),
+    AppStyle.daylight => ('纯净昼白', '纸白钴蓝 · 内缩细线', Icons.grid_4x4_rounded),
+    AppStyle.classic => ('Re 原色', '沿用纸色 · 舒展分组', Icons.auto_stories_outlined),
   };
 
   String get title => _details.$1;
@@ -65,7 +61,7 @@ class StyleSwatch extends StatelessWidget {
           color: selected ? fill : active.cardSurface,
           borderRadius: radius,
           border: Border.all(
-            color: selected ? active.accent : active.hairlineBorder,
+            color: selected ? active.accent : Colors.transparent,
             width: selected ? 1.8 : .9,
           ),
         ),

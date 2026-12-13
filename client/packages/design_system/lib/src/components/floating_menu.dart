@@ -160,7 +160,10 @@ Future<T?> showFloatingMenu<T>({
                             tokens,
                             AppSurfaceRole.menu,
                             SingleChildScrollView(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: finish.ruled ? 6 : 4,
+                              ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.stretch,

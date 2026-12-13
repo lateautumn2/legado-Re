@@ -61,10 +61,16 @@ class MinimalBookCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final finish = AppComponentStyle.of(context);
-    final borderRadius = finish.style == AppStyle.classic
-        ? BorderRadius.circular(this.borderRadius ?? (compact ? 10 : 12))
-        : finish.radius(tokens, AppSurfaceRole.row, this.borderRadius);
-    final hasOuterBorder = this.borderRadius != 0;
+    // A book is not a button. Keep its aspect and the cover art corners intact.
+    final borderRadius = BorderRadius.circular(
+      this.borderRadius ??
+          switch (finish.style) {
+            AppStyle.geometric || AppStyle.editorial => 2.0,
+            _ => compact ? 6.0 : 9.0,
+          },
+    );
+    final hasOuterBorder =
+        this.borderRadius != 0 && finish.style == AppStyle.classic;
     final url = coverUrl?.trim() ?? '';
     final hasNetworkCover =
         url.startsWith('http://') || url.startsWith('https://');
@@ -116,33 +122,23 @@ class MinimalBookCover extends StatelessWidget {
     final paperTint = _pickEditorialTint(context);
     final finish = AppComponentStyle.of(context);
     final spineColor = tokens.inkMuted.withValues(alpha: .25);
-    final hasSpine = finish.ruled && finish.style != AppStyle.daylight;
-    final surface = finish.decoration(
-      tokens,
-      AppSurfaceRole.card,
-      elevated: false,
-    );
+    final hasSpine = finish.serif || finish.style == AppStyle.classic;
 
     return Container(
       decoration: BoxDecoration(
-        gradient:
-            surface.gradient ??
-            LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Color.alphaBlend(
-                  tokens.cardSurface.withValues(alpha: 0.30),
-                  paperTint,
-                ),
-                paperTint,
-                Color.alphaBlend(
-                  tokens.accent.withValues(alpha: 0.06),
-                  paperTint,
-                ),
-              ],
-              stops: const [0.0, 0.56, 1.0],
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(
+              tokens.cardSurface.withValues(alpha: 0.30),
+              paperTint,
             ),
+            paperTint,
+            Color.alphaBlend(tokens.accent.withValues(alpha: 0.06), paperTint),
+          ],
+          stops: const [0.0, 0.56, 1.0],
+        ),
         borderRadius: borderRadius,
         border: hasOuterBorder
             ? Border.all(
@@ -156,105 +152,108 @@ class MinimalBookCover extends StatelessWidget {
           final spineLeft = hasSpine
               ? (constraints.maxWidth * .11).clamp(5.0, 12.0)
               : 0.0;
-          return Stack(
-            children: <Widget>[
-              if (hasSpine)
-                Positioned(
-                  top: 0,
-                  bottom: 0,
-                  left: spineLeft,
-                  child: SizedBox(
-                    width: tokens.hairlineWidth,
-                    child: ColoredBox(color: spineColor),
+          // The cover caption duplicates accessible result text. Keep its
+          // typesetting proportional to the cover at large system text sizes.
+          return MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.2,
+            child: Stack(
+              children: <Widget>[
+                if (hasSpine)
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    left: spineLeft,
+                    child: SizedBox(
+                      width: tokens.hairlineWidth,
+                      child: ColoredBox(color: spineColor),
+                    ),
                   ),
-                ),
-              if (!showEditorialText)
-                Center(
-                  child: Icon(
-                    Icons.auto_stories_outlined,
-                    color: tokens.inkMuted,
-                    size: compact ? 18 : 24,
-                  ),
-                )
-              else
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    spineLeft + (compact ? 6 : 9),
-                    compact ? 6 : 9,
-                    compact ? 6 : 9,
-                    compact ? 6 : 9,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      if (showMediaBadge)
-                        Align(
-                          alignment: Alignment.topRight,
-                          child: Container(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: compact ? 4 : 6,
-                              vertical: compact ? 1.5 : 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.cardSurface.withValues(alpha: 0.78),
-                              borderRadius: finish.radius(
-                                tokens,
-                                AppSurfaceRole.pill,
+                if (!showEditorialText)
+                  Center(
+                    child: Icon(
+                      Icons.auto_stories_outlined,
+                      color: tokens.inkMuted,
+                      size: compact ? 18 : 24,
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      spineLeft + (compact ? 6 : 9),
+                      compact ? 6 : 9,
+                      compact ? 6 : 9,
+                      compact ? 6 : 9,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        if (showMediaBadge)
+                          Align(
+                            alignment: Alignment.topRight,
+                            child: Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: compact ? 4 : 6,
+                                vertical: compact ? 1.5 : 2,
                               ),
-                              border: Border.all(
-                                color: tokens.hairlineBorder,
-                                width: tokens.hairlineWidth,
+                              decoration: BoxDecoration(
+                                color: tokens.cardSurface.withValues(
+                                  alpha: 0.78,
+                                ),
+                                borderRadius: finish.radius(
+                                  tokens,
+                                  AppSurfaceRole.pill,
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              mediaLabel,
-                              style: TextStyle(
-                                color: tokens.inkSecondary,
-                                fontSize: compact ? 7.5 : 9,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.4,
+                              child: Text(
+                                mediaLabel,
+                                style: TextStyle(
+                                  color: tokens.inkSecondary,
+                                  fontSize: compact ? 7.5 : 9,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.4,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      const Spacer(),
-                      if (!compact) ...<Widget>[
-                        Container(
-                          width: 18,
-                          height: 1.2,
-                          color: tokens.accent.withValues(alpha: 0.7),
-                        ),
-                        const SizedBox(height: 6),
-                      ],
-                      Text(
-                        title,
-                        maxLines: compact ? 2 : 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: tokens.inkPrimary,
-                          fontSize: compact ? 9.5 : 13,
-                          fontFamily: finish.serif ? 'serif' : null,
-                          fontWeight: FontWeight.w600,
-                          height: 1.22,
-                          letterSpacing: -0.1,
-                        ),
-                      ),
-                      if (!compact && author.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 4),
+                        const Spacer(),
+                        if (!compact) ...<Widget>[
+                          Container(
+                            width: 18,
+                            height: 1.2,
+                            color: tokens.accent.withValues(alpha: 0.7),
+                          ),
+                          const SizedBox(height: 6),
+                        ],
                         Text(
-                          author,
-                          maxLines: 1,
+                          title,
+                          maxLines: compact ? 2 : 3,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: tokens.inkMuted,
-                            fontSize: 10.5,
+                            color: tokens.inkPrimary,
+                            fontSize: compact ? 9.5 : 13,
+                            fontFamily: finish.serif ? 'serif' : null,
+                            fontWeight: FontWeight.w600,
+                            height: 1.22,
+                            letterSpacing: -0.1,
                           ),
                         ),
+                        if (!compact && author.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 4),
+                          Text(
+                            author,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.inkMuted,
+                              fontSize: 10.5,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           );
         },
       ),

@@ -1405,7 +1405,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     );
     final divider = Opacity(
       opacity: widget.settings.showPageDividers ? 1 : 0,
-      child: const HairlineDivider(),
+      child: const HairlineDivider(structural: true),
     );
     final frame = widget.settings.style;
     final ornament = switch (frame) {

@@ -70,7 +70,7 @@ class AppTheme {
     final controlShape = RoundedRectangleBorder(borderRadius: controlRadius);
     final inputShape = OutlineInputBorder(
       borderRadius: finish.radius(tokens, AppSurfaceRole.input),
-      borderSide: BorderSide(color: tokens.hairlineBorder),
+      borderSide: BorderSide.none,
     );
     final titleTracking = switch (appStyle) {
       AppStyle.editorial => 1.2,
@@ -80,34 +80,34 @@ class AppTheme {
       _ => 0.0,
     };
 
-    final accentSurface = Color.alphaBlend(
-      tokens.accentSoft,
-      tokens.cardSurface,
-    );
-    final colorScheme = ColorScheme(
-      brightness: brightness,
-      primary: tokens.accent,
-      onPrimary: isDark ? const Color(0xFF0D0E10) : Colors.white,
-      primaryContainer: accentSurface,
-      onPrimaryContainer: tokens.accent,
-      secondary: tokens.inkSecondary,
-      onSecondary: tokens.cardSurface,
-      secondaryContainer: tokens.cardSurfaceSubtle,
-      onSecondaryContainer: tokens.inkPrimary,
-      error: isDark ? const Color(0xFFF0A39D) : const Color(0xFFA63028),
-      onError: isDark ? const Color(0xFF2A1412) : Colors.white,
-      surface: tokens.cardSurface,
-      onSurface: tokens.inkPrimary,
-      onSurfaceVariant: tokens.inkSecondary,
-      surfaceContainerLowest: tokens.cardSurface,
-      surfaceContainerLow: tokens.cardSurfaceSubtle,
-      surfaceContainer: tokens.cardSurfaceSubtle,
-      surfaceContainerHigh: accentSurface,
-      surfaceContainerHighest: accentSurface,
-      outline: tokens.inkMuted,
-      outlineVariant: tokens.hairlineBorder,
-      surfaceTint: tokens.accent,
-    );
+    final isMaterial = appStyle == AppStyle.material;
+    final accentSurface = finish.selectionFill(tokens);
+    final colorScheme = isMaterial
+        ? materialStyleColors
+        : ColorScheme(
+            brightness: brightness,
+            primary: tokens.accent,
+            onPrimary: isDark ? const Color(0xFF0D0E10) : Colors.white,
+            primaryContainer: accentSurface,
+            onPrimaryContainer: finish.selectionInk(tokens),
+            secondary: tokens.inkSecondary,
+            onSecondary: tokens.cardSurface,
+            secondaryContainer: tokens.cardSurfaceSubtle,
+            onSecondaryContainer: tokens.inkPrimary,
+            error: isDark ? const Color(0xFFF0A39D) : const Color(0xFFA63028),
+            onError: isDark ? const Color(0xFF2A1412) : Colors.white,
+            surface: tokens.cardSurface,
+            onSurface: tokens.inkPrimary,
+            onSurfaceVariant: tokens.inkSecondary,
+            surfaceContainerLowest: tokens.cardSurface,
+            surfaceContainerLow: tokens.cardSurfaceSubtle,
+            surfaceContainer: tokens.cardSurfaceSubtle,
+            surfaceContainerHigh: accentSurface,
+            surfaceContainerHighest: accentSurface,
+            outline: tokens.inkMuted,
+            outlineVariant: tokens.hairlineBorder,
+            surfaceTint: tokens.accent,
+          );
 
     final headingFont = appStyle == AppStyle.editorial ? 'serif' : null;
     final headingWeight = appStyle == AppStyle.geometric
@@ -135,13 +135,13 @@ class AppTheme {
       listTileTheme: ListTileThemeData(
         dense: appStyle == AppStyle.geometric || appStyle == AppStyle.daylight,
         minTileHeight: finish.rowHeight,
-        contentPadding: EdgeInsets.symmetric(horizontal: 12 + finish.rowGutter),
+        contentPadding: EdgeInsets.symmetric(horizontal: finish.rowGutter),
         shape: RoundedRectangleBorder(
           borderRadius: finish.radius(tokens, AppSurfaceRole.row),
         ),
         selectedTileColor: accentSurface,
-        selectedColor: tokens.accent,
-        tileColor: finish.ruled ? null : tokens.cardSurfaceSubtle,
+        selectedColor: finish.selectionInk(tokens),
+        tileColor: finish.separateRows ? tokens.cardSurfaceSubtle : null,
         titleTextStyle: TextStyle(
           fontFamily: headingFont,
           color: tokens.inkPrimary,
@@ -156,16 +156,18 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: tokens.cardSurface,
+        backgroundColor: isMaterial
+            ? colorScheme.surfaceContainerLow
+            : tokens.cardSurface,
         shape: sheetShape,
         surfaceTintColor: Colors.transparent,
       ),
       chipTheme: ChipThemeData(
         shape: controlShape,
-        side: BorderSide(color: tokens.hairlineBorder),
+        side: BorderSide.none,
         backgroundColor: tokens.cardSurfaceSubtle,
         selectedColor: accentSurface,
-        showCheckmark: finish.ruled,
+        showCheckmark: true,
         padding: EdgeInsets.symmetric(horizontal: finish.optionGap + 3),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -182,11 +184,8 @@ class AppTheme {
         elevation: 4,
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(tokens.radiusPill),
-          side: BorderSide(
-            color: tokens.hairlineBorder,
-            width: tokens.hairlineWidth,
-          ),
+          borderRadius: controlRadius,
+          side: finish.frameSide(tokens, AppSurfaceRole.menu),
         ),
       ),
       tooltipTheme: TooltipThemeData(
@@ -197,11 +196,8 @@ class AppTheme {
         ),
         decoration: BoxDecoration(
           color: tokens.cardSurface,
-          borderRadius: BorderRadius.circular(tokens.radiusPill),
-          border: Border.all(
-            color: tokens.hairlineBorder,
-            width: tokens.hairlineWidth,
-          ),
+          borderRadius: controlRadius,
+          border: finish.frame(tokens, AppSurfaceRole.menu),
           boxShadow: [
             BoxShadow(
               color: tokens.shadowColor,
@@ -214,7 +210,9 @@ class AppTheme {
         margin: const EdgeInsets.symmetric(horizontal: 12),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: tokens.cardSurface,
+        backgroundColor: isMaterial
+            ? colorScheme.surfaceContainerHigh
+            : tokens.cardSurface,
         surfaceTintColor: Colors.transparent,
         shadowColor: tokens.shadowColor,
         elevation: appStyle == AppStyle.floating
@@ -268,21 +266,11 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationThemeData(
         border: inputShape,
-        enabledBorder:
-            appStyle == AppStyle.daylight || appStyle == AppStyle.editorial
-            ? UnderlineInputBorder(
-                borderSide: BorderSide(color: tokens.hairlineBorder),
-              )
-            : inputShape,
-        focusedBorder:
-            appStyle == AppStyle.daylight || appStyle == AppStyle.editorial
-            ? UnderlineInputBorder(
-                borderSide: BorderSide(color: tokens.accent, width: 2),
-              )
-            : inputShape.copyWith(
-                borderSide: BorderSide(color: tokens.accent, width: 1.5),
-              ),
-        filled: !finish.ruled,
+        enabledBorder: inputShape,
+        focusedBorder: inputShape.copyWith(
+          borderSide: BorderSide(color: tokens.accent, width: 1.5),
+        ),
+        filled: true,
         fillColor: tokens.cardSurfaceSubtle,
         hintStyle: TextStyle(color: tokens.inkMuted),
         labelStyle: TextStyle(color: tokens.inkSecondary),
@@ -324,22 +312,28 @@ class AppTheme {
             : controlRadius,
       ),
       iconTheme: IconThemeData(color: tokens.inkPrimary, size: 20),
-      switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return isDark ? const Color(0xFF0D0E10) : Colors.white;
-          }
-          return tokens.inkMuted;
-        }),
-        trackColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return tokens.accent;
-          }
-          return tokens.cardSurfaceSubtle;
-        }),
-        trackOutlineColor: WidgetStatePropertyAll<Color>(tokens.hairlineBorder),
-        trackOutlineWidth: WidgetStatePropertyAll<double>(tokens.hairlineWidth),
-      ),
+      switchTheme: isMaterial
+          ? null
+          : SwitchThemeData(
+              thumbColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) {
+                  return isDark ? const Color(0xFF0D0E10) : Colors.white;
+                }
+                return tokens.inkMuted;
+              }),
+              trackColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.selected)) {
+                  return tokens.accent;
+                }
+                return tokens.cardSurfaceSubtle;
+              }),
+              trackOutlineColor: WidgetStatePropertyAll<Color>(
+                tokens.hairlineBorder,
+              ),
+              trackOutlineWidth: WidgetStatePropertyAll<double>(
+                tokens.hairlineWidth,
+              ),
+            ),
       sliderTheme: SliderThemeData(
         activeTrackColor: tokens.accent,
         inactiveTrackColor: tokens.hairlineBorder,
@@ -406,9 +400,7 @@ class AppTheme {
     AppSurfaceRole role,
   ) => RoundedRectangleBorder(
     borderRadius: finish.radius(tokens, role),
-    side: finish.style == AppStyle.material
-        ? BorderSide.none
-        : BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth),
+    side: finish.frameSide(tokens, role),
   );
 }
 

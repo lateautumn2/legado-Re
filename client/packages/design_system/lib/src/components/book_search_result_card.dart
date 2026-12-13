@@ -35,7 +35,7 @@ class BookSearchResultCard extends StatelessWidget {
       _ => (60, 84),
     };
     return FloatingCard(
-      padding: EdgeInsets.all(finish.style == AppStyle.geometric ? 10 : 14),
+      padding: EdgeInsets.all(finish.style == AppStyle.geometric ? 12 : 16),
       onTap: onTap,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -58,15 +58,17 @@ class BookSearchResultCard extends StatelessWidget {
                 Row(
                   children: <Widget>[
                     Expanded(
+                      flex: 3,
                       child: Text(
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleSmall,
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
                     const SizedBox(width: 6),
                     Flexible(
+                      flex: 2,
                       child: Tooltip(
                         message: sourceName,
                         child: MinimalPill(

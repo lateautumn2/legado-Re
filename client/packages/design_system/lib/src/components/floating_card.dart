@@ -48,6 +48,16 @@ class FloatingCard extends StatelessWidget {
       );
     }
 
+    final face = finish.adorn(
+      tokens,
+      role,
+      Material(
+        type: MaterialType.transparency,
+        borderRadius: resolvedRadius,
+        clipBehavior: Clip.antiAlias,
+        child: content,
+      ),
+    );
     return Container(
       margin: margin,
       decoration: finish.decoration(
@@ -58,16 +68,26 @@ class FloatingCard extends StatelessWidget {
         borderColor: borderColor,
         elevated: elevated,
       ),
-      child: finish.adorn(
-        tokens,
-        role,
-        Material(
-          type: MaterialType.transparency,
-          borderRadius: resolvedRadius,
-          clipBehavior: Clip.antiAlias,
-          child: content,
-        ),
-      ),
+      // Embedded fields opt out of their own outline. Draw one focus ring
+      // around the entire control without moving the text or its icons.
+      child: role == AppSurfaceRole.input && borderColor == null
+          ? Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              child: Builder(
+                builder: (context) => DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    borderRadius: resolvedRadius,
+                    border: Focus.of(context).hasFocus
+                        ? Border.all(color: tokens.accent, width: 1.5)
+                        : null,
+                  ),
+                  child: face,
+                ),
+              ),
+            )
+          : face,
     );
   }
 }

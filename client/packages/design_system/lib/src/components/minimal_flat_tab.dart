@@ -36,11 +36,11 @@ class MinimalFlatTab extends StatelessWidget {
           splashColor: tokens.accentSoft,
           highlightColor: tokens.accentSoft.withValues(alpha: 0.45),
           child: SizedBox(
-            height: 44,
+            height: 48,
             child: Stack(
               alignment: Alignment.center,
               children: [
-                if (!finish.ruled)
+                if (!finish.underlinedTabs)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: AnimatedOpacity(
@@ -71,7 +71,9 @@ class MinimalFlatTab extends StatelessWidget {
                             softWrap: false,
                             style: TextStyle(
                               color: selected
-                                  ? tokens.inkPrimary
+                                  ? finish.underlinedTabs
+                                        ? tokens.accent
+                                        : finish.selectionInk(tokens)
                                   : tokens.inkMuted,
                               fontSize: 14,
                               fontWeight: selected
@@ -87,8 +89,10 @@ class MinimalFlatTab extends StatelessWidget {
                               softWrap: false,
                               style: TextStyle(
                                 color: selected
-                                    ? tokens.accent
-                                    : tokens.inkMuted.withValues(alpha: 0.80),
+                                    ? finish.underlinedTabs
+                                          ? tokens.accent
+                                          : finish.selectionInk(tokens)
+                                    : tokens.inkMuted,
                                 fontSize: 11,
                                 fontWeight: selected
                                     ? FontWeight.w600
@@ -104,12 +108,12 @@ class MinimalFlatTab extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (showIndicator && finish.ruled)
+                if (showIndicator && finish.underlinedTabs)
                   Positioned(
                     bottom: 0,
                     child: AnimatedContainer(
                       duration: duration,
-                      width: selected ? 26 : 0,
+                      width: selected ? 40 : 0,
                       height: 2.5,
                       decoration: BoxDecoration(
                         color: tokens.accent,

@@ -1,3 +1,4 @@
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
@@ -35,17 +36,23 @@ class AppChoiceRow extends StatelessWidget {
     final foreground = destructive
         ? Theme.of(context).colorScheme.error
         : selected
-        ? tokens.accent
+        ? style.selectionInk(tokens)
         : tokens.inkPrimary;
     final duration = AppMotion.reduced(context) ? Duration.zero : AppMotion.tab;
+    final square =
+        style.style == AppStyle.material || style.style == AppStyle.geometric;
     final marker = Icon(
       selected
-          ? style.optionMarker
-          : style.ruled
+          ? multiSelect && square
+                ? Icons.check_box_rounded
+                : style.optionMarker
+          : style.serif
+          ? Icons.bookmark_border_rounded
+          : square
           ? Icons.check_box_outline_blank_rounded
           : Icons.circle_outlined,
       color: selected ? foreground : tokens.inkMuted,
-      size: 17,
+      size: 20,
     );
     final content = Row(
       children: [
@@ -65,24 +72,33 @@ class AppChoiceRow extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: foreground,
-                  fontSize: 13.5,
+                  fontSize: 15,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   fontFamily: style.serif ? 'serif' : null,
                 ),
               ),
-              if (subtitle != null)
+              if (subtitle != null) ...[
+                const SizedBox(height: 3),
                 Text(
                   subtitle!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: tokens.inkMuted),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: selected ? tokens.inkSecondary : tokens.inkMuted,
+                  ),
                 ),
+              ],
             ],
           ),
         ),
         if (selected || trailing != null || multiSelect) ...[
           const SizedBox(width: 8),
-          if (trailing != null) trailing!,
+          if (trailing != null)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 92),
+              child: trailing!,
+            ),
           if (trailing != null && (selected || multiSelect))
             const SizedBox(width: 8),
           if (selected || multiSelect) marker,
@@ -92,12 +108,9 @@ class AppChoiceRow extends StatelessWidget {
     final shell = AnimatedContainer(
       duration: duration,
       constraints: BoxConstraints(minHeight: style.rowHeight),
-      margin: EdgeInsets.symmetric(
-        horizontal: style.optionGap,
-        vertical: style.optionGap / 3,
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      decoration: selected || !style.ruled
+      margin: EdgeInsets.symmetric(vertical: style.optionGap / 2),
+      padding: EdgeInsets.symmetric(horizontal: style.rowGutter, vertical: 8),
+      decoration: selected || style.separateRows
           ? style.decoration(
               tokens,
               AppSurfaceRole.row,
@@ -105,18 +118,33 @@ class AppChoiceRow extends StatelessWidget {
               elevated: false,
             )
           : null,
-      child: style.adorn(tokens, AppSurfaceRole.row, content),
+      child: content,
     );
+    final rail = selected && style.style == AppStyle.geometric;
+    final row = rail
+        ? Stack(
+            children: [
+              shell,
+              PositionedDirectional(
+                start: 0,
+                top: style.optionGap / 2,
+                bottom: style.optionGap / 2,
+                width: 3,
+                child: ColoredBox(color: tokens.accent),
+              ),
+            ],
+          )
+        : shell;
     return Semantics(
       selected: multiSelect ? null : selected,
       checked: multiSelect ? selected : null,
       button: onTap != null,
       child: onTap == null
-          ? shell
+          ? row
           : AppPressInkWell(
               onTap: onTap,
               borderRadius: style.radius(tokens, AppSurfaceRole.row),
-              child: shell,
+              child: row,
             ),
     );
   }
