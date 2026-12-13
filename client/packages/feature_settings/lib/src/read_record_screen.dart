@@ -16,9 +16,11 @@ class ReadRecordScreen extends StatefulWidget {
     required this.onDeleteBookRecord,
     required this.onLoadBookSessions,
     this.onOpenBook,
+    this.localBookIds = const <String>{},
   });
 
   final List<ReadRecord> bookRecords;
+  final Set<String> localBookIds;
   final List<ReadRecordDaily> dailyRecords;
   final int dailyGoalMinutes;
   final ValueChanged<int> onChangeDailyGoal;
@@ -479,6 +481,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
               child: _RecentBookCard(
                 key: ValueKey('open-reading-record-' + record.bookId),
                 record: record,
+                local: widget.localBookIds.contains(record.bookId),
                 onOpen: widget.onOpenBook == null
                     ? null
                     : () => widget.onOpenBook!(record.bookId),
@@ -568,11 +571,13 @@ class _RecentBookCard extends StatefulWidget {
   const _RecentBookCard({
     super.key,
     required this.record,
+    required this.local,
     this.onOpen,
     this.onMenu,
   });
 
   final ReadRecord record;
+  final bool local;
   final VoidCallback? onOpen;
   final ValueChanged<GlobalKey>? onMenu;
 
@@ -607,6 +612,7 @@ class _RecentBookCardState extends State<_RecentBookCard> {
                   title: record.bookTitle,
                   author: record.author,
                   coverUrl: record.coverUrl,
+                  local: widget.local,
                   mediaLabel: '',
                   showMediaBadge: false,
                   showEditorialText: false,

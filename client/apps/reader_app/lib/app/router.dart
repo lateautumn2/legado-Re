@@ -26,6 +26,7 @@ import 'package:reader_app/app/ai_tools_factory.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_download.dart';
 import 'package:reader_app/app/book_download_dialogs.dart';
+import 'package:reader_app/app/book_reader_page.dart';
 import 'package:reader_app/app/cache_management.dart';
 import 'package:reader_app/app/chapter_download_screen.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
@@ -262,14 +263,28 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
           final target = state.extra;
-          return readingPage(
-            state,
-            _ReaderRoute(
-              bookId: bookId,
-              bookmark: target is Bookmark ? target : null,
-              highlight: target is ReadingHighlight ? target : null,
-            ),
+          final reader = _ReaderRoute(
+            bookId: bookId,
+            bookmark: target is Bookmark ? target : null,
+            highlight: target is ReadingHighlight ? target : null,
           );
+          final settings = ref.read(appSettingsProvider);
+          if (!settings.libraryReading.openAnimation ||
+              AppMotion.reduced(context)) {
+            return NoTransitionPage<void>(key: state.pageKey, child: reader);
+          }
+          for (final book in ref.read(booksProvider)) {
+            if (book.id == bookId) {
+              return BookReaderPage(
+                key: state.pageKey,
+                name: state.name ?? state.path,
+                restorationId: state.pageKey.value,
+                book: book,
+                child: reader,
+              );
+            }
+          }
+          return _materialPage(state, reader);
         },
       ),
       GoRoute(
@@ -757,6 +772,7 @@ class _ReadRecordTab extends ConsumerWidget {
 
     return ReadRecordScreen(
       bookRecords: records.bookRecords,
+      localBookIds: {for (final book in books) if (book.isLocal) book.id},
       dailyRecords: records.dailyRecords,
       dailyGoalMinutes: settings.dailyReadGoalMinutes,
       onChangeDailyGoal: (mins) => ref

@@ -3,6 +3,8 @@ import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'cloth_book_cover.dart';
+
 class MinimalBookCover extends StatelessWidget {
   const MinimalBookCover({
     super.key,
@@ -10,6 +12,7 @@ class MinimalBookCover extends StatelessWidget {
     required this.author,
     required this.mediaLabel,
     this.coverUrl,
+    this.local = false,
     this.width,
     this.height,
     this.compact = false,
@@ -22,6 +25,7 @@ class MinimalBookCover extends StatelessWidget {
   final String author;
   final String mediaLabel;
   final String? coverUrl;
+  final bool local;
   final double? width;
   final double? height;
   final bool compact;
@@ -75,12 +79,15 @@ class MinimalBookCover extends StatelessWidget {
     final hasNetworkCover =
         url.startsWith('http://') || url.startsWith('https://');
 
-    final editorialCover = _buildEditorialCover(
-      context,
-      tokens,
-      borderRadius,
-      hasOuterBorder,
-    );
+    final editorialCover = local
+        ? ClothBookCover(
+            title: title,
+            author: author,
+            borderRadius: borderRadius,
+            showTitle: showEditorialText,
+            mediaLabel: showMediaBadge ? mediaLabel.trim() : null,
+          )
+        : _buildEditorialCover(context, tokens, borderRadius, hasOuterBorder);
 
     Widget body = editorialCover;
     if (hasNetworkCover) {
@@ -93,7 +100,7 @@ class MinimalBookCover extends StatelessWidget {
             Image.network(
               url,
               fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => editorialCover,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
             ),
             if (hasOuterBorder)
               DecoratedBox(

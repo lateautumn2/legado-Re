@@ -23,6 +23,7 @@ void main() {
     int? openedIndex;
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(splashFactory: InkRipple.splashFactory),
         home: BookInfoScreen(
           initialBook: _book,
           initialChapters: _chapters,
@@ -32,6 +33,11 @@ void main() {
           },
         ),
       ),
+    );
+
+    expect(
+      tester.widget<MinimalBookCover>(find.byType(MinimalBookCover)).local,
+      isTrue,
     );
 
     final directory = find.text('目录：第 2 章 · 远行');
@@ -99,6 +105,7 @@ void main() {
     String? rawOpenedTitle;
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(splashFactory: InkRipple.splashFactory),
         home: BookInfoScreen(
           initialBook: _book.copyWith(currentChapterIndex: 1, progress: 0.5),
           initialChapters: [
@@ -140,6 +147,7 @@ void main() {
     var added = 0;
     var removed = 0;
     Widget screen({Book? savedBook, bool onShelf = false}) => MaterialApp(
+      theme: ThemeData(splashFactory: InkRipple.splashFactory),
       home: BookInfoScreen(
         initialBook: _book,
         initialChapters: _chapters,

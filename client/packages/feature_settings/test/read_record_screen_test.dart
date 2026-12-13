@@ -40,6 +40,7 @@ void main() {
             body: StatefulBuilder(
               builder: (context, setState) => ReadRecordScreen(
                 bookRecords: records.toList(),
+                localBookIds: const {'one'},
                 dailyRecords: const [],
                 dailyGoalMinutes: 30,
                 onChangeDailyGoal: (_) {},
@@ -96,6 +97,7 @@ void main() {
         find.byType(MinimalBookCover).first,
       );
       expect(cover.coverUrl, first.coverUrl);
+      expect(cover.local, isTrue);
       expect(find.text('清秋'), findsNothing);
       expect(
         find.descendant(of: firstCard, matching: find.text('2分钟')),
