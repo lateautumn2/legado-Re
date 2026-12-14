@@ -4,13 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 extension StyleDescription on AppStyle {
   (String, String, IconData) get _details => switch (this) {
-    AppStyle.liquidGlass => ('液态玻璃', '深海蓝 · 浮层高光', Icons.water_drop_outlined),
-    AppStyle.material => ('Material 设计', '松石绿 · 柔和色阶', Icons.category_outlined),
-    AppStyle.aurora => ('Arc 柔彩', '暮紫杏桃 · 非对称弧角', Icons.view_quilt_rounded),
+    AppStyle.liquidGlass => ('液态玻璃', '通透折光 · 镜面高光', Icons.water_drop_outlined),
+    AppStyle.aurora => ('Arc 柔彩', '暮紫杏桃 · 悬浮弧卡', Icons.view_quilt_rounded),
     AppStyle.editorial => ('Re 书志', '暖墨麦金 · 细线分栏', Icons.menu_book_outlined),
-    AppStyle.floating => ('悬浮空间', '雾蓝浮岛 · 留白分组', Icons.view_in_ar_outlined),
-    AppStyle.geometric => ('几何视窗', '石墨朱红 · 硬朗块面', Icons.grid_view_rounded),
-    AppStyle.daylight => ('纯净昼白', '纸白钴蓝 · 内缩细线', Icons.grid_4x4_rounded),
     AppStyle.classic => ('Re 原色', '沿用纸色 · 舒展分组', Icons.auto_stories_outlined),
   };
 
@@ -45,7 +41,7 @@ class StyleSwatch extends StatelessWidget {
       platformBrightness: MediaQuery.platformBrightnessOf(context),
     );
     final radius = BorderRadius.circular(active.radiusCard.clamp(10, 22));
-    final duration = reduce ? Duration.zero : const Duration(milliseconds: 190);
+    final duration = reduce ? Duration.zero : AppMotion.tab;
     final fill = Color.alphaBlend(active.accentSoft, active.cardSurface);
 
     return Semantics(
@@ -56,12 +52,14 @@ class StyleSwatch extends StatelessWidget {
       excludeSemantics: true,
       child: AnimatedContainer(
         duration: duration,
-        curve: Curves.easeOutCubic,
+        curve: AppMotion.settle,
         decoration: BoxDecoration(
           color: selected ? fill : active.cardSurface,
           borderRadius: radius,
           border: Border.all(
-            color: selected ? active.accent : Colors.transparent,
+            color: selected
+                ? active.accent
+                : active.hairlineBorder.withValues(alpha: .45),
             width: selected ? 1.8 : .9,
           ),
         ),
@@ -137,6 +135,23 @@ class _SurfaceSample extends StatelessWidget {
             height: 102,
             child: Stack(
               children: [
+                if (style == AppStyle.liquidGlass)
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        gradient: RadialGradient(
+                          center: const Alignment(-0.55, -0.45),
+                          radius: 0.95,
+                          colors: [
+                            tokens.accent.withValues(alpha: .32),
+                            const Color(0xFF4F7CFF).withValues(alpha: .14),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned.fill(
                   child: IgnorePointer(
                     child: Padding(
@@ -153,32 +168,63 @@ class _SurfaceSample extends StatelessWidget {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: MinimalFlatTab(
-                                        label: '小说',
-                                        selected: true,
-                                        showIndicator: true,
-                                        onTap: () {},
-                                      ),
+                                Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    color: tokens.cardSurfaceSubtle,
+                                    borderRadius: BorderRadius.circular(
+                                      tokens.radiusPill,
                                     ),
-                                    Expanded(
-                                      child: MinimalFlatTab(
-                                        label: '笔记',
-                                        selected: false,
-                                        showIndicator: true,
-                                        onTap: () {},
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: tokens.accentSoft,
+                                            borderRadius: BorderRadius.circular(
+                                              tokens.radiusPill,
+                                            ),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            '小说',
+                                            style: TextStyle(
+                                              color: tokens.accent,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                      Expanded(
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 4,
+                                          ),
+                                          child: Text(
+                                            '笔记',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: tokens.inkMuted,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
+                                const SizedBox(height: 3),
                                 AppChoiceRow(
                                   label: '阅读示例',
                                   icon: style.icon,
                                   selected: true,
                                 ),
-                                if (selected) const SizedBox(height: 2),
                               ],
                             ),
                           ),

@@ -61,4 +61,49 @@ void main() {
       }
     },
   );
+
+  test('status bar overlay brightness follows resolved theme across all 8 styles', () {
+    for (final preset in <ThemePreset>[
+      ThemePreset.paperLight,
+      ThemePreset.warmPaper,
+    ]) {
+      final classicLight = AppTheme.build(
+        preset,
+        AccentPreset.slateTeal,
+        appStyle: AppStyle.classic,
+      );
+      expect(classicLight.brightness, ui.Brightness.light);
+      expect(
+        classicLight.appBarTheme.systemOverlayStyle?.statusBarIconBrightness,
+        ui.Brightness.dark,
+        reason: 'Re 原色 $preset should use dark status bar icons',
+      );
+    }
+
+    final classicDark = AppTheme.build(
+      ThemePreset.inkDark,
+      AccentPreset.slateTeal,
+      appStyle: AppStyle.classic,
+    );
+    expect(
+      classicDark.appBarTheme.systemOverlayStyle?.statusBarIconBrightness,
+      ui.Brightness.light,
+    );
+
+    for (final style in AppStyle.values) {
+      if (style == AppStyle.classic) continue;
+      final built = AppTheme.build(
+        ThemePreset.paperLight,
+        AccentPreset.slateTeal,
+        appStyle: style,
+      );
+      final expectedIconBrightness =
+          (style.isDark ?? false) ? ui.Brightness.light : ui.Brightness.dark;
+      expect(
+        built.appBarTheme.systemOverlayStyle?.statusBarIconBrightness,
+        expectedIconBrightness,
+        reason: '${style.name} status bar icons should match background brightness',
+      );
+    }
+  });
 }

@@ -1,5 +1,6 @@
+import 'dart:ui' as ui show ImageFilter;
+
 import 'package:core_domain/core_domain.dart';
-import 'package:design_system/src/theme/app_style_palette.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,25 +40,15 @@ class AppComponentStyle {
       false,
       18,
     ),
-    AppStyle.material => const AppComponentStyle._(
-      AppStyle.material,
-      56,
-      14,
-      6,
-      Icons.radio_button_checked,
-      Icons.arrow_forward_rounded,
-      false,
-      16,
-    ),
     AppStyle.aurora => const AppComponentStyle._(
       AppStyle.aurora,
-      52,
-      12,
+      54,
+      14,
       10,
       Icons.auto_awesome_rounded,
       Icons.arrow_forward_ios_rounded,
       false,
-      18,
+      20,
     ),
     AppStyle.editorial => const AppComponentStyle._(
       AppStyle.editorial,
@@ -68,36 +59,6 @@ class AppComponentStyle {
       Icons.east_rounded,
       true,
       20,
-    ),
-    AppStyle.floating => const AppComponentStyle._(
-      AppStyle.floating,
-      54,
-      14,
-      12,
-      Icons.adjust_rounded,
-      Icons.north_east_rounded,
-      false,
-      22,
-    ),
-    AppStyle.geometric => const AppComponentStyle._(
-      AppStyle.geometric,
-      48,
-      12,
-      6,
-      Icons.stop_rounded,
-      Icons.arrow_right_rounded,
-      false,
-      16,
-    ),
-    AppStyle.daylight => const AppComponentStyle._(
-      AppStyle.daylight,
-      50,
-      12,
-      0,
-      Icons.done_all_rounded,
-      Icons.chevron_right_rounded,
-      false,
-      18,
     ),
   };
 
@@ -113,31 +74,26 @@ class AppComponentStyle {
   final bool serif;
   final double sheetInset;
 
-  /// Only editorial columns and white indexes need rules between rows.
+  /// Only editorial columns need rules between rows.
   /// Group dividers, active tabs and page furniture are independent decisions.
-  bool get ruled => style == AppStyle.editorial || style == AppStyle.daylight;
-  bool get underlinedTabs => ruled || style == AppStyle.classic;
-  bool get separateRows => style == AppStyle.floating;
+  bool get ruled => style == AppStyle.editorial;
+  bool get underlinedTabs => false;
+  bool get separateRows => style == AppStyle.aurora;
   bool get containedIcons => switch (style) {
     AppStyle.liquidGlass || AppStyle.aurora || AppStyle.classic => true,
     _ => false,
   };
   double get pageGutter => sheetInset;
   double get cardGap => switch (style) {
-    AppStyle.floating => 18,
-    AppStyle.geometric => 8,
-    AppStyle.aurora || AppStyle.liquidGlass => 14,
+    AppStyle.aurora => 18,
+    AppStyle.liquidGlass => 14,
     _ => 12,
   };
 
   Color selectionFill(AppTokens tokens) {
-    if (style == AppStyle.material) {
-      return materialStyleColors.secondaryContainer;
-    }
     final tint = switch (style) {
-      AppStyle.floating => .18,
-      AppStyle.aurora || AppStyle.liquidGlass => .15,
-      AppStyle.geometric => .16,
+      AppStyle.aurora => .18,
+      AppStyle.liquidGlass => .15,
       AppStyle.editorial => .13,
       _ => .095,
     };
@@ -147,9 +103,7 @@ class AppComponentStyle {
     );
   }
 
-  Color selectionInk(AppTokens tokens) => style == AppStyle.material
-      ? materialStyleColors.onSecondaryContainer
-      : tokens.accent;
+  Color selectionInk(AppTokens tokens) => tokens.accent;
 
   BorderRadius radius(
     AppTokens tokens,
@@ -160,8 +114,8 @@ class AppComponentStyle {
     final base = switch (role) {
       AppSurfaceRole.pill || AppSurfaceRole.input => tokens.radiusPill,
       AppSurfaceRole.row => tokens.radiusCard.clamp(0.0, 16.0),
-      AppSurfaceRole.sheet when style == AppStyle.material => 28.0,
       AppSurfaceRole.sheet when style == AppStyle.classic => tokens.radiusDock,
+      AppSurfaceRole.nav when style == AppStyle.liquidGlass => tokens.radiusDock,
       _ => tokens.radiusCard,
     };
     if (style == AppStyle.aurora) {
@@ -178,15 +132,23 @@ class AppComponentStyle {
   BorderSide frameSide(AppTokens tokens, AppSurfaceRole role) {
     if (_compact(role)) return BorderSide.none;
     return switch (style) {
-      AppStyle.liquidGlass => BorderSide(
-        color: tokens.accent.withValues(alpha: .22),
+      AppStyle.liquidGlass => BorderSide.none,
+      AppStyle.aurora => BorderSide(
+        color: Color.lerp(
+          Colors.white.withValues(alpha: .10),
+          tokens.accent.withValues(alpha: .24),
+          .50,
+        )!,
+        width: tokens.hairlineWidth,
+      ),
+      AppStyle.editorial => BorderSide(
+        color: tokens.hairlineBorder.withValues(alpha: .72),
         width: tokens.hairlineWidth,
       ),
       AppStyle.classic => BorderSide(
         color: tokens.hairlineBorder,
         width: tokens.hairlineWidth,
       ),
-      _ => BorderSide.none,
     };
   }
 
@@ -210,7 +172,12 @@ class AppComponentStyle {
     bool selected = false,
   }) {
     final compact = _compact(role);
-    final fill =
+    final isLiquid = style == AppStyle.liquidGlass;
+    final isFloatingOverlay =
+        role == AppSurfaceRole.nav ||
+        role == AppSurfaceRole.sheet ||
+        role == AppSurfaceRole.menu;
+    final baseFill =
         color ??
         (selected
             ? selectionFill(tokens)
@@ -219,44 +186,76 @@ class AppComponentStyle {
                 AppSurfaceRole.input ||
                 AppSurfaceRole.pill ||
                 AppSurfaceRole.row => tokens.cardSurfaceSubtle,
-                AppSurfaceRole.menu when style == AppStyle.material =>
-                  materialStyleColors.surfaceContainer,
                 _ => tokens.cardSurface,
               });
+    final fill = isLiquid && !compact && !selected && color == null
+        ? baseFill.withValues(alpha: isFloatingOverlay ? .54 : .72)
+        : baseFill;
     // Never put the glass sheen, Arc wash or ambient shadow on nested controls.
     final wash = compact || selected || color != null
         ? null
         : switch (style) {
-            AppStyle.liquidGlass => tokens.surfaceGradient,
+            AppStyle.liquidGlass => LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: isFloatingOverlay
+                  ? <Color>[
+                      Colors.white.withValues(alpha: .20),
+                      Colors.white.withValues(alpha: .04),
+                      tokens.accent.withValues(alpha: .10),
+                    ]
+                  : <Color>[
+                      Colors.white.withValues(alpha: .12),
+                      Colors.transparent,
+                      tokens.accent.withValues(alpha: .06),
+                    ],
+              stops: const [0, .46, 1],
+            ),
             AppStyle.aurora => LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
                 tokens.surfaceHighlight ?? fill,
                 fill,
-                Color.alphaBlend(tokens.accent.withValues(alpha: .08), fill),
+                Color.alphaBlend(tokens.accent.withValues(alpha: .09), fill),
               ],
             ),
             _ => null,
           };
-    final shadow = !elevated || compact
+    final List<BoxShadow>? shadows = !elevated || compact
         ? null
         : switch (style) {
-            AppStyle.floating => BoxShadow(
-              color: tokens.shadowColor,
-              blurRadius: 22,
-              spreadRadius: -5,
-              offset: const Offset(0, 10),
-            ),
-            AppStyle.material ||
-            AppStyle.editorial ||
-            AppStyle.geometric when role == AppSurfaceRole.card => null,
-            _ => BoxShadow(
-              color: tokens.shadowColor,
-              blurRadius: 14,
-              spreadRadius: -4,
-              offset: const Offset(0, 5),
-            ),
+            AppStyle.liquidGlass => [
+              BoxShadow(
+                color: tokens.shadowColor,
+                blurRadius: isFloatingOverlay ? 28 : 18,
+                spreadRadius: -5,
+                offset: Offset(0, isFloatingOverlay ? 12 : 7),
+              ),
+            ],
+            AppStyle.aurora => [
+              BoxShadow(
+                color: tokens.shadowColor,
+                blurRadius: 24,
+                spreadRadius: -4,
+                offset: const Offset(0, 12),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: .22),
+                blurRadius: 8,
+                spreadRadius: -2,
+                offset: const Offset(0, 3),
+              ),
+            ],
+            AppStyle.editorial when role == AppSurfaceRole.card => null,
+            _ => [
+              BoxShadow(
+                color: tokens.shadowColor,
+                blurRadius: 14,
+                spreadRadius: -4,
+                offset: const Offset(0, 5),
+              ),
+            ],
           };
     return BoxDecoration(
       color: fill,
@@ -265,15 +264,44 @@ class AppComponentStyle {
       border: borderColor == null
           ? frame(tokens, role)
           : Border.all(color: borderColor, width: tokens.hairlineWidth),
-      boxShadow: shadow == null ? null : [shadow],
+      boxShadow: shadows,
     );
   }
 
-  /// A single narrow reflection on floating glass, never on individual rows.
+  /// Translucent iOS-like frosted blur + directional Fresnel rim on glass chrome,
+  /// and lightweight specular rim + lens highlight on liquid cards.
   Widget adorn(AppTokens tokens, AppSurfaceRole role, Widget child) {
-    if (style != AppStyle.liquidGlass ||
-        _compact(role) ||
-        role == AppSurfaceRole.card) {
+    if (_compact(role)) {
+      return child;
+    }
+    if (style == AppStyle.liquidGlass) {
+      final resolvedRadius = radius(tokens, role);
+      final isOverlay =
+          role == AppSurfaceRole.nav ||
+          role == AppSurfaceRole.sheet ||
+          role == AppSurfaceRole.menu;
+      final framed = CustomPaint(
+        foregroundPainter: _LiquidGlassRimPainter(
+          radius: resolvedRadius,
+          accent: tokens.accent,
+          intense: isOverlay,
+        ),
+        child: child,
+      );
+      if (isOverlay) {
+        return RepaintBoundary(
+          child: ClipRRect(
+            borderRadius: resolvedRadius,
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              child: framed,
+            ),
+          ),
+        );
+      }
+      return ClipRRect(borderRadius: resolvedRadius, child: framed);
+    }
+    if (style != AppStyle.aurora) {
       return child;
     }
     return DecoratedBox(
@@ -283,14 +311,108 @@ class AppComponentStyle {
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0x12FFFFFF), Color(0x00FFFFFF)],
-          stops: [0, .16],
+          colors: [Color(0x0DFFFFFF), Color(0x00FFFFFF)],
+          stops: [0, .14],
         ),
       ),
       child: child,
     );
   }
 
-  BoxDecoration tabDecoration(AppTokens tokens) =>
-      decoration(tokens, AppSurfaceRole.pill, selected: true, elevated: false);
+  BoxDecoration tabDecoration(AppTokens tokens) {
+    if (style == AppStyle.liquidGlass) {
+      return BoxDecoration(
+        color: Color.alphaBlend(
+          tokens.accent.withValues(alpha: .16),
+          tokens.cardSurface.withValues(alpha: .82),
+        ),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Colors.white.withValues(alpha: .28),
+            Colors.white.withValues(alpha: .04),
+            tokens.accent.withValues(alpha: .14),
+          ],
+          stops: const [0, .5, 1],
+        ),
+        borderRadius: radius(tokens, AppSurfaceRole.pill),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: .36),
+          width: .9,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: tokens.accent.withValues(alpha: .16),
+            blurRadius: 10,
+            spreadRadius: -2,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      );
+    }
+    return decoration(
+      tokens,
+      AppSurfaceRole.pill,
+      selected: true,
+      elevated: false,
+    );
+  }
+}
+
+class _LiquidGlassRimPainter extends CustomPainter {
+  const _LiquidGlassRimPainter({
+    required this.radius,
+    required this.accent,
+    required this.intense,
+  });
+
+  final BorderRadius radius;
+  final Color accent;
+  final bool intense;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rrect = radius.toRRect(rect);
+
+    // Subtle convex top-edge lens sheen.
+    final sheenPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[
+          Colors.white.withValues(alpha: intense ? .18 : .10),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.30],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, sheenPaint);
+
+    // Directional Fresnel specular edge highlight.
+    final rimRect = rect.deflate(.55);
+    final rimRRect = radius.toRRect(rimRect);
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = intense ? 1.1 : .9
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[
+          Colors.white.withValues(alpha: intense ? .60 : .38),
+          Colors.white.withValues(alpha: .07),
+          accent.withValues(alpha: intense ? .32 : .18),
+          Colors.white.withValues(alpha: intense ? .30 : .16),
+        ],
+        stops: const [0.0, 0.36, 0.72, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(rimRRect, rimPaint);
+  }
+
+  @override
+  bool shouldRepaint(_LiquidGlassRimPainter oldDelegate) =>
+      radius != oldDelegate.radius ||
+      accent != oldDelegate.accent ||
+      intense != oldDelegate.intense;
 }

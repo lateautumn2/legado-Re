@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class AdaptiveNavItem {
@@ -16,9 +21,9 @@ class AdaptiveNavItem {
   final IconData selectedIcon;
 }
 
-/// A single moving selection surface, not two fading highlights. Implicit
-/// alignment tweens retarget from the current position on a second tap.
-class _NavigationLane extends StatelessWidget {
+/// A single moving liquid-glass selection surface, not two fading highlights.
+/// Supports both retargetable tap glides and direct horizontal scrubbing.
+class _NavigationLane extends StatefulWidget {
   const _NavigationLane({
     required this.items,
     required this.currentIndex,
@@ -32,102 +37,393 @@ class _NavigationLane extends StatelessWidget {
   final bool vertical;
 
   @override
+  State<_NavigationLane> createState() => _NavigationLaneState();
+}
+
+class _NavigationLaneState extends State<_NavigationLane>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late double _fromPos;
+  late double _toPos;
+  late double _position;
+  double _travel = 0.0;
+  bool _isDragging = false;
+  double _dragStretch = 0.0;
+  int _lastHoveredIndex = 0;
+  bool _reduceMotion = false;
+  double _laneWidth = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = _clampedIndex(widget.currentIndex).toDouble();
+    _fromPos = initial;
+    _toPos = initial;
+    _position = initial;
+    _lastHoveredIndex = initial.round();
+    _controller = AnimationController(
+      vsync: this,
+      value: 1.0,
+      duration: AppMotion.tab,
+    )..addListener(_handleTick);
+  }
+
+  int _clampedIndex(int index) {
+    if (widget.items.isEmpty) return 0;
+    return index.clamp(0, widget.items.length - 1);
+  }
+
+  void _handleTick() {
+    if (_isDragging) return;
+    final t = AppMotion.settle.transform(_controller.value);
+    setState(() {
+      _position = _fromPos + (_toPos - _fromPos) * t;
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = AppMotion.reduced(context);
+    if (_reduceMotion && !_isDragging) {
+      _controller.stop();
+      _controller.value = 1.0;
+      final target = _clampedIndex(widget.currentIndex).toDouble();
+      _fromPos = target;
+      _toPos = target;
+      _position = target;
+      _travel = 0.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _NavigationLane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.items.isEmpty) return;
+    final target = _clampedIndex(widget.currentIndex);
+    if (!_isDragging &&
+        (oldWidget.currentIndex != widget.currentIndex ||
+            oldWidget.items.length != widget.items.length)) {
+      if (_controller.isAnimating && (_toPos - target).abs() < 0.001) {
+        return;
+      }
+      _animateTo(target);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _animateTo(int targetIndex) {
+    final target = _clampedIndex(targetIndex).toDouble();
+    if (_reduceMotion) {
+      _controller.stop();
+      _controller.value = 1.0;
+      setState(() {
+        _fromPos = target;
+        _toPos = target;
+        _position = target;
+        _travel = 0.0;
+      });
+      return;
+    }
+    _fromPos = _position.clamp(0.0, math.max(0.0, widget.items.length - 1.0));
+    _toPos = target;
+    _travel = (_toPos - _fromPos).abs();
+    if (_travel < 0.001) {
+      _controller.value = 1.0;
+      setState(() {
+        _position = target;
+        _travel = 0.0;
+      });
+      return;
+    }
+    _controller.forward(from: 0.0);
+  }
+
+  double _rawPosForDx(double dx) {
+    final count = widget.items.length;
+    if (count <= 1 || _laneWidth <= 0) return 0.0;
+    final effectiveDx =
+        Directionality.of(context) == TextDirection.rtl ? _laneWidth - dx : dx;
+    final slotWidth = _laneWidth / count;
+    final raw = (effectiveDx / slotWidth) - 0.5;
+    final maxIdx = (count - 1).toDouble();
+    if (raw < 0.0) {
+      return _reduceMotion ? 0.0 : (raw * 0.18).clamp(-0.06, 0.0);
+    }
+    if (raw > maxIdx) {
+      return _reduceMotion
+          ? maxIdx
+          : maxIdx + ((raw - maxIdx) * 0.18).clamp(0.0, 0.06);
+    }
+    return raw;
+  }
+
+  void _handleDragStart(DragStartDetails details) {
+    if (widget.vertical || widget.items.length <= 1 || _laneWidth <= 0) return;
+    _controller.stop();
+    final nextPos = _rawPosForDx(details.localPosition.dx);
+    final hovered = _clampedIndex(nextPos.round());
+    setState(() {
+      _isDragging = true;
+      _dragStretch = 0.0;
+      _position = nextPos;
+      _lastHoveredIndex = hovered;
+    });
+    if (hovered != widget.currentIndex) {
+      unawaited(HapticFeedback.selectionClick());
+      widget.onSelect(hovered);
+    }
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    if (!_isDragging || widget.items.length <= 1 || _laneWidth <= 0) return;
+    final slotWidth = _laneWidth / widget.items.length;
+    final nextPos = _rawPosForDx(details.localPosition.dx);
+    final deltaSlots = (details.primaryDelta ?? 0.0).abs() / slotWidth;
+    final targetStretch = (deltaSlots * 3.8).clamp(0.0, 1.0);
+    final nextStretch = _reduceMotion
+        ? 0.0
+        : (_dragStretch * 0.55 + targetStretch * 0.45).clamp(0.0, 1.0);
+    final hovered = _clampedIndex(nextPos.round());
+    setState(() {
+      _position = nextPos;
+      _dragStretch = nextStretch;
+    });
+    if (hovered != _lastHoveredIndex) {
+      _lastHoveredIndex = hovered;
+      if (hovered != widget.currentIndex) {
+        unawaited(HapticFeedback.selectionClick());
+        widget.onSelect(hovered);
+      }
+    }
+  }
+
+  void _finishDrag([DragEndDetails? details]) {
+    if (!_isDragging) return;
+    final vx = details?.velocity.pixelsPerSecond.dx ?? 0.0;
+    final flingOffset = _reduceMotion
+        ? 0.0
+        : (vx.abs() > 260 ? (vx > 0 ? 0.35 : -0.35) : 0.0);
+    final target = _clampedIndex((_position + flingOffset).round());
+    setState(() {
+      _isDragging = false;
+      _dragStretch = 0.0;
+      _lastHoveredIndex = target;
+    });
+    if (target != widget.currentIndex) {
+      widget.onSelect(target);
+    }
+    _animateTo(target);
+  }
+
+  BoxDecoration _indicatorDecoration(
+    AppComponentStyle finish,
+    AppTokens tokens,
+    double lift,
+  ) {
+    if (finish.underlinedTabs) {
+      return BoxDecoration(
+        color: tokens.accent,
+        borderRadius: BorderRadius.circular(2),
+      );
+    }
+    final base = finish.tabDecoration(tokens);
+    if (lift <= 0.001) return base;
+    final isLiquid = finish.style == AppStyle.liquidGlass;
+    final activeFill = Color.alphaBlend(
+      tokens.accent.withValues(alpha: isLiquid ? .24 : .18),
+      tokens.cardSurface.withValues(alpha: isLiquid ? .76 : .92),
+    );
+    final fill = Color.lerp(base.color, activeFill, lift) ?? activeFill;
+    final rimColor = Color.lerp(
+      Colors.white.withValues(alpha: .72),
+      tokens.accent.withValues(alpha: .45),
+      0.30,
+    )!;
+    return base.copyWith(
+      color: fill,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[
+          Colors.white.withValues(alpha: (isLiquid ? .34 : .20) * lift),
+          Colors.white.withValues(alpha: .02 * lift),
+          tokens.accent.withValues(alpha: .14 * lift),
+        ],
+      ),
+      border: Border.all(
+        color: rimColor.withValues(alpha: (isLiquid ? .58 : .32) * lift),
+        width: 1.0,
+      ),
+      boxShadow: <BoxShadow>[
+        BoxShadow(
+          color: tokens.accent.withValues(alpha: (isLiquid ? .22 : .14) * lift),
+          blurRadius: 14 * lift,
+          spreadRadius: -2,
+          offset: Offset(0, 3 * lift),
+        ),
+      ],
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final items = widget.items;
     if (items.isEmpty) return const SizedBox.shrink();
     final tokens = context.tokens;
-    final duration = AppMotion.reduced(context) ? Duration.zero : AppMotion.tab;
     final finish = AppComponentStyle.of(context);
     final radius = finish.radius(tokens, AppSurfaceRole.pill);
-    final alignment = items.length == 1
+    final vertical = widget.vertical;
+    final count = items.length;
+    final alignment = count == 1
         ? 0.0
-        : 2 * currentIndex / (items.length - 1) - 1;
-    return Stack(
+        : 2 * _position / (count - 1) - 1;
+
+    final flight = (!_reduceMotion && _controller.isAnimating)
+        ? math.sin(math.pi * AppMotion.settle.transform(_controller.value))
+        : 0.0;
+    final stretch = _reduceMotion
+        ? 0.0
+        : (_isDragging
+              ? _dragStretch
+              : flight * (_travel.clamp(0.5, 2.5) / 2.5));
+    final lift = _reduceMotion
+        ? 0.0
+        : (_isDragging
+              ? 1.0
+              : flight * (_travel.clamp(0.5, 2.0) / 2.0));
+
+    final lane = Stack(
       children: [
         Positioned.fill(
           child: IgnorePointer(
-            child: AnimatedAlign(
-              duration: duration,
-              curve: AppMotion.settle,
-              alignment: vertical
-                  ? Alignment(0, alignment)
-                  : AlignmentDirectional(alignment, 0),
-              child: FractionallySizedBox(
-                widthFactor: vertical ? 1 : 1 / items.length,
-                heightFactor: vertical ? 1 / items.length : 1,
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      top: finish.underlinedTabs
-                          ? 0
-                          : vertical
-                          ? 10
-                          : 3,
-                    ),
-                    child: Container(
-                      key: const ValueKey('nav-indicator'),
-                      width: finish.underlinedTabs ? 24 : 50,
-                      height: finish.underlinedTabs ? 2 : 28,
-                      decoration: finish.underlinedTabs
-                          ? BoxDecoration(
-                              color: tokens.accent,
-                              borderRadius: BorderRadius.circular(2),
-                            )
-                          : finish.tabDecoration(tokens),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final slotW = vertical
+                    ? constraints.maxWidth
+                    : constraints.maxWidth / count;
+                final slotH = vertical
+                    ? constraints.maxHeight / count
+                    : constraints.maxHeight;
+                final baseW = finish.underlinedTabs
+                    ? (vertical ? 2.0 : 24.0)
+                    : math.max(48.0, slotW - 4.0);
+                final baseH = finish.underlinedTabs
+                    ? (vertical ? 20.0 : 2.0)
+                    : math.max(44.0, slotH - 2.0);
+                final indicatorWidth = finish.underlinedTabs
+                    ? (vertical ? baseW : baseW + 10.0 * stretch)
+                    : (vertical
+                          ? baseW
+                          : baseW + 16.0 * stretch + 4.0 * lift);
+                final indicatorHeight = finish.underlinedTabs
+                    ? (vertical ? baseH + 8.0 * stretch : baseH)
+                    : (vertical
+                          ? baseH + 10.0 * stretch + 4.0 * lift
+                          : baseH - 2.0 * stretch + 2.0 * lift);
+                final slotAlign = finish.underlinedTabs
+                    ? Alignment.topCenter
+                    : Alignment.center;
+
+                return Align(
+                  alignment: vertical
+                      ? Alignment(0, alignment)
+                      : AlignmentDirectional(alignment, 0),
+                  child: FractionallySizedBox(
+                    widthFactor: vertical ? 1 : 1 / count,
+                    heightFactor: vertical ? 1 / count : 1,
+                    child: Align(
+                      alignment: slotAlign,
+                      child: OverflowBox(
+                        alignment: slotAlign,
+                        minWidth: 0,
+                        maxWidth: vertical ? null : double.infinity,
+                        minHeight: 0,
+                        maxHeight: vertical ? double.infinity : null,
+                        child: Transform.scale(
+                          scale: 1.0 + 0.05 * lift,
+                          child: Container(
+                            key: const ValueKey('nav-indicator'),
+                            width: indicatorWidth,
+                            height: indicatorHeight,
+                            decoration: _indicatorDecoration(
+                              finish,
+                              tokens,
+                              lift,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
         ),
         Flex(
           direction: vertical ? Axis.vertical : Axis.horizontal,
           mainAxisSize: vertical ? MainAxisSize.min : MainAxisSize.max,
-          children: List.generate(items.length, (index) {
+          children: List.generate(count, (index) {
             final item = items[index];
-            final selected = currentIndex == index;
-            final color = selected ? tokens.accent : tokens.inkMuted;
+            final focus = (1.0 - (_position - index).abs()).clamp(0.0, 1.0);
+            final selected = _isDragging
+                ? _lastHoveredIndex == index
+                : widget.currentIndex == index;
+            final activeColor = finish.underlinedTabs
+                ? tokens.accent
+                : finish.selectionInk(tokens);
+            final color = Color.lerp(tokens.inkMuted, activeColor, focus)!;
+            final itemScale = _reduceMotion
+                ? 1.0
+                : 1.0 +
+                      (_isDragging
+                          ? 0.05 * focus
+                          : 0.03 * flight * focus);
             final button = Semantics(
               selected: selected,
               button: true,
               child: AppPressInkWell(
-                onTap: () => onSelect(index),
+                onTap: () => widget.onSelect(index),
                 borderRadius: radius,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                hoverColor: Colors.transparent,
                 child: Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: 2,
                     vertical: vertical ? 14 : 7,
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedScale(
-                        duration: duration,
-                        curve: Curves.easeOutBack,
-                        scale: selected ? 1.12 : 1,
-                        child: Icon(
-                          selected ? item.selectedIcon : item.icon,
+                  child: Transform.scale(
+                    scale: itemScale,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          focus >= 0.5 ? item.selectedIcon : item.icon,
                           size: 20,
-                          color: selected && !finish.underlinedTabs
-                              ? finish.selectionInk(tokens)
-                              : color,
-                        ),
-                      ),
-                      SizedBox(height: vertical ? 6 : 5),
-                      Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
                           color: color,
-                          fontSize: 11,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
                         ),
-                      ),
-                    ],
+                        SizedBox(height: vertical ? 6 : 5),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 11,
+                            fontWeight: focus >= 0.5
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -138,6 +434,21 @@ class _NavigationLane extends StatelessWidget {
           }),
         ),
       ],
+    );
+
+    if (vertical) return lane;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _laneWidth = constraints.maxWidth;
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragStart: _handleDragStart,
+          onHorizontalDragUpdate: _handleDragUpdate,
+          onHorizontalDragEnd: _finishDrag,
+          onHorizontalDragCancel: _finishDrag,
+          child: lane,
+        );
+      },
     );
   }
 }
@@ -477,6 +788,22 @@ class AdaptiveShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final isLiquid = tokens.appStyle == AppStyle.liquidGlass;
+
+    Widget wrapBackdrop(Widget content) {
+      if (!isLiquid) return content;
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(child: _LiquidGlassBackdrop()),
+            ),
+          ),
+          content,
+        ],
+      );
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -484,20 +811,22 @@ class AdaptiveShell extends StatelessWidget {
         if (isWide) {
           return Scaffold(
             backgroundColor: tokens.canvasBg,
-            body: SafeArea(
-              child: Row(
-                children: <Widget>[
-                  FloatingSideRail(
-                    items: items,
-                    currentIndex: currentIndex,
-                    onSelect: onSelect,
-                    onSearchTap: onSearchTap,
-                    onSearchLongPress: onSearchLongPress,
-                    searchTooltip: searchTooltip,
-                    footer: railFooter,
-                  ),
-                  Expanded(child: body),
-                ],
+            body: wrapBackdrop(
+              SafeArea(
+                child: Row(
+                  children: <Widget>[
+                    FloatingSideRail(
+                      items: items,
+                      currentIndex: currentIndex,
+                      onSelect: onSelect,
+                      onSearchTap: onSearchTap,
+                      onSearchLongPress: onSearchLongPress,
+                      searchTooltip: searchTooltip,
+                      footer: railFooter,
+                    ),
+                    Expanded(child: body),
+                  ],
+                ),
               ),
             ),
           );
@@ -506,7 +835,7 @@ class AdaptiveShell extends StatelessWidget {
         return Scaffold(
           backgroundColor: tokens.canvasBg,
           extendBody: true,
-          body: SafeArea(bottom: false, child: body),
+          body: wrapBackdrop(SafeArea(bottom: false, child: body)),
           bottomNavigationBar: SafeArea(
             top: false,
             child: onSearchTap == null
@@ -543,6 +872,39 @@ class AdaptiveShell extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _LiquidGlassBackdrop extends StatelessWidget {
+  const _LiquidGlassBackdrop();
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = context.tokens.accent;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: const Alignment(-0.75, -0.70),
+          radius: 1.05,
+          colors: <Color>[
+            accent.withValues(alpha: .13),
+            Colors.transparent,
+          ],
+        ),
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0.82, 0.78),
+            radius: 0.95,
+            colors: <Color>[
+              const Color(0xFF4F7CFF).withValues(alpha: .11),
+              Colors.transparent,
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

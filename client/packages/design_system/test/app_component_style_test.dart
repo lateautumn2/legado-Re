@@ -4,35 +4,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  test('Material uses one neutral surface ladder and a tonal selection', () {
+  test('Arc 柔彩 fuses floating card elevation, sheen, and separated rows', () {
     final theme = AppTheme.build(
       ThemePreset.warmPaper,
       AccentPreset.terracotta,
-      appStyle: AppStyle.material,
+      appStyle: AppStyle.aurora,
     );
     final tokens = theme.extension<AppTokens>()!;
-    final finish = AppComponentStyle.forStyle(AppStyle.material);
-    final roles = theme.colorScheme;
-    expect(tokens.canvasBg, roles.surface);
-    expect(tokens.cardSurface, roles.surfaceContainerLow);
-    expect(tokens.cardSurfaceSubtle, roles.surfaceContainerHigh);
-    expect(tokens.accent, roles.primary);
-    expect(finish.selectionFill(tokens), roles.secondaryContainer);
-    expect(finish.selectionInk(tokens), roles.onSecondaryContainer);
-    expect(roles.primary.g, greaterThan(roles.primary.r));
-    expect(roles.primary.g, greaterThan(roles.primary.b));
+    final finish = AppComponentStyle.forStyle(AppStyle.aurora);
+    final cardDecoration = finish.decoration(tokens, AppSurfaceRole.card);
+    expect(finish.separateRows, isTrue);
+    expect(finish.cardGap, 18);
+    expect(cardDecoration.boxShadow, hasLength(2));
+    expect(theme.cardTheme.elevation, 4);
     expect(
-      roles.surface.computeLuminance(),
-      greaterThan(tokens.cardSurface.computeLuminance()),
-    );
-    expect(
-      tokens.cardSurface.computeLuminance(),
-      greaterThan(tokens.cardSurfaceSubtle.computeLuminance()),
+      finish.adorn(tokens, AppSurfaceRole.card, const SizedBox()),
+      isA<DecoratedBox>(),
     );
   });
 
   testWidgets(
-    'styles only rule editorial and white lists, never hide structural dividers',
+    'styles only rule editorial lists and never hide structural dividers',
     (tester) async {
       const decorative = ValueKey('list-rule');
       const structural = ValueKey('page-rule');
@@ -75,7 +67,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(painted(structural), findsOneWidget);
-        if (style == AppStyle.editorial || style == AppStyle.daylight) {
+        if (style == AppStyle.editorial) {
           expect(painted(decorative), findsOneWidget);
           expect(
             tester.getSize(painted(decorative)).width,
@@ -88,7 +80,7 @@ void main() {
     },
   );
 
-  test('all eight styles have distinct component structure', () {
+  test('all four styles have distinct component structure', () {
     final rowMetrics = <(double, double, double)>{};
     final markers = <IconData>{};
     for (final style in AppStyle.values) {
@@ -112,7 +104,7 @@ void main() {
         finish.serif ? 'serif' : null,
       );
     }
-    expect(rowMetrics, hasLength(8));
+    expect(rowMetrics, hasLength(4));
   });
 
   for (final style in AppStyle.values) {

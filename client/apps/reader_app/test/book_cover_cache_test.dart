@@ -191,6 +191,18 @@ void main() {
     expect(await cache.sizeBytes(), second.length);
     expect(await cache.load(b), orderedEquals(second));
   });
+
+  test('peek returns hot bytes synchronously without async load', () async {
+    final cache = BookCoverCache(
+      baseDirectory: () async => directory,
+      download: (_) async => first,
+    );
+    addTearDown(cache.dispose);
+    expect(cache.peek(a), isNull);
+    expect(await cache.load(a), orderedEquals(first));
+    expect(cache.peek(a), orderedEquals(first));
+    expect(cache.peek('$a#fragment'), orderedEquals(first));
+  });
 }
 
 Future<Uint8List> _png(ui.Color color) async {

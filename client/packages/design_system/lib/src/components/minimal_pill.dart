@@ -57,6 +57,7 @@ class MinimalPill extends StatelessWidget {
     final radius = finish.radius(tokens, AppSurfaceRole.pill);
     return AnimatedContainer(
       duration: AppMotion.reduced(context) ? Duration.zero : AppMotion.tab,
+      curve: AppMotion.settle,
       decoration: finish.decoration(
         tokens,
         AppSurfaceRole.pill,

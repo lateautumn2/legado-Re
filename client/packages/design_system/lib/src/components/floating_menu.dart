@@ -126,7 +126,7 @@ Future<T?> showFloatingMenu<T>({
                 child: SlideTransition(
                   position:
                       Tween<Offset>(
-                            begin: Offset(0, showAbove ? .055 : -.055),
+                            begin: Offset(0, showAbove ? .04 : -.04),
                             end: Offset.zero,
                           )
                           .chain(CurveTween(curve: AppMotion.settle))

@@ -73,16 +73,16 @@ class AppTokens extends ThemeExtension<AppTokens> {
   factory AppTokens.paperLight(AccentPreset accentPreset) {
     final accent = accentSwatchColor(accentPreset, isDark: false);
     return AppTokens(
-      canvasBg: const Color(0xFFF5F4F0),
-      cardSurface: const Color(0xFFFFFEFB),
-      cardSurfaceSubtle: const Color(0xFFF7F5EE),
-      hairlineBorder: const Color(0xFFDFE1D9),
-      inkPrimary: const Color(0xFF1D2522),
-      inkSecondary: const Color(0xFF4A5751),
-      inkMuted: const Color(0xFF626A67),
+      canvasBg: const Color(0xFFF5F8FC),
+      cardSurface: const Color(0xFFFFFFFF),
+      cardSurfaceSubtle: const Color(0xFFEBF1F8),
+      hairlineBorder: const Color(0xFFD7E0EC),
+      inkPrimary: const Color(0xFF141E30),
+      inkSecondary: const Color(0xFF425068),
+      inkMuted: const Color(0xFF506179),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.10),
-      shadowColor: const Color(0x101D2522),
+      shadowColor: const Color(0x12152A59),
       highlightPalette: ReaderHighlightPalette.paperLight,
       pageCurl: ReaderPageCurlTokens.paperLight,
     );

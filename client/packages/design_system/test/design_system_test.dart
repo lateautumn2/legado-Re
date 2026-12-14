@@ -146,7 +146,7 @@ void main() {
       platformBrightness: Brightness.dark,
     );
 
-    expect(light.scaffoldBackgroundColor, const Color(0xFFF5F4F0));
+    expect(light.scaffoldBackgroundColor, const Color(0xFFF5F8FC));
     expect(warm.scaffoldBackgroundColor, const Color(0xFFEFE8DC));
     expect(dark.scaffoldBackgroundColor, const Color(0xFF0B0C0F));
     expect(sysDark.scaffoldBackgroundColor, const Color(0xFF0B0C0F));

@@ -46,7 +46,7 @@ class MinimalBookCover extends StatelessWidget {
     final borderRadius = BorderRadius.circular(
       this.borderRadius ??
           switch (finish.style) {
-            AppStyle.geometric || AppStyle.editorial => 2.0,
+            AppStyle.editorial => 2.0,
             _ => compact ? 6.0 : 9.0,
           },
     );
@@ -121,7 +121,41 @@ class _StoredCoverImage extends StatefulWidget {
 class _StoredCoverImageState extends State<_StoredCoverImage> {
   BookCoverImages? _source;
   int? _revision;
+  Uint8List? _syncBytes;
   Future<Uint8List?>? _bytes;
+
+  Widget _buildDecodedImage(Uint8List bytes) {
+    final fixedWidth = widget.decodeWidth;
+    if (fixedWidth != null) {
+      return Image.memory(
+        bytes,
+        cacheWidth: fixedWidth,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pixels =
+            constraints.maxWidth * MediaQuery.devicePixelRatioOf(context);
+        final bucket = pixels <= 96
+            ? 96
+            : pixels <= 192
+            ? 192
+            : pixels <= 384
+            ? 384
+            : 720;
+        return Image.memory(
+          bytes,
+          cacheWidth: bucket,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -129,34 +163,19 @@ class _StoredCoverImageState extends State<_StoredCoverImage> {
     if (!identical(widget.cache, _source) || _revision != revision) {
       _source = widget.cache;
       _revision = revision;
-      _bytes = widget.cache.load(widget.url);
+      _syncBytes = widget.cache.peek(widget.url);
+      _bytes = _syncBytes == null ? widget.cache.load(widget.url) : null;
+    }
+    final syncBytes = _syncBytes;
+    if (syncBytes != null) {
+      return _buildDecodedImage(syncBytes);
     }
     return FutureBuilder<Uint8List?>(
       future: _bytes,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes == null) return const SizedBox.shrink();
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final pixels =
-                constraints.maxWidth * MediaQuery.devicePixelRatioOf(context);
-            final bucket = pixels <= 96
-                ? 96
-                : pixels <= 192
-                ? 192
-                : pixels <= 384
-                ? 384
-                : 720;
-            final pixelWidth = widget.decodeWidth ?? bucket;
-            return Image.memory(
-              bytes,
-              cacheWidth: pixelWidth,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            );
-          },
-        );
+        return _buildDecodedImage(bytes);
       },
     );
   }

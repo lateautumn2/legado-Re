@@ -154,15 +154,32 @@ class _ClothCoverPainter extends CustomPainter {
         ).createShader(rect),
     );
     // The weave is intentionally subdued so it doesn't compete with the title.
-    final thread = Paint()..strokeWidth = .5;
+    // Batch parallel threads into three paths to avoid hundreds of drawLine calls.
+    final evenRows = Path();
+    final oddRows = Path();
     for (var y = 2.0; y < h; y += 3.0) {
-      thread.color = Colors.white.withValues(alpha: y % 2 == 0 ? .045 : .022);
-      canvas.drawLine(Offset(0, y), Offset(w, y), thread);
+      if (y % 2 == 0) {
+        evenRows.moveTo(0, y);
+        evenRows.lineTo(w, y);
+      } else {
+        oddRows.moveTo(0, y);
+        oddRows.lineTo(w, y);
+      }
     }
+    final cols = Path();
     for (var x = 2.0; x < w; x += 4.0) {
-      thread.color = Colors.black.withValues(alpha: .10);
-      canvas.drawLine(Offset(x, 0), Offset(x, h), thread);
+      cols.moveTo(x, 0);
+      cols.lineTo(x, h);
     }
+    final thread = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .5;
+    thread.color = Colors.white.withValues(alpha: .045);
+    canvas.drawPath(evenRows, thread);
+    thread.color = Colors.white.withValues(alpha: .022);
+    canvas.drawPath(oddRows, thread);
+    thread.color = Colors.black.withValues(alpha: .10);
+    canvas.drawPath(cols, thread);
 
     final spine = Rect.fromLTWH(0, 0, w * .14, h);
     canvas.drawRect(

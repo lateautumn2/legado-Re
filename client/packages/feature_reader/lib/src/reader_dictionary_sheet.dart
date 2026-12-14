@@ -108,27 +108,15 @@ class _ReaderDictionaryBodyState extends State<ReaderDictionaryBody> {
           )
         else ...[
           const SizedBox(height: 8),
-          LayoutBuilder(
-            builder: (context, constraints) => SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    for (final rule in widget.rules)
-                      MinimalFlatTab(
-                        label: _tabLabel(rule),
-                        selected: selected == rule,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        showIndicator: true,
-                        onTap: () => _choose(rule),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+          ScrollableCapsuleTabBar(
+            selectedIndex: selected == null ? null : widget.rules.indexOf(selected),
+            onSelect: (index) => _choose(widget.rules[index]),
+            items: [
+              for (final rule in widget.rules)
+                CapsuleTabItem(label: _tabLabel(rule)),
+            ],
           ),
+          const SizedBox(height: 8),
           const HairlineDivider(),
           if (selected == null)
             Padding(

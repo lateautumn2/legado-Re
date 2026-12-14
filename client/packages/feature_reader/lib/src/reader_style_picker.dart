@@ -28,10 +28,13 @@ class ReaderStylePicker extends StatelessWidget {
           builder: (context, constraints) {
             const gap = 8.0;
             final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-            final twoColumns = constraints.maxWidth >= 260 * scale;
-            final cardWidth = twoColumns
-                ? (constraints.maxWidth - gap) / 2
-                : constraints.maxWidth;
+            final columns = constraints.maxWidth >= 280 * scale
+                ? 3
+                : constraints.maxWidth >= 200 * scale
+                ? 2
+                : 1;
+            final cardWidth =
+                (constraints.maxWidth - gap * (columns - 1)) / columns;
             return Wrap(
               spacing: gap,
               runSpacing: gap,
@@ -73,92 +76,106 @@ class _StylePreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, detail, icon) = switch (choice) {
-      ReaderStyle.paper => ('无框', '保留原有页面', Icons.layers_outlined),
-      ReaderStyle.realistic => ('仿真', '装订线与叠页边', Icons.auto_stories_outlined),
-      ReaderStyle.ebook => ('电纸书', '圆角描边', Icons.book_outlined),
+      ReaderStyle.paper => ('无框', '纯净原纸', Icons.layers_outlined),
+      ReaderStyle.realistic => ('仿真', '书脊叠页', Icons.auto_stories_outlined),
+      ReaderStyle.ebook => ('电纸书', '墨水视框', Icons.book_outlined),
     };
+    final reduceMotion = AppMotion.reduced(context);
+    final fill = selected
+        ? Color.alphaBlend(tokens.accentSoft, tokens.canvasBg)
+        : tokens.canvasBg;
     return Semantics(
       label: '$label，$detail',
       button: true,
       selected: selected,
-      child: Material(
-        color: tokens.canvasBg,
-        shape: RoundedRectangleBorder(
+      child: AnimatedContainer(
+        duration: reduceMotion ? Duration.zero : AppMotion.tab,
+        curve: AppMotion.settle,
+        decoration: BoxDecoration(
+          color: fill,
           borderRadius: BorderRadius.circular(tokens.radiusPill),
-          side: BorderSide(
+          border: Border.all(
             color: selected ? tokens.accent : tokens.hairlineBorder,
-            width: selected ? 2 : 1,
+            width: selected ? 1.8 : 1,
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: AppPressInkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-            child: ExcludeSemantics(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    height: 39,
-                    child: CustomPaint(
-                      painter: ReaderFramePainter(
-                        style: choice,
-                        ink: tokens.inkMuted,
-                        accent: tokens.accent,
-                        writingMargin: 8,
-                      ),
-                      child: Center(
-                        child: SizedBox(
-                          width: 32,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Divider(height: 5, color: tokens.inkMuted),
-                              Divider(height: 5, color: tokens.inkMuted),
-                              SizedBox(
-                                width: 20,
-                                child: Divider(
-                                  height: 5,
-                                  color: tokens.inkMuted,
+        child: Material(
+          type: MaterialType.transparency,
+          child: AppPressInkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(tokens.radiusPill),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
+              child: ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      height: 40,
+                      child: CustomPaint(
+                        painter: ReaderFramePainter(
+                          style: choice,
+                          ink: tokens.inkMuted,
+                          accent: tokens.accent,
+                          writingMargin: 8,
+                        ),
+                        child: Center(
+                          child: SizedBox(
+                            width: 32,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Divider(height: 5, color: tokens.inkMuted),
+                                Divider(height: 5, color: tokens.inkMuted),
+                                SizedBox(
+                                  width: 20,
+                                  child: Divider(
+                                    height: 5,
+                                    color: tokens.inkMuted,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 5),
-                  Row(
-                    children: [
-                      Icon(icon, size: 15, color: tokens.accent),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          label,
-                          style: TextStyle(
-                            color: tokens.inkPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Icon(icon, size: 14, color: tokens.accent),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.inkPrimary,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                      ),
-                      if (selected)
-                        Icon(
-                          Icons.check_rounded,
-                          size: 15,
-                          color: tokens.accent,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    detail,
-                    style: TextStyle(color: tokens.inkMuted, fontSize: 11),
-                  ),
-                ],
+                        if (selected)
+                          Icon(
+                            Icons.check_rounded,
+                            size: 14,
+                            color: tokens.accent,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: tokens.inkMuted, fontSize: 10.5),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

@@ -3,16 +3,16 @@ import 'package:material_ui/material_ui.dart';
 /// Shared timing for surfaces that move together. Keep theme changes on the
 /// same widget tree, even when the OS requests instant transitions.
 abstract final class AppMotion {
-  static const Curve settle = Cubic(.22, .78, .22, 1);
-  static const Duration tab = Duration(milliseconds: 260);
-  static const Duration theme = Duration(milliseconds: 310);
-  static const Duration menu = Duration(milliseconds: 190);
-  static const Duration pressIn = Duration(milliseconds: 85);
-  static const Duration pressOut = Duration(milliseconds: 150);
-  static const Duration dialog = Duration(milliseconds: 220);
+  static const Curve settle = Cubic(.18, .88, .24, 1);
+  static const Duration tab = Duration(milliseconds: 245);
+  static const Duration theme = Duration(milliseconds: 300);
+  static const Duration menu = Duration(milliseconds: 195);
+  static const Duration pressIn = Duration(milliseconds: 75);
+  static const Duration pressOut = Duration(milliseconds: 165);
+  static const Duration dialog = Duration(milliseconds: 215);
   static const AnimationStyle sheet = AnimationStyle(
-    duration: Duration(milliseconds: 310),
-    reverseDuration: Duration(milliseconds: 215),
+    duration: Duration(milliseconds: 300),
+    reverseDuration: Duration(milliseconds: 210),
   );
 
   static bool reduced(BuildContext context) =>
@@ -37,11 +37,13 @@ abstract final class AppMotion {
 class _AndroidPageTransitions extends PredictiveBackPageTransitionsBuilder {
   const _AndroidPageTransitions();
 
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 310);
+  static const Curve _routeCurve = Cubic(.22, .86, .30, 1);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 235);
+  Duration get transitionDuration => const Duration(milliseconds: 440);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 340);
 
   @override
   Widget buildTransitions<T>(
@@ -52,9 +54,9 @@ class _AndroidPageTransitions extends PredictiveBackPageTransitionsBuilder {
     Widget child,
   ) {
     final position = Tween<Offset>(
-      begin: const Offset(.12, 0),
+      begin: const Offset(.18, 0),
       end: Offset.zero,
-    ).chain(CurveTween(curve: AppMotion.settle)).animate(animation);
+    ).chain(CurveTween(curve: _routeCurve)).animate(animation);
     return ValueListenableBuilder<bool>(
       valueListenable: route.navigator!.userGestureInProgressNotifier,
       child: ColoredBox(
@@ -90,11 +92,13 @@ class _AndroidPageTransitions extends PredictiveBackPageTransitionsBuilder {
 class _LiftPageTransitions extends PageTransitionsBuilder {
   const _LiftPageTransitions();
 
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 240);
+  static const Curve _liftCurve = Cubic(.22, .86, .30, 1);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 185);
+  Duration get transitionDuration => const Duration(milliseconds: 360);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 280);
 
   @override
   Widget buildTransitions<T>(
@@ -104,7 +108,7 @@ class _LiftPageTransitions extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final progress = animation.drive(CurveTween(curve: AppMotion.settle));
+    final progress = animation.drive(CurveTween(curve: _liftCurve));
     // The backing must stay fixed: moving it with the page exposes a strip
     // of the previous header on desktop.
     return ColoredBox(
@@ -237,13 +241,16 @@ Future<T?> showAppDialog<T>({
       final animation = ModalRoute.of(context)?.animation;
       if (animation == null || reduced) return child;
       final progress = animation.drive(CurveTween(curve: AppMotion.settle));
-      return ScaleTransition(
-        scale: progress.drive(Tween<double>(begin: .94, end: 1)),
-        child: SlideTransition(
-          position: progress.drive(
-            Tween<Offset>(begin: const Offset(0, .035), end: Offset.zero),
+      return FadeTransition(
+        opacity: progress,
+        child: ScaleTransition(
+          scale: progress.drive(Tween<double>(begin: .94, end: 1)),
+          child: SlideTransition(
+            position: progress.drive(
+              Tween<Offset>(begin: const Offset(0, .025), end: Offset.zero),
+            ),
+            child: child,
           ),
-          child: child,
         ),
       );
     },

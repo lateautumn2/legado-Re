@@ -1,9 +1,9 @@
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/components/book_search_result_card.dart';
+import 'package:design_system/src/components/capsule_tab_bar.dart';
 import 'package:design_system/src/components/centered_loading.dart';
 import 'package:design_system/src/components/floating_sheet.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
-import 'package:design_system/src/components/minimal_flat_tab.dart';
 import 'package:design_system/src/components/minimal_pill.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
@@ -153,22 +153,21 @@ class _ChangeSourceSheetState extends State<_ChangeSourceSheet> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
+                CapsuleTabBar(
+                  selectedIndex: ChangeSourceMatch.values.indexOf(_active),
+                  onSelect: (index) =>
+                      setState(() => _active = ChangeSourceMatch.values[index]),
+                  items: [
                     for (final tab in ChangeSourceMatch.values)
-                      Expanded(
-                        child: MinimalFlatTab(
-                          label: tab.label,
-                          count: showCounts
-                              ? grouped[tab]!.length.toString()
-                              : null,
-                          selected: tab == _active,
-                          showIndicator: true,
-                          onTap: () => setState(() => _active = tab),
-                        ),
+                      CapsuleTabItem(
+                        label: tab.label,
+                        count: showCounts
+                            ? grouped[tab]!.length.toString()
+                            : null,
                       ),
                   ],
                 ),
+                const SizedBox(height: 8),
                 const HairlineDivider(),
                 if (loading && candidates.isEmpty)
                   const SizedBox(

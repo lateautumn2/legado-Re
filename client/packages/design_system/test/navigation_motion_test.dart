@@ -407,5 +407,169 @@ void main() {
       await tester.pumpAndSettle();
       expect(sheet, findsNothing);
     });
+
+    testWidgets(
+      'bottom dock supports liquid-glass drag scrubbing and flight stretch (reduced=$reducedMotion)',
+      (tester) async {
+        tester.view.physicalSize = const Size(400, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var selected = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.build(
+              ThemePreset.paperLight,
+              AccentPreset.slateTeal,
+              appStyle: AppStyle.liquidGlass,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(reduceMotion: reducedMotion),
+              child: child!,
+            ),
+            home: StatefulBuilder(
+              builder: (context, setState) => AdaptiveShell(
+                currentIndex: selected,
+                onSelect: (index) => setState(() => selected = index),
+                items: const [
+                  AdaptiveNavItem(
+                    label: '书架',
+                    icon: Icons.collections_bookmark_outlined,
+                    selectedIcon: Icons.collections_bookmark,
+                  ),
+                  AdaptiveNavItem(
+                    label: '发现',
+                    icon: Icons.explore_outlined,
+                    selectedIcon: Icons.explore,
+                  ),
+                  AdaptiveNavItem(
+                    label: '记录',
+                    icon: Icons.bar_chart_outlined,
+                    selectedIcon: Icons.bar_chart,
+                  ),
+                  AdaptiveNavItem(
+                    label: '设置',
+                    icon: Icons.settings_outlined,
+                    selectedIcon: Icons.settings_rounded,
+                  ),
+                ],
+                body: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+
+        final dock = find.byType(FloatingBottomDock);
+        final indicator = find.byKey(const ValueKey('nav-indicator'));
+        final startX = tester.getCenter(indicator).dx;
+        final restSize = tester.getSize(indicator);
+        final restWidth = restSize.width;
+        final tab0Rect = tester.getRect(find.text('书架'));
+        final icon0Rect = tester.getRect(find.byIcon(Icons.collections_bookmark));
+        final indicatorRect = tester.getRect(indicator);
+        // Single active layer wraps both icon and text together.
+        expect(indicatorRect.top, lessThanOrEqualTo(icon0Rect.top));
+        expect(indicatorRect.bottom, greaterThanOrEqualTo(tab0Rect.bottom));
+        expect(restWidth, greaterThan(54));
+
+        // Drag across the bottom dock from tab 0 toward tab 2.
+        final tab0Center = tester.getCenter(find.text('书架'));
+        final tab2Center = tester.getCenter(find.text('记录'));
+        final drag = await tester.startGesture(tab0Center);
+        await drag.moveBy(const Offset(36, 0));
+        await tester.pump();
+        await drag.moveTo(tab2Center);
+        await tester.pump();
+
+        expect(selected, 2);
+        expect(tester.getCenter(indicator).dx, closeTo(tab2Center.dx, 6));
+        expect(
+          tester.getSize(indicator).width,
+          reducedMotion ? closeTo(restWidth, .1) : greaterThan(restWidth),
+        );
+
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(selected, 2);
+        expect(tester.getCenter(indicator).dx, closeTo(tab2Center.dx, 1));
+        expect(tester.getSize(indicator).width, closeTo(restWidth, .1));
+
+        // Tap back to tab 0: indicator stretches mid-flight unless reduced.
+        await tester.tap(find.descendant(of: dock, matching: find.text('书架')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        if (!reducedMotion) {
+          expect(tester.getSize(indicator).width, greaterThan(restWidth));
+        } else {
+          expect(tester.getSize(indicator).width, closeTo(restWidth, .1));
+        }
+        await tester.pumpAndSettle();
+        expect(selected, 0);
+        expect(tester.getCenter(indicator).dx, closeTo(startX, 1));
+        expect(tester.getSize(indicator).width, closeTo(restWidth, .1));
+      },
+    );
+
+    testWidgets(
+      'CapsuleTabBar slides and supports drag scrubbing (reduced=$reducedMotion)',
+      (tester) async {
+        var selected = 0;
+        const alignKey = ValueKey('capsule-align');
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.build(
+              ThemePreset.paperLight,
+              AccentPreset.slateTeal,
+              appStyle: AppStyle.editorial,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(reduceMotion: reducedMotion),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => CapsuleTabBar(
+                  indicatorAlignKey: alignKey,
+                  selectedIndex: selected,
+                  onSelect: (index) => setState(() => selected = index),
+                  items: const [
+                    CapsuleTabItem(label: '目录', count: '12'),
+                    CapsuleTabItem(label: '书签', count: '2'),
+                    CapsuleTabItem(label: '笔记', count: '1'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final alignFinder = find.byKey(alignKey);
+        expect(
+          tester.widget<AnimatedAlign>(alignFinder).alignment,
+          Alignment.bottomLeft,
+        );
+        await tester.tap(find.text('书签'));
+        await tester.pumpAndSettle();
+        expect(selected, 1);
+        expect(
+          tester.widget<AnimatedAlign>(alignFinder).alignment,
+          Alignment.bottomCenter,
+        );
+
+        final drag = await tester.startGesture(tester.getCenter(find.text('书签')));
+        await drag.moveBy(const Offset(36, 0));
+        await tester.pump();
+        await drag.moveTo(tester.getCenter(find.text('笔记')));
+        await tester.pump();
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(selected, 2);
+        expect(
+          tester.widget<AnimatedAlign>(alignFinder).alignment,
+          Alignment.bottomRight,
+        );
+      },
+    );
   }
 }

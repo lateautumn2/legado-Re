@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:design_system/design_system.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/book_cover_cache.dart';
@@ -96,16 +97,20 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
       routerConfig: router,
       builder: (context, child) {
         final theme = Theme.of(context);
-        return Theme(
-          data: reduceMotion
-              ? theme.copyWith(
-                  pageTransitionsTheme: AppTheme.reducedMotionTransitions,
-                  splashFactory: NoSplash.splashFactory,
-                )
-              : theme,
-          child: BookCoverImageScope(
-            images: coverCache,
-            child: child ?? const SizedBox.shrink(),
+        final overlayStyle = AppTheme.systemOverlayStyleFor(theme.brightness);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlayStyle,
+          child: Theme(
+            data: reduceMotion
+                ? theme.copyWith(
+                    pageTransitionsTheme: AppTheme.reducedMotionTransitions,
+                    splashFactory: NoSplash.splashFactory,
+                  )
+                : theme,
+            child: BookCoverImageScope(
+              images: coverCache,
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
         );
       },

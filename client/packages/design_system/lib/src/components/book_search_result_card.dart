@@ -30,12 +30,11 @@ class BookSearchResultCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final finish = AppComponentStyle.of(context);
     final (double coverWidth, double coverHeight) = switch (finish.style) {
-      AppStyle.editorial || AppStyle.floating => (68, 96),
-      AppStyle.geometric || AppStyle.daylight => (56, 80),
+      AppStyle.editorial || AppStyle.aurora => (68, 96),
       _ => (60, 84),
     };
     return FloatingCard(
-      padding: EdgeInsets.all(finish.style == AppStyle.geometric ? 12 : 16),
+      padding: const EdgeInsets.all(16),
       onTap: onTap,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

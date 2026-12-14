@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:core_storage/core_storage.dart';
+import 'package:design_system/design_system.dart';
 import 'package:feature_bookshelf/feature_bookshelf.dart';
 import 'package:feature_reader/feature_reader.dart';
 import 'package:flutter/foundation.dart';
@@ -245,4 +246,90 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('打开动画期间封面保持固定尺寸缓存且延迟系统栏与进度更新', (tester) async {
+    final savedPlatform = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = savedPlatform);
+
+    final systemUiModes = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'SystemChrome.setEnabledSystemUIMode') {
+            systemUiModes.add(call.arguments as String);
+          }
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    late ProviderContainer container;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialBooksProvider.overrideWithValue(const [_book]),
+          initialSettingsProvider.overrideWithValue(
+            const AppSettings(
+              libraryReading: LibraryReadingSettings(openAnimation: true),
+              reader: ReaderSettings(hideStatusBar: true),
+            ),
+          ),
+          chapterRepositoryProvider.overrideWithValue(
+            InMemoryChapterRepository(
+              initialChapters: {
+                _book.id: const [_chapter],
+              },
+            ),
+          ),
+        ],
+        child: Builder(
+          builder: (context) {
+            container = ProviderScope.containerOf(context);
+            return const LegadoApp();
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final initialLastRead = container.read(booksProvider).single.lastReadAtEpochMs;
+
+    await tester.tap(find.text(_book.title).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+
+    final hingeCover = find.descendant(
+      of: _hinge,
+      matching: find.byType(MinimalBookCover),
+    );
+    expect(hingeCover, findsOneWidget);
+    final fixedCoverSize = tester.getSize(hingeCover);
+    final firstHingeWidth = tester.getSize(_hinge).width;
+
+    // Mid-animation: hinge scales up, but inner cover layout size stays fixed
+    // inside RepaintBoundary and neither status bar nor bookshelf updates yet.
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.getSize(_hinge).width, greaterThan(firstHingeWidth));
+    expect(tester.getSize(hingeCover), fixedCoverSize);
+    expect(systemUiModes, isEmpty);
+    expect(
+      container.read(booksProvider).single.lastReadAtEpochMs,
+      initialLastRead,
+    );
+
+    await tester.pumpAndSettle();
+    expect(systemUiModes, contains('SystemUiMode.immersiveSticky'));
+    expect(
+      container.read(booksProvider).single.lastReadAtEpochMs,
+      greaterThan(initialLastRead),
+    );
+  });
 }

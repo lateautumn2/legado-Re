@@ -10,6 +10,8 @@ class MinimalFlatTab extends StatelessWidget {
     this.count,
     this.padding = EdgeInsets.zero,
     this.showIndicator = false,
+    this.suppressBackground = false,
+    this.height = 42,
     required this.selected,
     required this.onTap,
   });
@@ -18,6 +20,8 @@ class MinimalFlatTab extends StatelessWidget {
   final String? count;
   final EdgeInsetsGeometry padding;
   final bool showIndicator;
+  final bool suppressBackground;
+  final double height;
   final bool selected;
   final VoidCallback onTap;
 
@@ -26,6 +30,8 @@ class MinimalFlatTab extends StatelessWidget {
     final tokens = context.tokens;
     final finish = AppComponentStyle.of(context);
     final duration = AppMotion.reduced(context) ? Duration.zero : AppMotion.tab;
+    final radius = finish.radius(tokens, AppSurfaceRole.pill);
+    final activeColor = finish.selectionInk(tokens);
     return Semantics(
       selected: selected,
       button: true,
@@ -33,22 +39,25 @@ class MinimalFlatTab extends StatelessWidget {
         color: Colors.transparent,
         child: AppPressInkWell(
           onTap: onTap,
-          splashColor: tokens.accentSoft,
-          highlightColor: tokens.accentSoft.withValues(alpha: 0.45),
+          borderRadius: radius,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          hoverColor: Colors.transparent,
           child: SizedBox(
-            height: 48,
+            height: height,
             child: Stack(
               alignment: Alignment.center,
               children: [
-                if (!finish.underlinedTabs)
+                if (!suppressBackground)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: AnimatedOpacity(
                         duration: duration,
+                        curve: AppMotion.settle,
                         opacity: selected ? 1 : 0,
                         child: Container(
                           margin: const EdgeInsets.symmetric(
-                            vertical: 6,
+                            vertical: 4,
                             horizontal: 2,
                           ),
                           decoration: finish.tabDecoration(tokens),
@@ -57,7 +66,7 @@ class MinimalFlatTab extends StatelessWidget {
                     ),
                   ),
                 Padding(
-                  padding: padding.add(const EdgeInsets.only(bottom: 2)),
+                  padding: padding,
                   child: Center(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
@@ -70,12 +79,8 @@ class MinimalFlatTab extends StatelessWidget {
                             maxLines: 1,
                             softWrap: false,
                             style: TextStyle(
-                              color: selected
-                                  ? finish.underlinedTabs
-                                        ? tokens.accent
-                                        : finish.selectionInk(tokens)
-                                  : tokens.inkMuted,
-                              fontSize: 14,
+                              color: selected ? activeColor : tokens.inkMuted,
+                              fontSize: 13.5,
                               fontWeight: selected
                                   ? FontWeight.w600
                                   : FontWeight.w500,
@@ -88,11 +93,7 @@ class MinimalFlatTab extends StatelessWidget {
                               maxLines: 1,
                               softWrap: false,
                               style: TextStyle(
-                                color: selected
-                                    ? finish.underlinedTabs
-                                          ? tokens.accent
-                                          : finish.selectionInk(tokens)
-                                    : tokens.inkMuted,
+                                color: selected ? activeColor : tokens.inkMuted,
                                 fontSize: 11,
                                 fontWeight: selected
                                     ? FontWeight.w600
@@ -108,22 +109,6 @@ class MinimalFlatTab extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (showIndicator && finish.underlinedTabs)
-                  Positioned(
-                    bottom: 0,
-                    child: AnimatedContainer(
-                      duration: duration,
-                      width: selected ? 40 : 0,
-                      height: 2.5,
-                      decoration: BoxDecoration(
-                        color: tokens.accent,
-                        borderRadius: finish.radius(
-                          tokens,
-                          AppSurfaceRole.pill,
-                        ),
-                      ),
-                    ),
-                  ),
               ],
             ),
           ),

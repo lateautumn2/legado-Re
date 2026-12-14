@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:core_domain/core_domain.dart';
+import 'package:design_system/src/components/capsule_tab_bar.dart';
 import 'package:design_system/src/components/floating_card.dart';
 import 'package:design_system/src/components/floating_sheet.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
-import 'package:design_system/src/components/minimal_flat_tab.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
@@ -237,16 +237,10 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final isDesc = switch (_activeTab) {
       0 => _tocDesc,
       1 => _bookmarkDesc,
       _ => _highlightDesc,
-    };
-    final indicatorAlignment = switch (_activeTab) {
-      0 => Alignment.bottomLeft,
-      1 => Alignment.bottomCenter,
-      _ => Alignment.bottomRight,
     };
     final summaryText = switch (_activeTab) {
       0 =>
@@ -282,68 +276,27 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
             child: Row(
               children: <Widget>[
                 Expanded(
-                  child: Stack(
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: MinimalFlatTab(
-                              label: '目录',
-                              count: '${widget.chapters.length}',
-                              selected: _activeTab == 0,
-                              onTap: () => setState(() => _activeTab = 0),
-                            ),
-                          ),
-                          if (widget.showAnnotations) ...[
-                            Expanded(
-                              child: MinimalFlatTab(
-                                label: '书签',
-                                count: '${_localBookmarks.length}',
-                                selected: _activeTab == 1,
-                                onTap: () => setState(() => _activeTab = 1),
-                              ),
-                            ),
-                            Expanded(
-                              child: MinimalFlatTab(
-                                label: '笔记',
-                                count: '${_localHighlights.length}',
-                                selected: _activeTab == 2,
-                                onTap: () => setState(() => _activeTab = 2),
-                              ),
-                            ),
-                          ],
-                        ],
+                  child: CapsuleTabBar(
+                    indicatorAlignKey: const ValueKey<String>(
+                      'toc-tab-indicator-align',
+                    ),
+                    selectedIndex: widget.showAnnotations ? _activeTab : 0,
+                    onSelect: (index) => setState(() => _activeTab = index),
+                    items: <CapsuleTabItem>[
+                      CapsuleTabItem(
+                        label: '目录',
+                        count: '${widget.chapters.length}',
                       ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: IgnorePointer(
-                          child: AnimatedAlign(
-                            key: const ValueKey<String>(
-                              'toc-tab-indicator-align',
-                            ),
-                            duration: reduceMotion
-                                ? Duration.zero
-                                : const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            alignment: indicatorAlignment,
-                            child: FractionallySizedBox(
-                              widthFactor: widget.showAnnotations ? 1 / 3 : 1,
-                              child: Center(
-                                child: Container(
-                                  width: 26,
-                                  height: 2.5,
-                                  decoration: BoxDecoration(
-                                    color: tokens.accent,
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                      if (widget.showAnnotations) ...<CapsuleTabItem>[
+                        CapsuleTabItem(
+                          label: '书签',
+                          count: '${_localBookmarks.length}',
                         ),
-                      ),
+                        CapsuleTabItem(
+                          label: '笔记',
+                          count: '${_localHighlights.length}',
+                        ),
+                      ],
                     ],
                   ),
                 ),

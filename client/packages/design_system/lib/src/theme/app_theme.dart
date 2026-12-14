@@ -3,10 +3,29 @@ import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/theme/app_style_palette.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 class AppTheme {
   const AppTheme._();
+
+  static SystemUiOverlayStyle systemOverlayStyleFor(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarIconBrightness:
+          isDark ? Brightness.light : Brightness.dark,
+      systemStatusBarContrastEnforced: false,
+      systemNavigationBarContrastEnforced: false,
+    );
+  }
+
+  static SystemUiOverlayStyle systemOverlayStyleForBackground(Color color) =>
+      systemOverlayStyleFor(ThemeData.estimateBrightnessForColor(color));
 
   static const PageTransitionsTheme reducedMotionTransitions =
       PageTransitionsTheme(
@@ -75,44 +94,37 @@ class AppTheme {
     final titleTracking = switch (appStyle) {
       AppStyle.editorial => 1.2,
       AppStyle.liquidGlass => .4,
-      AppStyle.daylight => .25,
-      AppStyle.geometric => -.6,
       _ => 0.0,
     };
 
-    final isMaterial = appStyle == AppStyle.material;
     final accentSurface = finish.selectionFill(tokens);
-    final colorScheme = isMaterial
-        ? materialStyleColors
-        : ColorScheme(
-            brightness: brightness,
-            primary: tokens.accent,
-            onPrimary: isDark ? const Color(0xFF0D0E10) : Colors.white,
-            primaryContainer: accentSurface,
-            onPrimaryContainer: finish.selectionInk(tokens),
-            secondary: tokens.inkSecondary,
-            onSecondary: tokens.cardSurface,
-            secondaryContainer: tokens.cardSurfaceSubtle,
-            onSecondaryContainer: tokens.inkPrimary,
-            error: isDark ? const Color(0xFFF0A39D) : const Color(0xFFA63028),
-            onError: isDark ? const Color(0xFF2A1412) : Colors.white,
-            surface: tokens.cardSurface,
-            onSurface: tokens.inkPrimary,
-            onSurfaceVariant: tokens.inkSecondary,
-            surfaceContainerLowest: tokens.cardSurface,
-            surfaceContainerLow: tokens.cardSurfaceSubtle,
-            surfaceContainer: tokens.cardSurfaceSubtle,
-            surfaceContainerHigh: accentSurface,
-            surfaceContainerHighest: accentSurface,
-            outline: tokens.inkMuted,
-            outlineVariant: tokens.hairlineBorder,
-            surfaceTint: tokens.accent,
-          );
+    final colorScheme = ColorScheme(
+      brightness: brightness,
+      primary: tokens.accent,
+      onPrimary: isDark ? const Color(0xFF0D0E10) : Colors.white,
+      primaryContainer: accentSurface,
+      onPrimaryContainer: finish.selectionInk(tokens),
+      secondary: tokens.inkSecondary,
+      onSecondary: tokens.cardSurface,
+      secondaryContainer: tokens.cardSurfaceSubtle,
+      onSecondaryContainer: tokens.inkPrimary,
+      error: isDark ? const Color(0xFFF0A39D) : const Color(0xFFA63028),
+      onError: isDark ? const Color(0xFF2A1412) : Colors.white,
+      surface: tokens.cardSurface,
+      onSurface: tokens.inkPrimary,
+      onSurfaceVariant: tokens.inkSecondary,
+      surfaceContainerLowest: tokens.cardSurface,
+      surfaceContainerLow: tokens.cardSurfaceSubtle,
+      surfaceContainer: tokens.cardSurfaceSubtle,
+      surfaceContainerHigh: accentSurface,
+      surfaceContainerHighest: accentSurface,
+      outline: tokens.inkMuted,
+      outlineVariant: tokens.hairlineBorder,
+      surfaceTint: tokens.accent,
+    );
 
     final headingFont = appStyle == AppStyle.editorial ? 'serif' : null;
-    final headingWeight = appStyle == AppStyle.geometric
-        ? FontWeight.w800
-        : FontWeight.w600;
+    const headingWeight = FontWeight.w600;
     return ThemeData(
       useMaterial3: true,
       pageTransitionsTheme: _pageTransitions,
@@ -128,12 +140,12 @@ class AppTheme {
       focusColor: tokens.accent.withValues(alpha: .12),
       cardTheme: CardThemeData(
         color: tokens.cardSurface,
-        elevation: appStyle == AppStyle.floating ? 4 : 0,
+        elevation: appStyle == AppStyle.aurora ? 4 : 0,
         surfaceTintColor: Colors.transparent,
         shape: cardShape,
       ),
       listTileTheme: ListTileThemeData(
-        dense: appStyle == AppStyle.geometric || appStyle == AppStyle.daylight,
+        dense: false,
         minTileHeight: finish.rowHeight,
         contentPadding: EdgeInsets.symmetric(horizontal: finish.rowGutter),
         shape: RoundedRectangleBorder(
@@ -156,9 +168,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: isMaterial
-            ? colorScheme.surfaceContainerLow
-            : tokens.cardSurface,
+        backgroundColor: tokens.cardSurface,
         shape: sheetShape,
         surfaceTintColor: Colors.transparent,
       ),
@@ -210,12 +220,10 @@ class AppTheme {
         margin: const EdgeInsets.symmetric(horizontal: 12),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: isMaterial
-            ? colorScheme.surfaceContainerHigh
-            : tokens.cardSurface,
+        backgroundColor: tokens.cardSurface,
         surfaceTintColor: Colors.transparent,
         shadowColor: tokens.shadowColor,
-        elevation: appStyle == AppStyle.floating
+        elevation: appStyle == AppStyle.aurora
             ? 14
             : finish.ruled
             ? 0
@@ -238,11 +246,7 @@ class AppTheme {
           height: 1.45,
         ),
         barrierColor: Colors.black.withValues(
-          alpha: appStyle == AppStyle.daylight
-              ? .24
-              : appStyle == AppStyle.floating
-              ? .54
-              : .40,
+          alpha: appStyle == AppStyle.aurora ? .54 : .40,
         ),
       ),
       appBarTheme: AppBarTheme(
@@ -253,6 +257,7 @@ class AppTheme {
           fontWeight: headingWeight,
           letterSpacing: titleTracking,
         ),
+        systemOverlayStyle: systemOverlayStyleFor(brightness),
         backgroundColor: Colors.transparent,
         foregroundColor: tokens.inkPrimary,
         surfaceTintColor: Colors.transparent,
@@ -288,7 +293,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           shape: controlShape,
-          elevation: appStyle == AppStyle.floating ? 4 : 0,
+          elevation: appStyle == AppStyle.aurora ? 4 : 0,
           textStyle: TextStyle(
             fontFamily: headingFont,
             fontWeight: headingWeight,
@@ -302,19 +307,15 @@ class AppTheme {
         color: tokens.accent,
         linearTrackColor: tokens.hairlineBorder,
         linearMinHeight: switch (appStyle) {
-          AppStyle.floating || AppStyle.material => 8,
-          AppStyle.editorial || AppStyle.daylight => 3,
+          AppStyle.aurora => 8,
+          AppStyle.editorial => 3,
           _ => 5,
         },
         borderRadius:
-            appStyle == AppStyle.geometric || appStyle == AppStyle.editorial
-            ? BorderRadius.zero
-            : controlRadius,
+            appStyle == AppStyle.editorial ? BorderRadius.zero : controlRadius,
       ),
       iconTheme: IconThemeData(color: tokens.inkPrimary, size: 20),
-      switchTheme: isMaterial
-          ? null
-          : SwitchThemeData(
+      switchTheme: SwitchThemeData(
               thumbColor: WidgetStateProperty.resolveWith((states) {
                 if (states.contains(WidgetState.selected)) {
                   return isDark ? const Color(0xFF0D0E10) : Colors.white;

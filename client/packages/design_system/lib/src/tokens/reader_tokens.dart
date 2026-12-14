@@ -198,12 +198,12 @@ class ReaderPageCurlTokens {
   final Color shadowInner;
 
   static const ReaderPageCurlTokens paperLight = ReaderPageCurlTokens(
-    pageBgOpaque: Color(0xFFF5F4F0),
-    backBase: Color(0xFFECEAE3),
-    backFold: Color(0xFFDFDDD4),
+    pageBgOpaque: Color(0xFFF5F8FC),
+    backBase: Color(0xFFEBF1F8),
+    backFold: Color(0xFFD7E0EC),
     creaseHighlight: Color(0xB8FFFFFF),
-    shadowCast: Color(0x3317171A),
-    shadowInner: Color(0x1417171A),
+    shadowCast: Color(0x33152A59),
+    shadowInner: Color(0x14152A59),
   );
 
   static const ReaderPageCurlTokens warmPaper = ReaderPageCurlTokens(

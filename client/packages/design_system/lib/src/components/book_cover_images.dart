@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 /// Installed by the app shell; the design system does not own storage or HTTP.
 abstract class BookCoverImages extends ChangeNotifier {
+  /// Returns already-cached cover bytes synchronously when hot in memory.
+  Uint8List? peek(String url) => null;
+
   Future<Uint8List?> load(String url);
 
   /// Changes only after a replacement image has been saved successfully.

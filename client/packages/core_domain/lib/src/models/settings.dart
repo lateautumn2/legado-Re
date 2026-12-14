@@ -1,6 +1,7 @@
 import 'package:core_domain/src/models/dictionary_rule.dart';
 import 'package:core_domain/src/models/library_reading_settings.dart';
 import 'package:core_domain/src/models/source_settings.dart';
+import 'package:core_domain/src/models/tts_settings.dart';
 import 'package:core_domain/src/models/txt_toc_rule.dart';
 import 'package:core_domain/src/models/webdav_sync_settings.dart';
 
@@ -8,12 +9,8 @@ import 'package:core_domain/src/models/webdav_sync_settings.dart';
 /// Classic follows the existing paper/ink and accent preferences.
 enum AppStyle {
   liquidGlass(true),
-  material(false),
   aurora(true),
   editorial(true),
-  floating(true),
-  geometric(true),
-  daylight(false),
   classic(null);
 
   const AppStyle(this.isDark);
@@ -404,6 +401,7 @@ class AppSettings {
     this.mcpServers = const <AiMcpServerConfig>[],
     this.dailyReadGoalMinutes = 30,
     this.reader = const ReaderSettings(),
+    this.tts = const TtsSettings(),
     this.txtTocRules,
     this.dictionaryRules,
   });
@@ -437,11 +435,7 @@ class AppSettings {
       }
     }
     return AppSettings(
-      appStyle: _enumByName(
-        AppStyle.values,
-        json['appStyle'],
-        AppStyle.classic,
-      ),
+      appStyle: _parseAppStyle(json['appStyle']),
       themePreset: _enumByName(
         ThemePreset.values,
         json['themePreset'],
@@ -486,7 +480,15 @@ class AppSettings {
       reader: readerMap.isEmpty
           ? const ReaderSettings()
           : ReaderSettings.fromJson(readerMap),
+      tts: TtsSettings.fromJson(json['tts']),
     );
+  }
+
+  static AppStyle _parseAppStyle(Object? raw) {
+    if (raw == 'floating') {
+      return AppStyle.aurora;
+    }
+    return _enumByName(AppStyle.values, raw, AppStyle.classic);
   }
 
   final AppStyle appStyle;
@@ -512,6 +514,7 @@ class AppSettings {
   final List<AiMcpServerConfig> mcpServers;
   final int dailyReadGoalMinutes;
   final ReaderSettings reader;
+  final TtsSettings tts;
 
   // Null uses bundled defaults; an empty list means the user removed all rules.
   final List<TxtTocRule>? txtTocRules;
@@ -575,6 +578,7 @@ class AppSettings {
     'mcpServers': mcpServers.map((s) => s.toJson()).toList(growable: false),
     'dailyReadGoalMinutes': dailyReadGoalMinutes,
     'reader': reader.toJson(),
+    'tts': tts.toJson(),
     if (txtTocRules != null)
       'txtTocRules': txtTocRules!.map((rule) => rule.toJson()).toList(),
     if (dictionaryRules != null)
@@ -605,6 +609,7 @@ class AppSettings {
     List<AiMcpServerConfig>? mcpServers,
     int? dailyReadGoalMinutes,
     ReaderSettings? reader,
+    TtsSettings? tts,
     List<TxtTocRule>? txtTocRules,
     List<DictionaryRule>? dictionaryRules,
   }) {
@@ -632,6 +637,7 @@ class AppSettings {
       mcpServers: mcpServers ?? this.mcpServers,
       dailyReadGoalMinutes: dailyReadGoalMinutes ?? this.dailyReadGoalMinutes,
       reader: reader ?? this.reader,
+      tts: tts ?? this.tts,
       txtTocRules: txtTocRules ?? this.txtTocRules,
       dictionaryRules: dictionaryRules ?? this.dictionaryRules,
     );
@@ -664,6 +670,7 @@ class AppSettings {
             _mcpListEquals(other.mcpServers, mcpServers) &&
             other.dailyReadGoalMinutes == dailyReadGoalMinutes &&
             other.reader == reader &&
+            other.tts == tts &&
             _ruleListsEqual(other.txtTocRules, txtTocRules) &&
             _ruleListsEqual(other.dictionaryRules, dictionaryRules);
   }
@@ -692,7 +699,7 @@ class AppSettings {
     aiModel,
     Object.hashAll(mcpServers),
     dailyReadGoalMinutes,
-    reader,
+    Object.hash(reader, tts),
     Object.hash(
       txtTocRules == null ? null : Object.hashAll(txtTocRules!),
       dictionaryRules == null ? null : Object.hashAll(dictionaryRules!),

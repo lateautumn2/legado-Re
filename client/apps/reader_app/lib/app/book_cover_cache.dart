@@ -61,6 +61,16 @@ class BookCoverCache extends BookCoverImages {
   int revisionFor(String url) => _revisions[_key(url)] ?? 0;
 
   @override
+  Uint8List? peek(String url) {
+    final key = _key(url);
+    if (key == null || _disposed) return null;
+    final recent = _hot.remove(key);
+    if (recent == null) return null;
+    _hot[key] = recent;
+    return recent;
+  }
+
+  @override
   Future<Uint8List?> load(String url) {
     final key = _key(url);
     if (key == null || _disposed) return Future<Uint8List?>.value();

@@ -1,4 +1,3 @@
-import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
@@ -39,17 +38,11 @@ class AppChoiceRow extends StatelessWidget {
         ? style.selectionInk(tokens)
         : tokens.inkPrimary;
     final duration = AppMotion.reduced(context) ? Duration.zero : AppMotion.tab;
-    final square =
-        style.style == AppStyle.material || style.style == AppStyle.geometric;
     final marker = Icon(
       selected
-          ? multiSelect && square
-                ? Icons.check_box_rounded
-                : style.optionMarker
+          ? style.optionMarker
           : style.serif
           ? Icons.bookmark_border_rounded
-          : square
-          ? Icons.check_box_outline_blank_rounded
           : Icons.circle_outlined,
       color: selected ? foreground : tokens.inkMuted,
       size: 20,
@@ -107,6 +100,7 @@ class AppChoiceRow extends StatelessWidget {
     );
     final shell = AnimatedContainer(
       duration: duration,
+      curve: AppMotion.settle,
       constraints: BoxConstraints(minHeight: style.rowHeight),
       margin: EdgeInsets.symmetric(vertical: style.optionGap / 2),
       padding: EdgeInsets.symmetric(horizontal: style.rowGutter, vertical: 8),
@@ -120,21 +114,7 @@ class AppChoiceRow extends StatelessWidget {
           : null,
       child: content,
     );
-    final rail = selected && style.style == AppStyle.geometric;
-    final row = rail
-        ? Stack(
-            children: [
-              shell,
-              PositionedDirectional(
-                start: 0,
-                top: style.optionGap / 2,
-                bottom: style.optionGap / 2,
-                width: 3,
-                child: ColoredBox(color: tokens.accent),
-              ),
-            ],
-          )
-        : shell;
+    final row = shell;
     return Semantics(
       selected: multiSelect ? null : selected,
       checked: multiSelect ? selected : null,

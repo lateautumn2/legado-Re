@@ -18,7 +18,7 @@ class AppearancePanel extends StatelessWidget {
       case ThemePreset.system:
         return '跟随系统';
       case ThemePreset.paperLight:
-        return '纸感浅色';
+        return '纯净昼白';
       case ThemePreset.warmPaper:
         return '护眼暖纸';
       case ThemePreset.inkDark:
