@@ -24,6 +24,8 @@ class DiscoverScreen extends StatefulWidget {
     this.onExploreGuarded,
     this.onVerifyInWebView,
     this.onOpenBookInfo,
+    this.initialSelectedSourceUrl,
+    this.onSelectedSourceChanged,
   });
 
   final List<BookSource> sources;
@@ -65,6 +67,8 @@ class DiscoverScreen extends StatefulWidget {
     Map<String, String> headers,
   )? onVerifyInWebView;
   final ValueChanged<DiscoverSearchBook>? onOpenBookInfo;
+  final String? initialSelectedSourceUrl;
+  final ValueChanged<String>? onSelectedSourceChanged;
 
   @override
   State<DiscoverScreen> createState() => _DiscoverScreenState();
@@ -98,6 +102,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       <String, ({String key, List<ExploreKind> kinds})>{};
   String? _activeSourceKey;
   List<DiscoverSearchBook> _books = const <DiscoverSearchBook>[];
+
+  OverlayEntry? _tipEntry;
+  Timer? _tipTimer;
 
   List<BookSource> get _exploreSources => widget.sources
       .where((s) => s.enabled && s.enabledExplore && s.hasExplore)
@@ -268,12 +275,57 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   @override
   void initState() {
     super.initState();
+    _selectedSourceUrl = widget.initialSelectedSourceUrl;
     unawaited(_loadInitialIfReady());
+  }
+
+  @override
+  void dispose() {
+    _dismissDiscoverTip();
+    super.dispose();
+  }
+
+  void _dismissDiscoverTip() {
+    _tipTimer?.cancel();
+    _tipTimer = null;
+    _tipEntry?.remove();
+    _tipEntry = null;
+  }
+
+  void _showDiscoverTip(String message, {bool isError = false}) {
+    final trimmed = message.trim();
+    if (!mounted || trimmed.isEmpty) {
+      return;
+    }
+    _dismissDiscoverTip();
+    final overlay =
+        Overlay.maybeOf(context, rootOverlay: true) ?? Overlay.maybeOf(context);
+    if (overlay == null) {
+      return;
+    }
+    final entry = OverlayEntry(
+      builder: (overlayContext) => _DiscoverTipPopup(
+        message: trimmed,
+        isError: isError,
+        onDismiss: _dismissDiscoverTip,
+      ),
+    );
+    _tipEntry = entry;
+    overlay.insert(entry);
+    final duration = Duration(
+      milliseconds: (isError || trimmed.length > 36) ? 4000 : 2800,
+    );
+    _tipTimer = Timer(duration, _dismissDiscoverTip);
   }
 
   @override
   void didUpdateWidget(covariant DiscoverScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_selectedSourceUrl == null &&
+        widget.initialSelectedSourceUrl != null &&
+        widget.initialSelectedSourceUrl != oldWidget.initialSelectedSourceUrl) {
+      _selectedSourceUrl = widget.initialSelectedSourceUrl;
+    }
     final source = _selectedSource;
     if ((source == null ? null : _sourceKey(source)) != _activeSourceKey) {
       unawaited(_loadInitialIfReady());
@@ -820,18 +872,46 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               itemBuilder: (context, index) {
                 final item = sources[index];
                 final isSelected = selected?.url == item.url;
-                final detail = item.isQysg
-                    ? 'WebView 书源'
-                    : item.hasJsExplore
-                    ? 'JS 脚本发现'
-                    : item.url;
+                final mediaLabel = switch (item.type) {
+                  BookSourceType.text => '小说',
+                  BookSourceType.audio => '听书',
+                  BookSourceType.manga => '漫画',
+                  BookSourceType.video => '视频',
+                };
+                final groupText = item.group.trim();
+                final includeGroup = groupText.isNotEmpty &&
+                    groupText != '默认' &&
+                    !(item.isQysg && groupText == '轻悦时光');
+                final hostUri = Uri.tryParse(item.url.trim());
+                final cleanHost = (hostUri != null &&
+                        (hostUri.scheme == 'http' ||
+                            hostUri.scheme == 'https') &&
+                        hostUri.host.trim().isNotEmpty)
+                    ? hostUri.host.trim().replaceFirst(RegExp(r'^www\.'), '')
+                    : '';
+                final cachedKinds = _kindsCache[item.url]?.kinds;
+                final kindCount = cachedKinds == null
+                    ? 0
+                    : cachedKinds
+                        .where(
+                          (k) =>
+                              k.hasUrl &&
+                              !k.isInteractiveControl &&
+                              !k.isSpacer,
+                        )
+                        .length;
+                final subtitleParts = <String>[
+                  mediaLabel,
+                  if (includeGroup) groupText,
+                  if (cleanHost.isNotEmpty)
+                    cleanHost
+                  else if (kindCount > 0)
+                    '$kindCount 个分类',
+                ];
                 return AppChoiceRow(
                   label: item.name,
                   selected: isSelected,
-                  subtitle: [
-                    if (item.group.trim().isNotEmpty) item.group.trim(),
-                    detail,
-                  ].join(' · '),
+                  subtitle: subtitleParts.join(' · '),
                   trailing: MinimalPill(
                     label: item.isQysg ? '轻悦时光' : '阅读',
                     padding: const EdgeInsets.symmetric(
@@ -851,6 +931,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                       _challengeUrl = null;
                       _challengeHeaders = const <String, String>{};
                     });
+                    widget.onSelectedSourceChanged?.call(item.url);
                     unawaited(_loadInitialIfReady());
                   },
                 );
@@ -960,15 +1041,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                         color: tokens.inkPrimary,
                       ),
                     ),
-                  IconButton(
-                    tooltip: '书源管理',
-                    onPressed: widget.onOpenSources,
-                    icon: Icon(
-                      Icons.extension_outlined,
-                      size: 20,
-                      color: tokens.inkPrimary,
-                    ),
-                  ),
                 ],
               ),
               if (banners.isNotEmpty) ...<Widget>[
@@ -1436,7 +1508,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     unawaited(
       showFloatingSheet<void>(
         context: context,
-        title: '发现页管理',
+        contentPadding: EdgeInsets.zero,
         builder: (sheetContext) => _DiscoverVariableSheetBody(
           source: source,
           initialItems: initialItems,
@@ -1492,14 +1564,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                           : (_challengeUrl ?? source.url));
                   if (!target.startsWith('http://') &&
                       !target.startsWith('https://')) {
-                    if (mounted) {
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        const SnackBar(
-                          behavior: SnackBarBehavior.floating,
-                          content: Text('该书源使用内置弹窗界面，请直接点击上方功能按钮'),
-                        ),
-                      );
-                    }
+                    _showDiscoverTip('该书源使用内置弹窗界面，请直接点击上方功能按钮');
                     return;
                   }
                   final ok = await _openChallengeWebView(
@@ -1519,6 +1584,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             if (_selectedSource?.url != source.url) return;
             unawaited(_loadInitialIfReady(refreshKinds: true));
           },
+          onShowTip: _showDiscoverTip,
           onSaveVariable: (newVar) async {
             await widget.onSaveSourceVariable!(source, newVar);
             if (!mounted) {
@@ -1625,6 +1691,7 @@ class _DiscoverVariableSheetBody extends StatefulWidget {
     required this.source,
     required this.initialItems,
     required this.onSaveVariable,
+    this.onShowTip,
     this.onResolveLoginUi,
     this.onResolveLoginWebUrl,
     this.onExecuteLoginAction,
@@ -1636,6 +1703,7 @@ class _DiscoverVariableSheetBody extends StatefulWidget {
   final BookSource source;
   final List<RowUiItem> initialItems;
   final Future<void> Function(String newVariable) onSaveVariable;
+  final void Function(String message, {bool isError})? onShowTip;
   final Future<List<RowUiItem>> Function()? onResolveLoginUi;
   final Future<String?> Function()? onResolveLoginWebUrl;
   final Future<DiscoverActionFeedback> Function(
@@ -1660,7 +1728,6 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
   bool _loadingUi = false;
   bool _runningAction = false;
   bool _saving = false;
-  String? _statusText;
 
   @override
   void initState() {
@@ -1723,8 +1790,8 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
       }
       setState(() {
         _loadingUi = false;
-        _statusText = '动态登录 UI 解析失败: $error';
       });
+      widget.onShowTip?.call('动态登录 UI 解析失败: $error', isError: true);
     }
   }
 
@@ -1785,23 +1852,28 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
 
     final executor = widget.onExecuteLoginAction;
     if (executor == null) {
-      setState(() {
-        _statusText = trimmedAction.isEmpty
+      widget.onShowTip?.call(
+        trimmedAction.isEmpty
             ? '已选择动作「${btn.name}」'
-            : '已触发「${btn.name}」';
-      });
+            : '已触发「${btn.name}」',
+      );
       return;
     }
 
     setState(() {
       _runningAction = true;
-      _statusText = null;
     });
     try {
       final feedback = await executor(trimmedAction, _collectFormValues());
       if (!mounted) {
         return;
       }
+      final toast = feedback.toasts.isNotEmpty
+          ? feedback.toasts.last
+          : feedback.message;
+      final tipText = (toast != null && toast.trim().isNotEmpty)
+          ? toast.trim()
+          : '已执行「${btn.name}」';
       setState(() {
         _runningAction = false;
         if (feedback.updatedUiData != null) {
@@ -1810,13 +1882,8 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
         if (feedback.updatedVariable != null) {
           _rawController.text = feedback.updatedVariable!;
         }
-        final toast = feedback.toasts.isNotEmpty
-            ? feedback.toasts.last
-            : feedback.message;
-        _statusText = (toast != null && toast.trim().isNotEmpty)
-            ? toast.trim()
-            : '已执行「${btn.name}」';
       });
+      widget.onShowTip?.call(tipText);
       if (feedback.refreshUi) {
         await _loadDynamicLoginUi();
       }
@@ -1829,8 +1896,8 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
       }
       setState(() {
         _runningAction = false;
-        _statusText = '执行「${btn.name}」失败: $error';
       });
+      widget.onShowTip?.call('执行「${btn.name}」失败: $error', isError: true);
     }
   }
 
@@ -1843,46 +1910,47 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
     super.dispose();
   }
 
-  Future<void> _save({bool clear = false}) async {
+  Future<void> _save() async {
     setState(() {
       _saving = true;
-      _statusText = null;
     });
     try {
       var nextValue = '';
-      if (!clear) {
-        if (_fieldControllers.isNotEmpty || _selectedChoices.isNotEmpty) {
-          final merged = _decodeVariableMap(_rawController.text);
-          for (final entry in _fieldControllers.entries) {
-            final value = entry.value.text;
-            if (value.isEmpty) {
-              merged.remove(entry.key);
-            } else {
-              merged[entry.key] = value;
-            }
+      if (_fieldControllers.isNotEmpty || _selectedChoices.isNotEmpty) {
+        final merged = _decodeVariableMap(_rawController.text);
+        for (final entry in _fieldControllers.entries) {
+          final value = entry.value.text;
+          if (value.isEmpty) {
+            merged.remove(entry.key);
+          } else {
+            merged[entry.key] = value;
           }
-          for (final entry in _selectedChoices.entries) {
-            if (entry.value.isEmpty) {
-              merged.remove(entry.key);
-            } else {
-              merged[entry.key] = entry.value;
-            }
-          }
-          nextValue = merged.isEmpty ? '' : jsonEncode(merged);
-        } else {
-          nextValue = _rawController.text.trim();
         }
+        for (final entry in _selectedChoices.entries) {
+          if (entry.value.isEmpty) {
+            merged.remove(entry.key);
+          } else {
+            merged[entry.key] = entry.value;
+          }
+        }
+        nextValue = merged.isEmpty ? '' : jsonEncode(merged);
+      } else {
+        nextValue = _rawController.text.trim();
       }
       await widget.onSaveVariable(nextValue);
       if (mounted) {
+        widget.onShowTip?.call('已保存配置并刷新');
         Navigator.of(context).pop();
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           _saving = false;
-          _statusText = '保存失败: $error';
         });
+        widget.onShowTip?.call(
+          '保存失败: $error',
+          isError: true,
+        );
       }
     }
   }
@@ -2007,72 +2075,276 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
     }
     flushButtons();
 
+    final finish = AppComponentStyle.of(context);
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 460),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              '书源「${widget.source.name}」变量配置 (source.getVariable / setVariable)',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            if (_loadingUi) ...<Widget>[
-              const SizedBox(height: 8),
-              const LinearProgressIndicator(minHeight: 2),
-            ],
-            const SizedBox(height: 12),
-            ...orderedChildren,
-            if (!hasNonButtonControl) ...<Widget>[
-              TextField(
-                controller: _rawController,
-                minLines: 2,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: '源变量 (JSON 或文本)',
-                  hintText: '{"pageSize": 20}',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (_statusText != null) ...<Widget>[
-              Text(
-                _statusText!,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: tokens.accent,
-                    ),
-              ),
-              const SizedBox(height: 10),
-            ],
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.end,
+      constraints: const BoxConstraints(maxHeight: 500),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 10, 4),
+            child: Row(
               children: <Widget>[
+                Expanded(
+                  child: Text(
+                    widget.source.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.inkPrimary,
+                      fontSize: 18,
+                      fontFamily: finish.serif ? 'serif' : null,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
                 if (widget.onOpenWebView != null)
-                  MinimalPill(
-                    label: '网页 / 人机验证',
-                    icon: Icons.verified_user_outlined,
-                    onTap: (_saving || _runningAction)
+                  IconButton(
+                    tooltip: '网页 / 人机验证',
+                    onPressed: (_saving || _runningAction)
                         ? null
                         : () => unawaited(widget.onOpenWebView!()),
+                    icon: Icon(
+                      Icons.verified_user_outlined,
+                      size: 19,
+                      color: tokens.inkSecondary,
+                    ),
+                    visualDensity: VisualDensity.compact,
                   ),
-                MinimalPill(
-                  label: '清空变量',
-                  onTap: (_saving || _runningAction)
-                      ? null
-                      : () => _save(clear: true),
+                IconButton(
+                  tooltip: '保存并刷新',
+                  onPressed:
+                      (_saving || _runningAction) ? null : () => _save(),
+                  icon: _saving
+                      ? SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: tokens.accent,
+                          ),
+                        )
+                      : Icon(
+                          Icons.check_rounded,
+                          size: 19,
+                          color: tokens.accent,
+                        ),
+                  visualDensity: VisualDensity.compact,
                 ),
-                MinimalPill(
-                  label: _saving ? '保存中...' : '保存并刷新',
-                  selected: true,
-                  onTap: (_saving || _runningAction) ? null : () => _save(),
+                IconButton(
+                  tooltip: '关闭',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 19,
+                    color: tokens.inkMuted,
+                  ),
+                  visualDensity: VisualDensity.compact,
                 ),
               ],
             ),
-          ],
+          ),
+          const HairlineDivider(),
+          if (_loadingUi)
+            const LinearProgressIndicator(minHeight: 2),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  ...orderedChildren,
+                  if (!hasNonButtonControl) ...<Widget>[
+                    TextField(
+                      controller: _rawController,
+                      minLines: 2,
+                      maxLines: 5,
+                      decoration: const InputDecoration(
+                        labelText: '源变量 (JSON 或文本)',
+                        hintText: '{"pageSize": 20}',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiscoverTipPopup extends StatefulWidget {
+  const _DiscoverTipPopup({
+    required this.message,
+    required this.isError,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final bool isError;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_DiscoverTipPopup> createState() => _DiscoverTipPopupState();
+}
+
+class _DiscoverTipPopupState extends State<_DiscoverTipPopup>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _opacity;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: AppMotion.dialog,
+    );
+    final curved = CurvedAnimation(
+      parent: _controller,
+      curve: AppMotion.settle,
+    );
+    _opacity = curved;
+    _slide = Tween<Offset>(
+      begin: const Offset(0, -0.14),
+      end: Offset.zero,
+    ).animate(curved);
+    _controller.forward();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context) && _controller.isAnimating) {
+      _controller.value = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final finish = AppComponentStyle.of(context);
+    final errorColor = Theme.of(context).colorScheme.error;
+    final toneColor = widget.isError ? errorColor : tokens.accent;
+    final badgeBg = widget.isError
+        ? errorColor.withValues(alpha: 0.14)
+        : tokens.accentSoft;
+    final radius = finish.radius(tokens, AppSurfaceRole.menu);
+    final topOffset = MediaQuery.paddingOf(context).top + 16;
+
+    return Positioned(
+      top: topOffset,
+      left: 20,
+      right: 20,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440, maxHeight: 220),
+          child: FadeTransition(
+            opacity: _opacity,
+            child: SlideTransition(
+              position: _slide,
+              child: DecoratedBox(
+                key: const Key('discover-tip-popup'),
+                decoration: finish.decoration(
+                  tokens,
+                  AppSurfaceRole.menu,
+                  elevated: true,
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  shape: RoundedRectangleBorder(borderRadius: radius),
+                  clipBehavior: Clip.antiAlias,
+                  child: finish.adorn(
+                    tokens,
+                    AppSurfaceRole.menu,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Container(
+                            width: 28,
+                            height: 28,
+                            margin: const EdgeInsets.only(top: 1),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Icon(
+                              widget.isError
+                                  ? Icons.error_outline_rounded
+                                  : Icons.tips_and_updates_outlined,
+                              size: 16,
+                              color: toneColor,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            fit: FlexFit.loose,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  widget.isError ? '操作失败' : '操作提示',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelMedium
+                                      ?.copyWith(
+                                        color: toneColor,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                ),
+                                const SizedBox(height: 2),
+                                Flexible(
+                                  fit: FlexFit.loose,
+                                  child: SingleChildScrollView(
+                                    child: Text(
+                                      widget.message,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: tokens.inkPrimary,
+                                            height: 1.4,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            onPressed: widget.onDismiss,
+                            tooltip: '关闭提示',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

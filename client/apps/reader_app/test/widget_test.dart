@@ -631,7 +631,7 @@ void main() {
 
       await tester.tap(find.byTooltip('发现页管理'));
       await tester.pumpAndSettle();
-      expect(find.text('发现页管理'), findsOneWidget);
+      expect(find.byTooltip('保存并刷新'), findsOneWidget);
       expect(find.text('token'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -718,7 +718,9 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('调试书源'));
+      await tester.tap(find.byTooltip('书源更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('调试'));
       await tester.pumpAndSettle();
       expect(find.byType(BookSourceDebugScreen), findsOneWidget);
       await tester.tap(find.text('开始调试'));
@@ -913,7 +915,7 @@ void main() {
       final discoverHeaderDyBefore =
           tester.getTopLeft(find.text('固定顶栏测试源').first).dy;
       final discoverActionDyBefore =
-          tester.getTopLeft(find.byTooltip('书源管理')).dy;
+          tester.getTopLeft(find.byTooltip('刷新当前分类')).dy;
       final discoverFirstItemDyBefore =
           tester.getTopLeft(find.text('发现测试书 1').first).dy;
       await tester.drag(
@@ -929,7 +931,7 @@ void main() {
         discoverHeaderDyBefore,
       );
       expect(
-        tester.getTopLeft(find.byTooltip('书源管理')).dy,
+        tester.getTopLeft(find.byTooltip('刷新当前分类')).dy,
         discoverActionDyBefore,
       );
       expect(
@@ -1133,6 +1135,11 @@ void main() {
       await container.read(sourcesProvider.notifier).refresh();
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(AppChoiceRow, 'CF测试站源'));
+      await tester.pumpAndSettle();
+
       expect(find.text('CF测试站源'), findsOneWidget);
 
       // First load triggers Cloudflare challenge -> auto-opens WebView (dismissed) -> shows manual verify button
@@ -1308,7 +1315,7 @@ void main() {
         browserOpenedUrls,
         contains('https://multi.mock.test/web-login'),
       );
-      await tester.tap(find.text('保存并刷新'));
+      await tester.tap(find.byTooltip('保存并刷新'));
       await tester.pumpAndSettle();
 
       // Switch to 分类2 -> gets book -> tap book -> BookInfo handles CF on TOC and recovers!
@@ -1359,7 +1366,7 @@ void main() {
       await tester.pumpAndSettle();
 
       if (find.text('多功能分组测试源').evaluate().isNotEmpty) {
-        await tester.tap(find.text('多功能分组测试源'));
+        await tester.tap(find.text('多功能分组测试源').first);
         await tester.pumpAndSettle();
         await tester.tap(find.text('轻悦完整测试源'));
         await tester.pumpAndSettle();

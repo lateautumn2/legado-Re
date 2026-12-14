@@ -51,17 +51,22 @@ class SqliteBookSourceRepository implements BookSourceRepository {
               typed[entry.key as String] = entry.value;
             }
           }
-          return BookSource.fromLegadoJson(typed, rawJson: rawJson).copyWith(
+          final parsed = BookSource.fromLegadoJson(typed, rawJson: rawJson);
+          final resolvedType =
+              parsed.isQysg && type == BookSourceType.text
+                  ? parsed.type
+                  : type;
+          return parsed.copyWith(
             url: url,
             name: name,
             group: group,
-            type: type,
+            type: resolvedType,
             enabled: enabled,
             enabledExplore: enabledExplore,
             executionPolicy: executionPolicy,
             weight: weight,
             comment: comment,
-            variable: variable,
+            variable: variable.isNotEmpty ? variable : parsed.variable,
           );
         }
       } catch (_) {
@@ -90,7 +95,9 @@ class SqliteBookSourceRepository implements BookSourceRepository {
       SELECT book_sources.*, COALESCE(source_variables.value, '') AS var_value
       FROM book_sources
       LEFT JOIN source_variables ON source_variables.source_url = book_sources.url
-      ORDER BY weight DESC, name ASC;
+      ORDER BY
+        CASE WHEN book_sources.import_order > 0 THEN book_sources.import_order ELSE book_sources.rowid END DESC,
+        book_sources.rowid DESC;
     ''');
     return rows.map(_fromRow).toList(growable: false);
   }
@@ -110,8 +117,8 @@ class SqliteBookSourceRepository implements BookSourceRepository {
   static const String _upsertSql = '''
       INSERT INTO book_sources (
         url, name, group_name, source_type, enabled, enabled_explore,
-        execution_policy, weight, comment, raw_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        execution_policy, weight, comment, raw_json, import_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(url) DO UPDATE SET
         name = excluded.name,
         group_name = excluded.group_name,
@@ -134,9 +141,14 @@ class SqliteBookSourceRepository implements BookSourceRepository {
       return;
     }
     _database.runInTransaction(() {
+      final maxRows = _database.raw.select(
+        'SELECT COALESCE(MAX(import_order), 0) AS max_order FROM book_sources;',
+      );
+      var nextOrder = (maxRows.first['max_order'] as int?) ?? 0;
       final stmt = _database.raw.prepare(_upsertSql);
       try {
         for (final source in sources) {
+          nextOrder++;
           stmt.execute(<Object?>[
             source.url,
             source.name,
@@ -148,6 +160,7 @@ class SqliteBookSourceRepository implements BookSourceRepository {
             source.weight,
             source.comment,
             source.rawJson,
+            nextOrder,
           ]);
         }
       } finally {

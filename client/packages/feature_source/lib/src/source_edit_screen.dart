@@ -145,7 +145,39 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
     _populateFromSource(s);
   }
 
-  void _populateFromSource(BookSource s) {
+  void _populateFromSource(BookSource source) {
+    var s = source;
+    if (s.isQysg &&
+        (s.qysgHtml?.trim().isNotEmpty ?? false) &&
+        s.ruleSearch == null &&
+        s.ruleExplore == null &&
+        s.ruleBookInfo == null &&
+        s.ruleToc == null &&
+        s.ruleContent == null) {
+      final reparsed = BookSource.fromQysgHtml(
+        s.qysgHtml!,
+        sourceUrlHint: s.url,
+        fallbackName: s.name,
+        groupOverride: s.group,
+      );
+      s = reparsed.copyWith(
+        url: s.url,
+        name: s.name,
+        group: s.group,
+        type: s.type,
+        enabled: s.enabled,
+        enabledExplore: s.enabledExplore,
+        weight: s.weight,
+        variable: s.variable,
+        comment: s.comment.trim().isNotEmpty && s.comment != '轻悦时光 WebView 书源'
+            ? s.comment
+            : reparsed.comment,
+        header: s.header ?? reparsed.header,
+        jsLib: s.jsLib ?? reparsed.jsLib,
+        loginUrl: s.loginUrl ?? reparsed.loginUrl,
+        loginUi: s.loginUi ?? reparsed.loginUi,
+      );
+    }
     _type = s.type;
     _enabled = s.enabled;
     _enabledExplore = s.enabledExplore;
@@ -332,10 +364,23 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
       ).copyWith(
         url: _opt(_urlC),
         name: _opt(_nameC),
+        group: _opt(_groupC),
         type: _type,
         enabled: _enabled,
         enabledExplore: _enabledExplore,
         weight: int.tryParse(_weightC.text.trim()) ?? 0,
+        comment: _commentC.text.trim(),
+        header: _opt(_headerC),
+        jsLib: _opt(_jsLibC),
+        loginUrl: _opt(_loginUrlC),
+        loginUi: _opt(_loginUiC),
+        searchUrl: _opt(_searchUrlC),
+        exploreUrl: _opt(_exploreUrlC),
+        ruleSearch: _buildSearchRule(),
+        ruleExplore: _buildExploreRule(),
+        ruleBookInfo: _buildInfoRule(),
+        ruleToc: _buildTocRule(),
+        ruleContent: _buildContentRule(),
         variable: widget.initialSource?.variable ?? '',
       );
       return parsedQysg.copyWith(rawJson: jsonEncode(parsedQysg.toLegadoJson()));
@@ -442,20 +487,26 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
               ),
             ),
           ],
-          bottom: TabBar(
-            isScrollable: true,
-            labelColor: tokens.accent,
-            unselectedLabelColor: tokens.inkMuted,
-            indicatorColor: tokens.accent,
-            tabs: const <Tab>[
-              Tab(text: '基本'),
-              Tab(text: '搜索'),
-              Tab(text: '发现'),
-              Tab(text: '详情'),
-              Tab(text: '目录'),
-              Tab(text: '正文'),
-              Tab(text: 'JSON'),
-            ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(48),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: CapsuleMaterialTabBar(
+                isScrollable: true,
+                labels: <String>[
+                  '基本',
+                  '搜索',
+                  '发现',
+                  '详情',
+                  '目录',
+                  '正文',
+                  (widget.initialSource?.isQysg == true ||
+                          BookSource.looksLikeQysgHtml(_rawJsonC.text))
+                      ? '源码'
+                      : 'JSON',
+                ],
+              ),
+            ),
           ),
         ),
         body: TabBarView(
@@ -602,25 +653,28 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
 
   Widget _buildJsonTab() {
     final tokens = context.tokens;
+    final isQysgSource = BookSource.looksLikeQysgHtml(_rawJsonC.text);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
       children: <Widget>[
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: <Widget>[
+            if (!isQysgSource) ...<Widget>[
+              MinimalPill(
+                label: '从表单刷新 JSON',
+                onTap: () {
+                  final src = _collectSource();
+                  setState(() {
+                    _rawJsonC.text = const JsonEncoder.withIndent('  ')
+                        .convert(src.toLegadoJson());
+                  });
+                },
+              ),
+              const SizedBox(width: 8),
+            ],
             MinimalPill(
-              label: '从表单刷新 JSON',
-              onTap: () {
-                final src = _collectSource();
-                setState(() {
-                  _rawJsonC.text = const JsonEncoder.withIndent('  ')
-                      .convert(src.toLegadoJson());
-                });
-              },
-            ),
-            const SizedBox(width: 8),
-            MinimalPill(
-              label: '应用 JSON 到表单',
+              label: isQysgSource ? '重新解析源码到表单' : '应用 JSON 到表单',
               selected: true,
               onTap: _applyJsonText,
             ),

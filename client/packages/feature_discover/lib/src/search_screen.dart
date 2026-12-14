@@ -19,11 +19,13 @@ class SearchScreen extends StatefulWidget {
     this.onClearKeywords,
     this.onOpenBookshelfBook,
     this.onOpenResult,
+    this.initialSelectedSources,
   }) : assert(onSearch != null || onSearchWithGuard != null);
 
   final List<Book> bookshelfBooks;
   final List<SearchKeyword> historyKeywords;
   final List<BookSource> availableSources;
+  final Set<String>? initialSelectedSources;
   final Future<List<DiscoverSearchBook>> Function(
     String keyword, {
     Set<String>? sourceUrls,
@@ -62,6 +64,15 @@ class _SearchScreenState extends State<SearchScreen> {
     BookSearchMatch.contains: '包含匹配',
     BookSearchMatch.fuzzy: '模糊匹配',
   };
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialSelectedSources;
+    if (initial != null && initial.isNotEmpty) {
+      _selectedSources = Set<String>.unmodifiable(initial);
+    }
+  }
 
   @override
   void dispose() {
@@ -371,22 +382,24 @@ class _SearchScreenState extends State<SearchScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: AppComponentStyle.of(context).pageGutter,
+          padding: EdgeInsets.fromLTRB(
+            AppComponentStyle.of(context).pageGutter,
+            0,
+            AppComponentStyle.of(context).pageGutter,
+            8,
           ),
-          child: Row(
-            children: [
+          child: CapsuleTabBar(
+            selectedIndex: BookSearchMatch.values.indexOf(_activeMatch),
+            onSelect: (index) => setState(
+              () => _activeMatch = BookSearchMatch.values[index],
+            ),
+            items: [
               for (final match in BookSearchMatch.values)
-                Expanded(
-                  child: MinimalFlatTab(
-                    label: _tabLabels[match]!,
-                    count: _searching || _errorMessage != null
-                        ? null
-                        : '${_matches[match]?.length ?? 0}',
-                    selected: _activeMatch == match,
-                    showIndicator: true,
-                    onTap: () => setState(() => _activeMatch = match),
-                  ),
+                CapsuleTabItem(
+                  label: _tabLabels[match]!,
+                  count: _searching || _errorMessage != null
+                      ? null
+                      : '${_matches[match]?.length ?? 0}',
                 ),
             ],
           ),

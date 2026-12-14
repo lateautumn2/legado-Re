@@ -209,8 +209,9 @@ void main() {
       ]);
       final batched = await sourceRepo.listSources();
       expect(batched, hasLength(2));
-      expect(batched.first.url, 'https://batch1.example.com');
-      expect(batched.first.name, '批量源 1 更新');
+      expect(batched.first.url, 'https://batch2.example.com');
+      expect(batched.last.url, 'https://batch1.example.com');
+      expect(batched.last.name, '批量源 1 更新');
 
       final cookieStore = SqliteCookieStore(db);
       final uri = Uri.parse('https://src.example.com/login');
@@ -696,6 +697,49 @@ void main() {
       await chapterRepo.clearChapterContent('online-clear', 0);
       expect(await chapterRepo.getChapterContent('online-clear', 0), isNull);
       expect(await chapterRepo.getChapterContent('online-clear', 1), '第二章内容');
+    });
+
+    test('SqliteBookSourceRepository preserves import order and built-in default variable',
+        () async {
+      await sourceRepo.upsertSources(<BookSource>[
+        const BookSource(
+          url: 'https://z-first.test',
+          name: 'Z第一个导入',
+          weight: 1,
+          variable: '{"host":"default-z"}',
+          rawJson: '{"bookSourceUrl":"https://z-first.test","bookSourceName":"Z第一个导入","variable":"{\\"host\\":\\"default-z\\"}"}',
+        ),
+        const BookSource(
+          url: 'https://a-second.test',
+          name: 'A第二个导入',
+          weight: 999,
+        ),
+        const BookSource(
+          url: 'https://m-third.test',
+          name: 'M第三个导入',
+          weight: 50,
+        ),
+      ]);
+
+      // Updating enabled or editing must keep newest-to-oldest import order.
+      await sourceRepo.setEnabled('https://z-first.test', enabled: false);
+      final ordered = await sourceRepo.listSources();
+      expect(
+        ordered.map((s) => s.url).toList(),
+        const <String>[
+          'https://m-third.test',
+          'https://a-second.test',
+          'https://z-first.test',
+        ],
+      );
+      expect(ordered.last.variable, '{"host":"default-z"}');
+
+      await sourceRepo.setSourceVariable(
+        'https://z-first.test',
+        '{"host":"saved-z"}',
+      );
+      final afterOverride = await sourceRepo.getSourceByUrl('https://z-first.test');
+      expect(afterOverride?.variable, '{"host":"saved-z"}');
     });
   });
 }

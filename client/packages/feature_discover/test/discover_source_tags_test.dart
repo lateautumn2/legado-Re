@@ -58,6 +58,10 @@ void main() {
 
     expect(badge('甲书源', '阅读'), findsOneWidget);
     expect(badge('乙书源', '轻悦时光'), findsOneWidget);
+    expect(find.text('WebView 书源'), findsNothing);
+    expect(find.textContaining('https://'), findsNothing);
+    expect(find.textContaining('legado.example'), findsOneWidget);
+    expect(find.textContaining('qysg.example'), findsOneWidget);
     expect(checked('甲书源'), findsOneWidget);
     expect(checked('乙书源'), findsNothing);
     expect(
@@ -79,5 +83,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(checked('甲书源'), findsNothing);
     expect(checked('乙书源'), findsOneWidget);
+  });
+
+  testWidgets('发现页记住并恢复上次选择的书源', (tester) async {
+    const first = BookSource(
+      url: 'https://first.example',
+      name: '第一个书源',
+      exploreUrl: '分类::/c1',
+    );
+    const second = BookSource(
+      url: 'https://second.example',
+      name: '第二个书源',
+      exploreUrl: '分类::/c2',
+    );
+    final selectedChanges = <String>[];
+    final loadedUrls = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DiscoverScreen(
+            sources: const [first, second],
+            initialSelectedSourceUrl: second.url,
+            onSelectedSourceChanged: selectedChanges.add,
+            onOpenSources: () {},
+            onResolveExploreKinds: (source) async =>
+                BookSource.parseExploreKinds(source.exploreUrl),
+            onExplore: (source, _, _) async {
+              loadedUrls.add(source.url);
+              return const [];
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('第二个书源'), findsOneWidget);
+    expect(loadedUrls, <String>[second.url]);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(AppChoiceRow, '第一个书源'));
+    await tester.pumpAndSettle();
+
+    expect(selectedChanges, <String>[first.url]);
+    expect(loadedUrls.last, first.url);
   });
 }

@@ -15,6 +15,7 @@ import 'package:feature_source/feature_source.dart';
 import 'package:feature_tts/feature_tts.dart';
 import 'package:feature_video/feature_video.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -56,6 +57,12 @@ const List<AdaptiveNavItem> _mainNavItems = <AdaptiveNavItem>[
     selectedIcon: Icons.settings_rounded,
   ),
 ];
+
+class SearchRouteArgs {
+  const SearchRouteArgs({this.initialSelectedSources});
+
+  final Set<String>? initialSelectedSources;
+}
 
 class BookInfoRouteArgs {
   const BookInfoRouteArgs({
@@ -148,7 +155,12 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
       ),
       _appRoute(
         path: '/search',
-        builder: (context, state) => const _SearchRoute(),
+        builder: (context, state) {
+          final args = state.extra is SearchRouteArgs
+              ? state.extra! as SearchRouteArgs
+              : null;
+          return _SearchRoute(args: args);
+        },
       ),
       _appRoute(
         path: '/book-info',
@@ -223,6 +235,10 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
       _appRoute(
         path: '/settings/ai',
         builder: (context, state) => const _AiConfigRoute(),
+      ),
+      _appRoute(
+        path: '/settings/tts',
+        builder: (context, state) => const _TtsManageRoute(),
       ),
       _appRoute(
         path: '/settings/backup',
@@ -736,8 +752,12 @@ class _DiscoverTab extends ConsumerWidget {
     final service = ref.read(onlineBookServiceProvider);
 
     final kindsCache = ref.watch(_discoverKindsCacheProvider);
+    final selectedSourceUrl = ref.watch(discoverSelectedSourceUrlProvider);
     return DiscoverScreen(
       sources: sources,
+      initialSelectedSourceUrl: selectedSourceUrl,
+      onSelectedSourceChanged: (url) =>
+          ref.read(discoverSelectedSourceUrlProvider.notifier).select(url),
       onOpenSources: () => unawaited(context.push('/sources')),
       onOpenSearch: () => unawaited(context.push('/search')),
       onResolveExploreKinds: (source) =>
@@ -879,6 +899,7 @@ class _MyTab extends ConsumerWidget {
       onOpenReadingSettings: () => unawaited(context.push('/settings/reading')),
       onOpenSourceSettings: () => unawaited(context.push('/settings/sources')),
       onOpenAiSettings: () => unawaited(context.push('/settings/ai')),
+      onOpenTtsSettings: () => unawaited(context.push('/settings/tts')),
       onOpenBackupRestore: () => unawaited(context.push('/settings/backup')),
       onOpenCacheManage: () => unawaited(context.push('/cache-manage')),
       onOpenBookmarks: () => unawaited(context.push('/bookmarks')),
@@ -888,7 +909,9 @@ class _MyTab extends ConsumerWidget {
 }
 
 class _SearchRoute extends ConsumerWidget {
-  const _SearchRoute();
+  const _SearchRoute({this.args});
+
+  final SearchRouteArgs? args;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -901,6 +924,7 @@ class _SearchRoute extends ConsumerWidget {
       bookshelfBooks: shelfBooks,
       historyKeywords: keywords,
       availableSources: sources,
+      initialSelectedSources: args?.initialSelectedSources,
       onSearchWithGuard: (keyword, {sourceUrls, required keepRunning}) =>
           onlineService.searchBookResults(
         keyword,
@@ -1393,6 +1417,91 @@ class _AiConfigRoute extends ConsumerWidget {
   }
 }
 
+class _TtsManageRoute extends ConsumerStatefulWidget {
+  const _TtsManageRoute();
+
+  @override
+  ConsumerState<_TtsManageRoute> createState() => _TtsManageRouteState();
+}
+
+class _TtsManageRouteState extends ConsumerState<_TtsManageRoute> {
+  TtsEnginePort? _previewEngine;
+
+  Future<void> _stopPreview() async {
+    final prev = _previewEngine;
+    _previewEngine = null;
+    if (prev != null) {
+      await prev.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_stopPreview());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(appSettingsProvider);
+    return TtsManageScreen(
+      settings: settings.tts,
+      onUpdateTtsSettings: (nextTts) => ref
+          .read(appSettingsProvider.notifier)
+          .updateSettings(
+            ref.read(appSettingsProvider).copyWith(tts: nextTts),
+          ),
+      onLoadSystemVoices: () async {
+        final voices = await SystemTtsEngine.listSystemVoices();
+        return voices
+            .map((v) => (name: v.name, locale: v.locale))
+            .toList(growable: false);
+      },
+      onTestSpeak: (preview, sampleText) async {
+        await _stopPreview();
+        final engine = createTtsEngine(
+          preview,
+          httpClient: ref.read(httpClientProvider),
+        );
+        _previewEngine = engine;
+        String? capturedError;
+        engine.setErrorHandler((msg) => capturedError = msg);
+        await engine.speak(sampleText, rate: preview.speechRate);
+        if (capturedError != null) {
+          throw StateError(capturedError!);
+        }
+      },
+      onStopTestSpeak: _stopPreview,
+      onFetchOnlineTtsUrl: (url) async {
+        final response = await ref
+            .read(httpClientProvider)
+            .send(NetworkRequest(url: url, timeout: const Duration(seconds: 20)));
+        if (!response.isSuccessful) {
+          throw StateError('规则下载失败 (状态码 ${response.statusCode})');
+        }
+        return response.body;
+      },
+      onPickOnlineTtsFile: () async {
+        final result = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const <String>['json', 'txt'],
+        );
+        if (result == null || result.files.isEmpty) {
+          return null;
+        }
+        final picked = result.files.first;
+        if (picked.path != null && picked.path!.isNotEmpty) {
+          return File(picked.path!).readAsString();
+        }
+        if (picked.bytes != null) {
+          return utf8.decode(picked.bytes!, allowMalformed: true);
+        }
+        return null;
+      },
+    );
+  }
+}
+
 class _BackupConfigRoute extends ConsumerWidget {
   const _BackupConfigRoute();
 
@@ -1654,7 +1763,7 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       return;
     }
     _activeBook = book;
-    if (mounted) {
+    if (mounted && (_loadedChapters || _loadError != null)) {
       setState(() {
         _loadedChapters = false;
         _loadError = null;
@@ -1753,8 +1862,9 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
 
   @override
   Widget build(BuildContext context) {
-    final books = ref.watch(booksProvider);
-    final book = _findBook(books, widget.bookId);
+    final book = ref.watch(
+      booksProvider.select((books) => _findBook(books, widget.bookId)),
+    );
     if (book == null) {
       return Scaffold(
         backgroundColor: context.tokens.canvasBg,
@@ -1998,6 +2108,13 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         chatService: ref.read(aiChatServiceProvider),
         resolveTools: () => _resolveAppAiTools(ref, settings),
       ),
+      ttsSettings: settings.tts,
+      onUpdateTtsSettings: (nextTts) {
+        final latest = ref.read(appSettingsProvider);
+        ref.read(appSettingsProvider.notifier).updateSettings(
+          latest.copyWith(tts: nextTts),
+        );
+      },
       ttsOverlayBuilder: (
         _,
         onClose,
@@ -2008,27 +2125,57 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         initialCharOffset,
         onPlayingChanged,
       ) =>
-          FloatingTtsBar(
-        bookTitle: book.title,
-        chapterTitle: chapterTitle,
-        chapterText: chapterText,
-        initialStartText: initialStartText,
-        initialCharOffset: initialCharOffset,
-        onPlayingChanged: onPlayingChanged,
-        engine: ref.read(ttsEngineProvider),
-        onChapterFinished: onNextChapter,
-        onClose: onClose,
+          Consumer(
+        builder: (context, innerRef, _) {
+          final currentSettings = innerRef.watch(appSettingsProvider);
+          final engine = innerRef.watch(ttsEngineProvider);
+          return FloatingTtsBar(
+            bookTitle: book.title,
+            chapterTitle: chapterTitle,
+            chapterText: chapterText,
+            initialStartText: initialStartText,
+            initialCharOffset: initialCharOffset,
+            initialRate: currentSettings.tts.speechRate,
+            cacheSegments: currentSettings.tts.cacheSegments,
+            backgroundPlay: currentSettings.tts.backgroundPlay,
+            allowSimultaneousPlay: currentSettings.tts.allowSimultaneousPlay,
+            onRateChanged: (nextRate) {
+              final latest = innerRef.read(appSettingsProvider);
+              innerRef.read(appSettingsProvider.notifier).updateSettings(
+                    latest.copyWith(
+                      tts: latest.tts.copyWith(speechRate: nextRate),
+                    ),
+                  );
+            },
+            onOpenTtsSettings: () => unawaited(context.push('/settings/tts')),
+            onPlayingChanged: onPlayingChanged,
+            engine: engine,
+            onChapterFinished: onNextChapter,
+            onClose: onClose,
+          );
+        },
       ),
     );
-    // Keep the same reader state when switching between app and custom paper.
-    return Theme(
-      data: settings.reader.followAppStyle
-          ? Theme.of(context)
-          : AppTheme.build(
-              settings.themePreset,
-              settings.accentPreset,
-              platformBrightness: MediaQuery.platformBrightnessOf(context),
-            ),
+    // Keep the same reader state when switching between app and custom paper,
+    // using AppTheme.build on both branches so AnimatedTheme interpolates cleanly.
+    final reduceMotion = AppMotion.reduced(context);
+    final resolvedReaderTheme = AppTheme.build(
+      settings.themePreset,
+      settings.accentPreset,
+      appStyle: settings.reader.followAppStyle
+          ? settings.appStyle
+          : AppStyle.classic,
+      platformBrightness: MediaQuery.platformBrightnessOf(context),
+    );
+    return AnimatedTheme(
+      duration: reduceMotion ? Duration.zero : AppMotion.theme,
+      curve: AppMotion.settle,
+      data: reduceMotion
+          ? resolvedReaderTheme.copyWith(
+              pageTransitionsTheme: AppTheme.reducedMotionTransitions,
+              splashFactory: NoSplash.splashFactory,
+            )
+          : resolvedReaderTheme,
       child: reader,
     );
   }
@@ -2089,8 +2236,9 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
 
   @override
   Widget build(BuildContext context) {
-    final books = ref.watch(booksProvider);
-    final book = _findBook(books, widget.bookId);
+    final book = ref.watch(
+      booksProvider.select((books) => _findBook(books, widget.bookId)),
+    );
     if (book == null) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.fallbackTitle)),
@@ -2115,20 +2263,44 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
       _chapters,
       headers,
       (chapterIdx) {
-        final total = _chapters.isEmpty ? 1 : _chapters.length;
-        final title = chapterIdx >= 0 && chapterIdx < _chapters.length
-            ? _chapters[chapterIdx].title
-            : book.currentChapterTitle;
-        ref.read(booksProvider.notifier).updateReadingProgress(
-              bookId: book.id,
-              chapterIndex: chapterIdx,
-              chapterTitle: title,
-              pageIndex: 0,
-              progress: ((chapterIdx + 1) / total).clamp(0.0, 1.0),
-            );
+        void commitProgress() {
+          if (!mounted) return;
+          final total = _chapters.isEmpty ? 1 : _chapters.length;
+          final title = chapterIdx >= 0 && chapterIdx < _chapters.length
+              ? _chapters[chapterIdx].title
+              : book.currentChapterTitle;
+          ref.read(booksProvider.notifier).updateReadingProgress(
+                bookId: book.id,
+                chapterIndex: chapterIdx,
+                chapterTitle: title,
+                pageIndex: 0,
+                progress: ((chapterIdx + 1) / total).clamp(0.0, 1.0),
+              );
+        }
+
+        if (SchedulerBinding.instance.schedulerPhase ==
+            SchedulerPhase.persistentCallbacks) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => commitProgress());
+        } else {
+          commitProgress();
+        }
       },
     );
   }
+}
+
+Future<bool> _verifyMediaChallenge(
+  WidgetRef ref,
+  String url,
+  String title,
+  Map<String, String> headers,
+) async {
+  final res = await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+        url: url,
+        title: title,
+        headers: headers,
+      );
+  return res.completed;
 }
 
 class _AudioRoute extends StatelessWidget {
@@ -2151,6 +2323,8 @@ class _AudioRoute extends StatelessWidget {
               .read(onlineBookServiceProvider)
               .loadMediaStreamUrl(book, chapter),
           onChapterChanged: onChapterChanged,
+          onVerifyChallenge: (url, title, challengeHeaders) =>
+              _verifyMediaChallenge(ref, url, title, challengeHeaders),
           onOpenBookInfo: () => unawaited(
             ctx.push('/book-info', extra: BookInfoRouteArgs(initialBook: book)),
           ),
@@ -2180,6 +2354,8 @@ class _MangaRoute extends StatelessWidget {
               .read(onlineBookServiceProvider)
               .loadMangaChapterImages(book, chapter),
           onChapterChanged: onChapterChanged,
+          onVerifyChallenge: (url, title, challengeHeaders) =>
+              _verifyMediaChallenge(ref, url, title, challengeHeaders),
         );
       },
     );
@@ -2219,6 +2395,8 @@ class _VideoRoute extends ConsumerWidget {
               .read(onlineBookServiceProvider)
               .loadMediaStreamUrl(book, chapter),
           onChapterChanged: onChapterChanged,
+          onVerifyChallenge: (url, title, challengeHeaders) =>
+              _verifyMediaChallenge(innerRef, url, title, challengeHeaders),
         );
       },
     );
@@ -2266,6 +2444,188 @@ class _SourceDebugRoute extends ConsumerWidget {
 class _SourcesRoute extends ConsumerWidget {
   const _SourcesRoute();
 
+  Future<void> _openSourceLogin(
+    BuildContext context,
+    WidgetRef ref,
+    BookSource source,
+  ) async {
+    final onlineService = ref.read(onlineBookServiceProvider);
+    if (source.hasWebLoginUrl) {
+      final rawUrl = source.loginUrl?.trim() ?? '';
+      await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+        url: rawUrl,
+        title: '${source.name} - 登录',
+      );
+      return;
+    }
+
+    String? webLoginUrl;
+    if (source.isQysg || source.hasJsLoginUi || source.loginJs != null) {
+      try {
+        webLoginUrl = await onlineService.resolveLoginWebUrl(source);
+      } catch (_) {}
+    }
+
+    List<RowUiItem> fields = BookSource.parseLoginUi(source.loginUi);
+    if (fields.isEmpty && (source.hasJsLoginUi || source.isQysg)) {
+      try {
+        fields = await onlineService.resolveLoginUi(source);
+      } catch (_) {}
+    }
+
+    if (!context.mounted) return;
+    if (fields.isEmpty &&
+        webLoginUrl != null &&
+        (webLoginUrl.startsWith('http://') ||
+            webLoginUrl.startsWith('https://'))) {
+      await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+        url: webLoginUrl,
+        title: '${source.name} - 登录',
+      );
+      return;
+    }
+
+    if (fields.isEmpty &&
+        !source.isQysg &&
+        source.loginJs == null &&
+        !source.hasJsLoginUi) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('该书源未配置登录功能'),
+        ),
+      );
+      return;
+    }
+
+    await showReaderSourceLoginUiSheet(
+      context: context,
+      source: source,
+      fields: fields,
+      webLoginUrl: webLoginUrl,
+      onSaveVariables: (variableJson) => ref
+          .read(sourcesProvider.notifier)
+          .saveSourceVariable(source, variableJson),
+      onOpenWebUrl: (url, title, headers) async {
+        final res = await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+          url: url,
+          title: title,
+          headers: headers,
+        );
+        return res.completed;
+      },
+      onExecuteAction: (action, formValues) async {
+        final res = await onlineService.executeLoginAction(
+          source,
+          action,
+          formValues: formValues,
+          onVariableChanged: (variable) {
+            unawaited(
+              ref
+                  .read(sourcesProvider.notifier)
+                  .saveSourceVariable(source, variable),
+            );
+          },
+        );
+        if (res.updatedVariable != null) {
+          await ref
+              .read(sourcesProvider.notifier)
+              .saveSourceVariable(source, res.updatedVariable!);
+        }
+        return ReaderLoginActionFeedback(
+          updatedVariable: res.updatedVariable,
+          updatedUiData: res.updatedUiData,
+          refreshUi: res.refreshUi,
+          toasts: res.toasts,
+          message: res.value?.toString(),
+        );
+      },
+      onRefreshFields: () => onlineService.resolveLoginUi(source),
+    );
+  }
+
+  Future<void> _openSourceVariable(
+    BuildContext context,
+    WidgetRef ref,
+    BookSource source,
+  ) async {
+    final db = ref.read(databaseProvider);
+    final repo = ref.read(bookSourceRepositoryProvider);
+    final onlineService = ref.read(onlineBookServiceProvider);
+
+    await showSourceVariableSheet(
+      context: context,
+      source: source,
+      onLoadSnapshot: (src) async {
+        final savedVar = await repo.getSourceVariable(src.url);
+        final cacheEntries = <String, String>{};
+        if (db != null) {
+          try {
+            final rows = db.raw.select(
+              'SELECT value FROM app_kv WHERE key = ? LIMIT 1;',
+              <Object?>['qysg_cache:${src.url}'],
+            );
+            if (rows.isNotEmpty) {
+              final raw = (rows.first['value'] as String?) ?? '';
+              if (raw.trim().startsWith('{')) {
+                final decoded = jsonDecode(raw);
+                if (decoded is Map) {
+                  for (final entry in decoded.entries) {
+                    if (entry.key != null && entry.value != null) {
+                      cacheEntries[entry.key.toString()] =
+                          entry.value.toString();
+                    }
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }
+        var items = BookSource.parseLoginUi(src.loginUi);
+        if (src.hasJsLoginUi || src.isQysg) {
+          try {
+            final resolved = await onlineService.resolveLoginUi(src);
+            if (resolved.isNotEmpty) {
+              items = resolved;
+            }
+          } catch (_) {}
+        }
+        return SourceVariableSnapshot(
+          savedVariable: savedVar.isNotEmpty ? savedVar : src.variable,
+          loginUiItems: items,
+          cacheEntries: cacheEntries,
+        );
+      },
+      onSaveVariable: (newVar, {updatedCacheEntries}) async {
+        await ref
+            .read(sourcesProvider.notifier)
+            .saveSourceVariable(source, newVar);
+        if (updatedCacheEntries != null && db != null) {
+          try {
+            final cacheMap = <String, String>{...updatedCacheEntries};
+            if (newVar.isNotEmpty) {
+              cacheMap['LoginInfo'] = newVar;
+            } else {
+              cacheMap.remove('LoginInfo');
+            }
+            final stmt = db.raw.prepare('''
+              INSERT INTO app_kv (key, value) VALUES (?, ?)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+            ''');
+            try {
+              stmt.execute(<Object?>[
+                'qysg_cache:${source.url}',
+                jsonEncode(cacheMap),
+              ]);
+            } finally {
+              stmt.close();
+            }
+          } catch (_) {}
+        }
+      },
+    );
+  }
+
   Future<int> _pickAndImportSourceFile(WidgetRef ref) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -2306,6 +2666,14 @@ class _SourcesRoute extends ConsumerWidget {
           unawaited(context.push('/sources/edit', extra: source)),
       onDebugSource: (source) =>
           unawaited(context.push('/sources/debug', extra: source)),
+      onLoginSource: (source) => _openSourceLogin(context, ref, source),
+      onSearchSource: (source) => unawaited(
+        context.push(
+          '/search',
+          extra: SearchRouteArgs(initialSelectedSources: <String>{source.url}),
+        ),
+      ),
+      onEditSourceVariable: (source) => _openSourceVariable(context, ref, source),
       onValidateSource: (source) =>
           ref.read(onlineBookServiceProvider).validateBookSource(source),
     );

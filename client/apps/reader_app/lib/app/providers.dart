@@ -284,6 +284,51 @@ final bookFileStorageProvider = Provider<BookFileStorage>(
   },
 );
 
+final discoverSelectedSourceUrlProvider =
+    NotifierProvider<DiscoverSelectedSourceNotifier, String?>(
+      DiscoverSelectedSourceNotifier.new,
+    );
+
+class DiscoverSelectedSourceNotifier extends Notifier<String?> {
+  static const String _key = 'discover_selected_source_url';
+
+  @override
+  String? build() {
+    final db = ref.watch(databaseProvider);
+    if (db == null) {
+      return null;
+    }
+    try {
+      final rows = db.raw.select(
+        'SELECT value FROM app_kv WHERE key = ? LIMIT 1;',
+        [_key],
+      );
+      if (rows.isEmpty) {
+        return null;
+      }
+      final val = rows.first['value'] as String?;
+      return (val == null || val.isEmpty) ? null : val;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void select(String sourceUrl) {
+    final clean = sourceUrl.trim();
+    if (clean.isEmpty || state == clean) {
+      return;
+    }
+    try {
+      ref.read(databaseProvider)?.raw.execute(
+        'INSERT INTO app_kv (key, value) VALUES (?, ?) '
+        'ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+        [_key, clean],
+      );
+    } catch (_) {}
+    state = clean;
+  }
+}
+
 final bookFileStoragePathProvider = FutureProvider<String>(
   (ref) async => (await ref.watch(bookFileStorageProvider).directory()).path,
 );
@@ -371,7 +416,11 @@ final Provider<AiMcpClient> aiMcpClientProvider = Provider<AiMcpClient>(
 );
 
 final Provider<TtsEnginePort> ttsEngineProvider = Provider<TtsEnginePort>((ref) {
-  final engine = SystemTtsEngine();
+  final ttsSettings = ref.watch(appSettingsProvider.select((s) => s.tts));
+  final engine = createTtsEngine(
+    ttsSettings,
+    httpClient: ref.read(httpClientProvider),
+  );
   ref.onDispose(() => unawaited(engine.dispose()));
   return engine;
 });

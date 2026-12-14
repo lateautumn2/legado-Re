@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 class LegadoDatabase {
   LegadoDatabase._(this._db);
 
-  static const int schemaVersion = 6;
+  static const int schemaVersion = 7;
 
   final Database _db;
 
@@ -52,6 +52,9 @@ class LegadoDatabase {
       }
       if (currentVersion < 6) {
         _migrateToV6();
+      }
+      if (currentVersion < 7) {
+        _migrateToV7();
       }
       _db.execute('PRAGMA user_version = $schemaVersion;');
       _db.execute('COMMIT;');
@@ -275,6 +278,25 @@ class LegadoDatabase {
       CREATE INDEX IF NOT EXISTS idx_read_sessions_book
       ON read_sessions(book_id, started_at DESC, id DESC);
     ''');
+  }
+
+  void _migrateToV7() {
+    final tables = _db.select(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='book_sources';",
+    );
+    if (tables.isEmpty) {
+      return;
+    }
+    final columns = _db.select('PRAGMA table_info(book_sources);');
+    final hasImportOrder = columns.any((row) => row['name'] == 'import_order');
+    if (!hasImportOrder) {
+      _db.execute(
+        'ALTER TABLE book_sources ADD COLUMN import_order INTEGER NOT NULL DEFAULT 0;',
+      );
+      _db.execute(
+        'UPDATE book_sources SET import_order = rowid WHERE import_order = 0;',
+      );
+    }
   }
 
   void runInTransaction(void Function() action) {

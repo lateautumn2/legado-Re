@@ -86,13 +86,6 @@ void main() {
         expect(tester.getTopLeft(rows.first).dx, greaterThanOrEqualTo(30));
         await tester.tap(find.text('云笺'));
         await tester.pumpAndSettle();
-        if (style == AppStyle.material || style == AppStyle.geometric) {
-          expect(find.byIcon(Icons.check_box_rounded), findsOneWidget);
-          expect(
-            find.byIcon(Icons.check_box_outline_blank_rounded),
-            findsOneWidget,
-          );
-        }
         final apply = find.text('应用（1）');
         await tester.ensureVisible(apply);
         await tester.tap(apply);

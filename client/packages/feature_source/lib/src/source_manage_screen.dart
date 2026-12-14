@@ -16,6 +16,9 @@ class SourceManageScreen extends StatefulWidget {
     this.onEditSource,
     this.onDebugSource,
     this.onValidateSource,
+    this.onLoginSource,
+    this.onSearchSource,
+    this.onEditSourceVariable,
   });
 
   final List<BookSource> sources;
@@ -27,6 +30,9 @@ class SourceManageScreen extends StatefulWidget {
   final ValueChanged<BookSource>? onEditSource;
   final ValueChanged<BookSource>? onDebugSource;
   final Future<bool> Function(BookSource source)? onValidateSource;
+  final FutureOr<void> Function(BookSource source)? onLoginSource;
+  final ValueChanged<BookSource>? onSearchSource;
+  final FutureOr<void> Function(BookSource source)? onEditSourceVariable;
 
   @override
   State<SourceManageScreen> createState() => _SourceManageScreenState();
@@ -36,12 +42,15 @@ enum _SourceQuickFilter { all, searchable, enabled }
 
 enum _SourceMenuAction { create, validate }
 
+enum _SourceRowAction { login, search, debug, variable, delete }
+
 class _SourceManageScreenState extends State<SourceManageScreen> {
   static const _sourceTagPadding = EdgeInsets.symmetric(
     horizontal: 7,
     vertical: 2.5,
   );
   final _moreMenuAnchor = GlobalKey();
+  final Map<String, GlobalKey> _rowMenuAnchors = <String, GlobalKey>{};
   final TextEditingController _filterController = TextEditingController();
   String _filter = '';
   _SourceQuickFilter _quickFilter = _SourceQuickFilter.all;
@@ -106,6 +115,64 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
         widget.onCreateSource?.call();
       case _SourceMenuAction.validate:
         await _validateVisibleSources();
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _openRowMenu(BookSource source) async {
+    final anchorKey = _rowMenuAnchors[source.url];
+    if (anchorKey == null) return;
+    final items = <FloatingMenuItem<_SourceRowAction>>[
+      if (widget.onLoginSource != null)
+        const FloatingMenuItem(
+          value: _SourceRowAction.login,
+          label: '登录',
+          icon: Icons.login_rounded,
+        ),
+      if (widget.onSearchSource != null)
+        const FloatingMenuItem(
+          value: _SourceRowAction.search,
+          label: '搜索',
+          icon: Icons.search_rounded,
+        ),
+      if (widget.onDebugSource != null)
+        const FloatingMenuItem(
+          value: _SourceRowAction.debug,
+          label: '调试',
+          icon: Icons.bug_report_outlined,
+        ),
+      if (widget.onEditSourceVariable != null)
+        const FloatingMenuItem(
+          value: _SourceRowAction.variable,
+          label: '变量',
+          icon: Icons.tune_rounded,
+        ),
+      if (widget.onDeleteSource != null)
+        const FloatingMenuItem(
+          value: _SourceRowAction.delete,
+          label: '删除',
+          icon: Icons.delete_outline_rounded,
+        ),
+    ];
+    if (items.isEmpty) return;
+    final action = await showFloatingMenu<_SourceRowAction>(
+      context: context,
+      anchorKey: anchorKey,
+      items: items,
+    );
+    if (!mounted) return;
+    switch (action) {
+      case _SourceRowAction.login:
+        await widget.onLoginSource?.call(source);
+      case _SourceRowAction.search:
+        widget.onSearchSource?.call(source);
+      case _SourceRowAction.debug:
+        widget.onDebugSource?.call(source);
+      case _SourceRowAction.variable:
+        await widget.onEditSourceVariable?.call(source);
+      case _SourceRowAction.delete:
+        widget.onDeleteSource?.call(source.url);
       case null:
         break;
     }
@@ -310,6 +377,11 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                                 ],
                               ),
                             ),
+                            Switch.adaptive(
+                              value: source.enabled,
+                              onChanged: (value) =>
+                                  widget.onToggleSource(source.url, value),
+                            ),
                             if (widget.onEditSource != null)
                               IconButton(
                                 tooltip: '编辑书源',
@@ -321,34 +393,25 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                                 ),
                                 visualDensity: VisualDensity.compact,
                               ),
-                            if (widget.onDebugSource != null)
+                            if (widget.onLoginSource != null ||
+                                widget.onSearchSource != null ||
+                                widget.onDebugSource != null ||
+                                widget.onEditSourceVariable != null ||
+                                widget.onDeleteSource != null)
                               IconButton(
-                                tooltip: '调试书源',
-                                onPressed: () => widget.onDebugSource!(source),
+                                key: _rowMenuAnchors.putIfAbsent(
+                                  source.url,
+                                  GlobalKey.new,
+                                ),
+                                tooltip: '书源更多操作',
+                                onPressed: () => unawaited(_openRowMenu(source)),
                                 icon: Icon(
-                                  Icons.bug_report_outlined,
+                                  Icons.more_vert_rounded,
                                   size: 18,
                                   color: tokens.inkMuted,
                                 ),
                                 visualDensity: VisualDensity.compact,
                               ),
-                            if (widget.onDeleteSource != null)
-                              IconButton(
-                                tooltip: '删除书源',
-                                onPressed: () =>
-                                    widget.onDeleteSource!(source.url),
-                                icon: Icon(
-                                  Icons.delete_outline_rounded,
-                                  size: 18,
-                                  color: tokens.inkMuted,
-                                ),
-                                visualDensity: VisualDensity.compact,
-                              ),
-                            Switch.adaptive(
-                              value: source.enabled,
-                              onChanged: (value) =>
-                                  widget.onToggleSource(source.url, value),
-                            ),
                           ],
                         ),
                       );
