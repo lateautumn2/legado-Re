@@ -115,6 +115,70 @@ void main() {
       expect(fallback.reader.volumeKeyPageTurn, isFalse);
       expect(fallback.reader.autoTurnSeconds, 5);
       expect(fallback.reader.menuSliderMode, ReaderMenuSliderMode.chapter);
+      expect(fallback.tts, const TtsSettings());
+
+      const ttsCustom = TtsSettings(
+        engine: TtsEngineType.mimo,
+        speechRate: 1.4,
+        systemVoiceName: 'zh-cn-x-ccd-local',
+        systemPitch: 1.15,
+        readAloudMode: ReadAloudMode.openAiSpeech,
+        edgeVoice: 'zh-CN-YunxiNeural',
+        openAiBaseUrl: 'http://192.168.1.10:8880/v1',
+        openAiModel: 'kokoro',
+        openAiVoice: 'zf_xiaoxiao',
+        mimoApiKey: 'sk-mimo-test',
+        mimoModel: 'mimo-v2.5-tts',
+        mimoVoice: '冰糖',
+        mimoAudioFormat: 'wav',
+        activeProfileId: 'mimo_冰糖',
+        profilesCustomized: true,
+        profiles: <TtsProfile>[
+          TtsProfile(
+            id: 'mimo_冰糖',
+            name: 'MiMo-冰糖',
+            engine: TtsEngineType.mimo,
+            voice: '冰糖',
+            apiKey: 'sk-mimo-test',
+          ),
+        ],
+      );
+      final ttsRoundTrip = AppSettings.fromJson(
+        const AppSettings(tts: ttsCustom).toJson(),
+      );
+      expect(ttsRoundTrip.tts, ttsCustom);
+      final applied = ttsCustom.applyProfile(
+        const TtsProfile(
+          id: 'edge_zh-CN-YunxiNeural',
+          name: '大声朗读-云希(男声)',
+          engine: TtsEngineType.readAloud,
+          readAloudMode: ReadAloudMode.edgeWebSocket,
+          voice: 'zh-CN-YunxiNeural',
+        ),
+      );
+      expect(applied.engine, TtsEngineType.readAloud);
+      expect(applied.edgeVoice, 'zh-CN-YunxiNeural');
+      expect(applied.activeProfileId, 'edge_zh-CN-YunxiNeural');
+
+      final importedRules = TtsProfile.parseLegadoHttpTtsJson('''
+[
+  {
+    "id": 9527,
+    "name": "Azure晓晓-在线规则",
+    "url": "https://tts.example.com/speak,{\\"method\\":\\"POST\\",\\"body\\":\\"t={{java.encodeURI(speakText)}}&r={{speakSpeed}}\\"}",
+    "header": "{\\"User-Agent\\":\\"Legado\\"}",
+    "contentType": "audio/mpeg",
+    "concurrentRate": "2"
+  }
+]
+''');
+      expect(importedRules, hasLength(1));
+      expect(importedRules.first.name, 'Azure晓晓-在线规则');
+      expect(importedRules.first.engine, TtsEngineType.readAloud);
+      expect(importedRules.first.readAloudMode, ReadAloudMode.httpTemplate);
+      expect(importedRules.first.contentType, 'audio/mpeg');
+      expect(importedRules.first.concurrentRate, '2');
+      expect(importedRules.first.headersJson, '{"User-Agent":"Legado"}');
     });
 
     test('ReadingHighlight serializes, clamps colorIndex, and copies safely',
@@ -554,6 +618,57 @@ void main() {
       // Pure punctuation spacer.
       expect(kinds[5].isSpacer, isTrue);
       expect(kinds[5].isSectionHeader, isFalse);
+    });
+
+    test('parses QYSG sources with dynamic JS headers and login arrays cleanly', () {
+      const qysgDynamicHtml = '''
+<!DOCTYPE html>
+<html>
+<head><title>动态头测试源</title></head>
+<script>
+  var baseurl = "https://dynamic.qysg.test";
+  var header = {
+    "User-Agent": "TestAgent",
+    "Referer": baseurl,
+  };
+  async function search(key, page) {
+    return JSON.stringify([{ name: "结果", author: "作者", bookUrl: baseurl + "/b/1" }]);
+  }
+  async function getfinds() { return JSON.stringify([{ title: "推荐", url: baseurl + "/top" }]); }
+  async function find(url, page) { return "[]"; }
+  async function info(bookurl) { var book = { name: "结果", type: 1 }; return JSON.stringify(book); }
+  async function chapter(tocUrl, bookurl) { return JSON.stringify([{ name: "第一章", chapterId: "1" }]); }
+  async function content(url, bookurl) { return "正文内容"; }
+  async function getloginurl() { return [baseurl + "/login"]; }
+</script>
+</html>
+''';
+      final wrapped = jsonEncode(<Map<String, Object?>>[
+        <String, Object?>{
+          'bookSourceName': '动态头测试源',
+          'bookSourceUrl': 'https://dynamic.qysg.test/',
+          'html': qysgDynamicHtml,
+        },
+      ]);
+
+      final parsed = BookSource.parseSources(wrapped).single;
+      expect(parsed.isQysg, isTrue);
+      expect(parsed.type, BookSourceType.audio);
+      expect(parsed.exploreUrl, 'qysg://explore');
+      expect(parsed.header, contains('"Referer": baseurl'));
+      expect(parsed.ruleSearch?.bookList, contains('function search'));
+      expect(parsed.ruleExplore?.bookList, contains('function find'));
+      expect(parsed.ruleBookInfo?.init, contains('function info'));
+      expect(parsed.ruleToc?.chapterList, contains('function chapter'));
+      expect(parsed.ruleContent?.content, contains('function content'));
+
+      final reloaded = BookSource.fromLegadoJson(
+        jsonDecode(parsed.rawJson) as Map<String, Object?>,
+        rawJson: parsed.rawJson,
+      );
+      expect(reloaded.isQysg, isTrue);
+      expect(reloaded.exploreUrl, 'qysg://explore');
+      expect(reloaded.ruleSearch?.bookList, contains('function search'));
     });
   });
 }

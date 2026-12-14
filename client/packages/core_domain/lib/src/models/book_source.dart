@@ -480,9 +480,29 @@ class BookSource {
         groupOverride: _asNonEmptyString(json['bookSourceGroup']) ??
             _asNonEmptyString(json['group']),
       );
+      final jsonType = _parseBookSourceType(json['bookSourceType']);
+      final hasSavedRules = json.containsKey('ruleSearch') ||
+          json.containsKey('ruleExplore') ||
+          json.containsKey('ruleBookInfo') ||
+          json.containsKey('ruleToc') ||
+          json.containsKey('ruleContent');
       final overriddenType = json.containsKey('bookSourceType')
-          ? _parseBookSourceType(json['bookSourceType'])
+          ? ((explicitFormat == 'qysg' &&
+                  !hasSavedRules &&
+                  jsonType == BookSourceType.text &&
+                  base.type != BookSourceType.text)
+              ? base.type
+              : jsonType)
           : base.type;
+      final searchMap = _decodeRuleMap(json['ruleSearch']);
+      final exploreMap = _decodeRuleMap(json['ruleExplore']);
+      final infoMap = _decodeRuleMap(json['ruleBookInfo']);
+      final tocMap = _decodeRuleMap(json['ruleToc']);
+      final contentMap = _decodeRuleMap(json['ruleContent']);
+      final loginUiRaw = json['loginUi'];
+      final savedLoginUi = loginUiRaw is List
+          ? jsonEncode(loginUiRaw)
+          : _asNonEmptyString(loginUiRaw);
       final restored = base.copyWith(
         url: hintUrl ?? base.url,
         name: _asNonEmptyString(json['bookSourceName']) ??
@@ -498,7 +518,28 @@ class BookSource {
         comment: _asNonEmptyString(json['bookSourceComment']) ??
             _asNonEmptyString(json['comment']) ??
             base.comment,
+        searchUrl: _asNonEmptyString(json['searchUrl']) ?? base.searchUrl,
+        exploreUrl: _asNonEmptyString(json['exploreUrl']) ?? base.exploreUrl,
+        header: _asHeaderString(json['header']) ?? base.header,
+        jsLib: _asNonEmptyString(json['jsLib']) ?? base.jsLib,
+        loginUrl: _asNonEmptyString(json['loginUrl']) ?? base.loginUrl,
+        loginUi: savedLoginUi ?? base.loginUi,
         variable: _asNonEmptyString(json['variable']) ?? base.variable,
+        ruleSearch: searchMap.isEmpty
+            ? base.ruleSearch
+            : BookSearchRule.fromJson(searchMap),
+        ruleExplore: exploreMap.isEmpty
+            ? base.ruleExplore
+            : BookSearchRule.fromJson(exploreMap),
+        ruleBookInfo: infoMap.isEmpty
+            ? base.ruleBookInfo
+            : BookInfoRule.fromJson(infoMap),
+        ruleToc: tocMap.isEmpty
+            ? base.ruleToc
+            : BookTocRule.fromJson(tocMap),
+        ruleContent: contentMap.isEmpty
+            ? base.ruleContent
+            : BookContentRule.fromJson(contentMap),
       );
       return restored.copyWith(
         rawJson: rawJson ?? jsonEncode(restored.toLegadoJson()),
@@ -681,17 +722,226 @@ class BookSource {
         ).hasMatch(lower);
   }
 
+  static String _cleanHtmlText(String raw) => raw
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .trim();
+
+  static int? _findMatchingDelimiter(
+    String text,
+    int openIndex,
+    String openChar,
+    String closeChar,
+  ) {
+    if (openIndex < 0 ||
+        openIndex >= text.length ||
+        text[openIndex] != openChar) {
+      return null;
+    }
+    var depth = 0;
+    String? quote;
+    for (var i = openIndex; i < text.length; i++) {
+      final ch = text[i];
+      if (quote != null) {
+        if (ch == r'\' && i + 1 < text.length) {
+          i++;
+          continue;
+        }
+        if (ch == quote) quote = null;
+        continue;
+      }
+      if (ch == '/' && i + 1 < text.length) {
+        final next = text[i + 1];
+        if (next == '/') {
+          final nl = text.indexOf('\n', i + 2);
+          if (nl < 0) return null;
+          i = nl;
+          continue;
+        }
+        if (next == '*') {
+          final endComment = text.indexOf('*/', i + 2);
+          if (endComment < 0) return null;
+          i = endComment + 1;
+          continue;
+        }
+      }
+      if (ch == '"' || ch == "'" || ch == '`') {
+        quote = ch;
+        continue;
+      }
+      if (ch == openChar) {
+        depth++;
+      } else if (ch == closeChar) {
+        depth--;
+        if (depth == 0) return i;
+      }
+    }
+    return null;
+  }
+
+  static String? _extractJsFunction(String script, List<String> names) {
+    for (final fnName in names) {
+      final escaped = RegExp.escape(fnName);
+      final patterns = <RegExp>[
+        RegExp(
+          '(?:async\\s+)?function\\s+$escaped\\s*\\([^)]*\\)\\s*\\{',
+        ),
+        RegExp(
+          '(?:\\b$escaped\\s*:\\s*(?:async\\s+)?(?:function\\s*)?\\([^)]*\\)\\s*(?:=>\\s*)?\\{|'
+          '(?:async\\s+)?$escaped\\s*\\([^)]*\\)\\s*\\{)',
+        ),
+      ];
+      for (final pattern in patterns) {
+        for (final match in pattern.allMatches(script)) {
+          final braceStart = script.indexOf('{', match.start);
+          if (braceStart < 0) continue;
+          final braceEnd =
+              _findMatchingDelimiter(script, braceStart, '{', '}');
+          if (braceEnd == null) continue;
+          final snippet = script.substring(match.start, braceEnd + 1).trim();
+          if (snippet.isNotEmpty) return snippet;
+        }
+      }
+    }
+    return null;
+  }
+
+  static String? _extractObjectLiteralAfter(String script, List<String> keys) {
+    for (final key in keys) {
+      final escaped = RegExp.escape(key);
+      final match = RegExp(
+        '(?:var|let|const)\\s+$escaped\\s*=\\s*\\{',
+        caseSensitive: false,
+      ).firstMatch(script);
+      if (match == null) continue;
+      final braceStart = script.indexOf('{', match.start);
+      final braceEnd = _findMatchingDelimiter(script, braceStart, '{', '}');
+      if (braceEnd == null) continue;
+      final rawObj = script.substring(braceStart, braceEnd + 1);
+      try {
+        final decoded = _decodeJsonLenient(rawObj);
+        if (decoded is Map) {
+          return const JsonEncoder.withIndent('  ').convert(decoded);
+        }
+      } catch (_) {
+        // JS object literals in QYSG sources can reference variables like `baseurl`.
+      }
+      return rawObj.trim();
+    }
+    return null;
+  }
+
+  static String? _extractBookProperty(String fnCode, List<String> keys) {
+    for (final key in keys) {
+      final escaped = RegExp.escape(key);
+      final pattern = RegExp(
+        '''(?:["']$escaped["']|\\b$escaped)\\s*:\\s*([^,\\r\\n}]+)''',
+      );
+      final match = pattern.firstMatch(fnCode);
+      if (match == null) continue;
+      final val = (match.group(1) ?? '').trim();
+      if (val.isNotEmpty && val != '""' && val != "''") {
+        return val;
+      }
+    }
+    return null;
+  }
+
+  static String? _extractFirstRegexGroup(String input, List<RegExp> patterns) {
+    for (final p in patterns) {
+      final m = p.firstMatch(input);
+      final value = (m?.group(1) ?? '').trim();
+      if (value.isNotEmpty) return value;
+    }
+    return null;
+  }
+
+  static String? _extractQysgLoginUi(String? loginFn) {
+    if (loginFn == null || loginFn.isEmpty) return null;
+    final startIdx = loginFn.indexOf('[');
+    if (startIdx < 0) return null;
+    final endIdx = _findMatchingDelimiter(loginFn, startIdx, '[', ']');
+    if (endIdx == null) return null;
+    final candidate = loginFn.substring(startIdx, endIdx + 1);
+    try {
+      final decoded = _decodeJsonLenient(candidate);
+      if (decoded is List && decoded.isNotEmpty) {
+        return jsonEncode(decoded);
+      }
+    } catch (_) {
+      // QYSG getloginurl() can contain JS arrays with dynamic expressions.
+    }
+    return null;
+  }
+
+  /// Extracts readable explore categories declared inside a QYSG HTML source
+  /// (covering `autobcb/qysg`, `autobcb/source-skills`, and `oevery/qysg`).
+  static List<String> extractQysgExplorePreview(String html) {
+    final bridgeIdx = html.indexOf('new FlutterJSBridge()');
+    final userScript = bridgeIdx >= 0 ? html.substring(bridgeIdx) : html;
+    final findsFn =
+        _extractJsFunction(userScript, const ['getfinds', 'getDiscoveryEntries']);
+    if (findsFn == null) return const <String>[];
+    final items = <String>[];
+    final seen = <String>{};
+    void addItem(String title, [String url = '']) {
+      final cleanTitle = title.trim();
+      final cleanUrl = url.trim();
+      if (cleanTitle.isEmpty) return;
+      final entry = cleanUrl.isEmpty ? cleanTitle : '$cleanTitle::$cleanUrl';
+      if (seen.add(entry)) items.add(entry);
+    }
+
+    for (final m in RegExp(
+      '''push\\s*\\(\\s*["']([^"']+)["']\\s*,\\s*["']([^"']*)["']''',
+    ).allMatches(findsFn)) {
+      addItem(m.group(1) ?? '', m.group(2) ?? '');
+    }
+    for (final m in RegExp(
+      '''["']?title["']?\\s*:\\s*["']([^"']+)["'][^}]*?["']?url["']?\\s*:\\s*["'`]([^"'`\\r\\n]*)["'`]''',
+      dotAll: true,
+    ).allMatches(findsFn)) {
+      addItem(m.group(1) ?? '', m.group(2) ?? '');
+    }
+    for (final m in RegExp(r'([^\r\n":]+)::([^\r\n"\\]+)').allMatches(findsFn)) {
+      addItem(m.group(1) ?? '', m.group(2) ?? '');
+    }
+    return items;
+  }
+
   static BookSource fromQysgHtml(
     String html, {
     String? sourceUrlHint,
     String? fallbackName,
     String? groupOverride,
   }) {
-    final titleMatch = RegExp(
-      r'<title[^>]*>([\s\S]*?)</title>',
-      caseSensitive: false,
-    ).firstMatch(html);
-    final parsedTitle = (titleMatch?.group(1) ?? '').trim();
+    final parsedTitle = _cleanHtmlText(
+      _extractFirstRegexGroup(html, <RegExp>[
+            RegExp(r'<title[^>]*>([\s\S]*?)</title>', caseSensitive: false),
+            RegExp(r'<header[^>]*>[\s\S]*?<h1[^>]*>([\s\S]*?)</h1>', caseSensitive: false),
+          ]) ??
+          '',
+    );
+
+    const scriptTailMarker = 'new FlutterJSBridge()';
+    final bridgeIdx = html.indexOf(scriptTailMarker);
+    final userScript = bridgeIdx >= 0 ? html.substring(bridgeIdx) : html;
+    final cleanUserScript = userScript
+        .replaceAll(RegExp(r'//[^\n]*'), '')
+        .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '');
+
+    final metaName = _extractFirstRegexGroup(userScript, <RegExp>[
+      RegExp(
+        '''id\\s*:\\s*["'][a-zA-Z0-9]+["'][\\s\\S]{0,200}?name\\s*:\\s*["']([^"']+)["']''',
+      ),
+      RegExp(
+        '''name\\s*:\\s*["']([^"']+)["'][\\s\\S]{0,200}?url\\s*:\\s*["']https?://[^"']+["']''',
+      ),
+    ]);
 
     String? filenameFallback;
     final trimmedHint = sourceUrlHint?.trim() ?? '';
@@ -709,19 +959,30 @@ class BookSource {
 
     final name = parsedTitle.isNotEmpty
         ? parsedTitle
-        : (fallbackName != null && fallbackName.trim().isNotEmpty
-            ? fallbackName.trim()
-            : (filenameFallback != null && filenameFallback.isNotEmpty
-                ? filenameFallback
-                : '轻悦时光书源'));
+        : (metaName != null && metaName.isNotEmpty
+            ? metaName
+            : (fallbackName != null && fallbackName.trim().isNotEmpty
+                ? fallbackName.trim()
+                : (filenameFallback != null && filenameFallback.isNotEmpty
+                    ? filenameFallback
+                    : '轻悦时光书源')));
 
-    final baseUrlMatch = RegExp(
-      r'''(?:var|let|const)\s+baseurl\s*=\s*["']([^"']+)["']''',
-      caseSensitive: false,
-    ).firstMatch(html);
-    final extractedBaseUrl = (baseUrlMatch?.group(1) ?? '').trim();
+    final extractedBaseUrl = _extractFirstRegexGroup(html, <RegExp>[
+          RegExp(
+            r'''(?:var|let|const)\s+(?:baseurl|baseUrl|siteUrl)\s*=\s*["'`]([^"'`\r\n]+)["'`]''',
+            caseSensitive: false,
+          ),
+          RegExp(
+            r'''(?:name|id)\s*:\s*["'][^"']+["'][\s\S]{0,260}?url\s*:\s*["'](https?://[^"']+)["']''',
+          ),
+          RegExp(
+            r'''url\s*:\s*["'](https?://[^"']+)["'][\s\S]{0,260}?(?:name|id)\s*:''',
+          ),
+        ]) ??
+        '';
     final cleanBaseUrl = extractedBaseUrl.isNotEmpty &&
-            !extractedBaseUrl.contains('{{')
+            !extractedBaseUrl.contains('{{') &&
+            !extractedBaseUrl.contains(r'${')
         ? extractedBaseUrl
         : null;
 
@@ -730,52 +991,251 @@ class BookSource {
             ? trimmedHint
             : 'qysg://${_stableSourceHash('$name|$html')}');
 
+    final parsedGroup = groupOverride ??
+        _extractFirstRegexGroup(userScript, <RegExp>[
+          RegExp(
+            r'''(?:group|bookSourceGroup)\s*:\s*["']([^"']+)["']''',
+          ),
+          RegExp(
+            r'''(?:var|let|const)\s+(?:group|bookSourceGroup)\s*=\s*["']([^"']+)["']''',
+          ),
+        ]) ??
+        '轻悦时光';
+
     final lowerName = name.toLowerCase();
     final BookSourceType detectedType;
     if (lowerName.contains('听书') ||
         lowerName.contains('有声') ||
         lowerName.contains('喜马拉雅') ||
+        lowerName.contains('fm') ||
+        lowerName.contains('电台') ||
+        lowerName.contains('音频') ||
+        lowerName.contains('评书') ||
         html.contains('getttsurl') ||
-        RegExp(r'''(?:var|let|const)\s+book\s*=\s*\{[\s\S]{0,400}?["']?type["']?\s*:\s*1\b''')
-            .hasMatch(html)) {
+        RegExp(
+          r'''(?:book\s*=\s*|return\s*)\{[\s\S]{0,600}?["']?type["']?\s*:\s*1\b''',
+        ).hasMatch(cleanUserScript)) {
       detectedType = BookSourceType.audio;
     } else if (lowerName.contains('漫画') ||
-        RegExp(r'''(?:var|let|const)\s+book\s*=\s*\{[\s\S]{0,400}?["']?type["']?\s*:\s*2\b''')
-            .hasMatch(html)) {
+        RegExp(
+          r'''(?:book\s*=\s*|return\s*)\{[\s\S]{0,600}?["']?type["']?\s*:\s*2\b''',
+        ).hasMatch(cleanUserScript)) {
       detectedType = BookSourceType.manga;
     } else if (lowerName.contains('视频') ||
-        RegExp(r'''(?:var|let|const)\s+book\s*=\s*\{[\s\S]{0,400}?["']?type["']?\s*:\s*4\b''')
-            .hasMatch(html)) {
+        lowerName.contains('影视') ||
+        lowerName.contains('短剧') ||
+        lowerName.contains('看番') ||
+        RegExp(r'''flutterBridge\.showvideoplay\s*\(''').hasMatch(cleanUserScript) ||
+        RegExp(
+          r'''(?:book\s*=\s*|return\s*)\{[\s\S]{0,600}?["']?type["']?\s*:\s*4\b''',
+        ).hasMatch(cleanUserScript)) {
       detectedType = BookSourceType.video;
     } else {
       detectedType = BookSourceType.text;
     }
 
-    final hasSearchFn = RegExp(
-      r'(?:async\s+)?function\s+search\s*\(',
+    final searchFn = _extractJsFunction(
+      userScript,
+      const <String>['search'],
+    );
+    final findsFn = _extractJsFunction(
+      userScript,
+      const <String>['getfinds', 'getDiscoveryEntries'],
+    );
+    final findFn = _extractJsFunction(
+      userScript,
+      const <String>['find', 'browse'],
+    );
+    final infoFn = _extractJsFunction(
+      userScript,
+      const <String>['info', 'getBook'],
+    );
+    final chapterFn = _extractJsFunction(
+      userScript,
+      const <String>['chapter', 'getChapters'],
+    );
+    final contentFn = _extractJsFunction(
+      userScript,
+      const <String>['content', 'getContent'],
+    );
+    final loginUrlFn = _extractJsFunction(
+      userScript,
+      const <String>['getloginurl', 'getLogin'],
+    );
+    final helpFn = _extractJsFunction(
+      userScript,
+      const <String>['gethelp', 'getHelp'],
+    );
+
+    final hasSearchFn = searchFn != null ||
+        RegExp(
+          r'(?:async\s+)?function\s+search\s*\(',
+          caseSensitive: false,
+        ).hasMatch(html);
+    final hasExploreFn = findsFn != null ||
+        findFn != null ||
+        RegExp(
+          r'(?:async\s+)?function\s+(?:getfinds|find)\s*\(',
+          caseSensitive: false,
+        ).hasMatch(html);
+    final hasLoginFn = loginUrlFn != null ||
+        RegExp(
+          r'(?:async\s+)?function\s+getloginurl\s*\(',
+          caseSensitive: false,
+        ).hasMatch(html);
+
+    final parsedHeader = _extractObjectLiteralAfter(
+      html,
+      const <String>['header', 'headers', 'mheader', 'baseHeaders'],
+    );
+    final authorByline = _cleanHtmlText(
+      _extractFirstRegexGroup(html, <RegExp>[
+            RegExp(r'<p[^>]*class=["'']byline["''][^>]*>([\s\S]*?)</p>'),
+            RegExp(r'''\bauthor\s*:\s*["']([^"']+)["']'''),
+          ]) ??
+          '',
+    );
+    final helpReturn = helpFn == null
+        ? ''
+        : (_extractFirstRegexGroup(helpFn, <RegExp>[
+              RegExp(r'''return\s+["'`]([\s\S]*?)["'`]\s*;'''),
+            ]) ??
+            '');
+    final explorePreview = extractQysgExplorePreview(html);
+    final commentParts = <String>[
+      if (authorByline.isNotEmpty) '作者: $authorByline',
+      if (helpReturn.isNotEmpty) helpReturn,
+      if (authorByline.isEmpty && helpReturn.isEmpty) '轻悦时光 WebView 书源',
+    ];
+
+    final scriptSrcs = RegExp(
+      r'''<script[^>]*\bsrc=["']([^"']+)["']''',
       caseSensitive: false,
-    ).hasMatch(html);
-    final hasExploreFn = RegExp(
-      r'(?:async\s+)?function\s+(?:getfinds|find)\s*\(',
-      caseSensitive: false,
-    ).hasMatch(html);
-    final hasLoginFn = RegExp(
-      r'(?:async\s+)?function\s+getloginurl\s*\(',
-      caseSensitive: false,
-    ).hasMatch(html);
+    )
+        .allMatches(html)
+        .map((m) => (m.group(1) ?? '').trim())
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+    final extractedLoginUi = _extractQysgLoginUi(loginUrlFn);
+
+    final ruleSearch = searchFn == null
+        ? null
+        : BookSearchRule(
+            bookList: searchFn,
+            name: _extractBookProperty(searchFn, const <String>['name', 'title']),
+            author: _extractBookProperty(searchFn, const <String>['author']),
+            kind: _extractBookProperty(searchFn, const <String>['kind']),
+            intro: _extractBookProperty(searchFn, const <String>['intro']),
+            lastChapter: _extractBookProperty(
+              searchFn,
+              const <String>['latestChapterTitle', 'lastChapter'],
+            ),
+            bookUrl: _extractBookProperty(searchFn, const <String>['bookUrl']),
+            coverUrl:
+                _extractBookProperty(searchFn, const <String>['coverUrl', 'img']),
+          );
+
+    final ruleExploreSource = findFn ?? findsFn;
+    final ruleExplore = ruleExploreSource == null && explorePreview.isEmpty
+        ? null
+        : BookSearchRule(
+            bookList: findFn ?? findsFn,
+            name: _extractBookProperty(
+              ruleExploreSource ?? '',
+              const <String>['name', 'title'],
+            ),
+            author: _extractBookProperty(
+              ruleExploreSource ?? '',
+              const <String>['author'],
+            ),
+            kind: explorePreview.isNotEmpty
+                ? explorePreview.join('\n')
+                : _extractBookProperty(
+                    ruleExploreSource ?? '',
+                    const <String>['kind'],
+                  ),
+            lastChapter: _extractBookProperty(
+              ruleExploreSource ?? '',
+              const <String>['latestChapterTitle', 'lastChapter'],
+            ),
+            bookUrl: _extractBookProperty(
+              ruleExploreSource ?? '',
+              const <String>['bookUrl'],
+            ),
+            coverUrl: _extractBookProperty(
+              ruleExploreSource ?? '',
+              const <String>['coverUrl', 'img'],
+            ),
+          );
+
+    final ruleBookInfo = infoFn == null
+        ? null
+        : BookInfoRule(
+            init: infoFn,
+            name: _extractBookProperty(infoFn, const <String>['name', 'title']),
+            author: _extractBookProperty(infoFn, const <String>['author']),
+            intro: _extractBookProperty(infoFn, const <String>['intro']),
+            kind: _extractBookProperty(infoFn, const <String>['kind']),
+            lastChapter: _extractBookProperty(
+              infoFn,
+              const <String>['latestChapterTitle', 'lastChapter'],
+            ),
+            coverUrl:
+                _extractBookProperty(infoFn, const <String>['coverUrl', 'img']),
+            tocUrl: _extractBookProperty(infoFn, const <String>['tocUrl']),
+          );
+
+    final ruleToc = chapterFn == null
+        ? null
+        : BookTocRule(
+            chapterList: chapterFn,
+            chapterName: _extractBookProperty(
+              chapterFn,
+              const <String>['name', 'title'],
+            ),
+            chapterUrl: _extractBookProperty(
+              chapterFn,
+              const <String>['chapterId', 'url'],
+            ),
+            isVolume: _extractBookProperty(
+              chapterFn,
+              const <String>['isVolume'],
+            ),
+          );
+
+    final ruleContent = contentFn == null
+        ? null
+        : BookContentRule(
+            content: contentFn,
+          );
+
+    final jsLibSummary = <String>[
+      if (scriptSrcs.isNotEmpty)
+        '// 外部依赖脚本:\n${scriptSrcs.map((s) => '// $s').join('\n')}',
+      if (findsFn != null && findFn != null) '// getfinds():\n$findsFn',
+      if (loginUrlFn != null) '// getloginurl():\n$loginUrlFn',
+    ].join('\n\n').trim();
 
     final initial = BookSource(
       url: resolvedUrl,
       name: name,
-      group: groupOverride ?? '轻悦时光',
+      group: parsedGroup.isEmpty ? '轻悦时光' : parsedGroup,
       type: detectedType,
       format: BookSourceFormat.qysg,
       qysgHtml: html,
       executionPolicy: SourceExecutionPolicy.preferLocalFallbackRemote,
-      comment: '轻悦时光 WebView 书源',
+      comment: commentParts.join('\n'),
       searchUrl: hasSearchFn ? 'qysg://search' : null,
       exploreUrl: hasExploreFn ? 'qysg://explore' : null,
+      header: parsedHeader,
+      jsLib: jsLibSummary.isEmpty ? null : jsLibSummary,
       loginUrl: hasLoginFn ? 'qysg://login' : null,
+      loginUi: extractedLoginUi,
+      ruleSearch: ruleSearch,
+      ruleExplore: ruleExplore,
+      ruleBookInfo: ruleBookInfo,
+      ruleToc: ruleToc,
+      ruleContent: ruleContent,
     );
     return initial.copyWith(rawJson: jsonEncode(initial.toLegadoJson()));
   }

@@ -1593,7 +1593,43 @@ class LocalRuleExecutor implements SourceExecutor {
       return _requireQysg().getContent(source, book, chapter);
     }
     final ruleContent = source.ruleContent;
-    if (ruleContent == null || ruleContent.content == null) {
+    final contentRule = ruleContent?.content?.trim() ?? '';
+    final sourceRegex = ruleContent?.sourceRegex?.trim() ?? '';
+    final webJs = ruleContent?.webJs?.trim() ?? '';
+    if (contentRule.isEmpty) {
+      if ((sourceRegex.isNotEmpty || webJs.isNotEmpty) &&
+          _webViewBridge != null) {
+        final request = await _buildRequest(chapter.url, source: source);
+        final fetched = await _webViewBridge.fetchWithHeadlessWebView(
+          url: request.url,
+          body: request.body?.toString(),
+          headers: request.headers,
+          js: webJs.isEmpty ? null : webJs,
+          sourceRegex: sourceRegex.isEmpty ? null : sourceRegex,
+          timeout: SourceRequestDeadline.limitTransportTimeout(request.timeout)!,
+        );
+        final candidate = (fetched.matchedResource ?? '').trim();
+        if (candidate.isNotEmpty) {
+          return candidate;
+        }
+        if (source.type == BookSourceType.audio ||
+            source.type == BookSourceType.video) {
+          final extracted = _extractMediaStreamContent(
+            fetched.html,
+            baseUrl: fetched.finalUrl.isNotEmpty ? fetched.finalUrl : request.url,
+          );
+          if (extracted.isNotEmpty) {
+            return extracted;
+          }
+        }
+      }
+      if (source.type == BookSourceType.audio ||
+          source.type == BookSourceType.video) {
+        final direct = chapter.url.trim();
+        if (direct.isNotEmpty) {
+          return direct;
+        }
+      }
       throw UnsupportedRuleException(
         'Source "${source.name}" has no ruleContent',
       );
@@ -1620,7 +1656,7 @@ class LocalRuleExecutor implements SourceExecutor {
     for (var pageIdx = 0; pageIdx < 25; pageIdx++) {
       final pageRaw = await _selectStringAsync(
         currentBody,
-        ruleContent.content,
+        contentRule,
         source: source,
         book: book,
         chapter: chapter,
@@ -1630,7 +1666,7 @@ class LocalRuleExecutor implements SourceExecutor {
         rawPages.add(pageRaw);
       }
 
-      final nextContentRule = ruleContent.nextContentUrl?.trim() ?? '';
+      final nextContentRule = ruleContent?.nextContentUrl?.trim() ?? '';
       // The final iteration parses, but never fetches an unused page.
       if (nextContentRule.isEmpty || pageIdx == 24) {
         break;
@@ -1672,13 +1708,115 @@ class LocalRuleExecutor implements SourceExecutor {
     if (source.type == BookSourceType.manga) {
       return _extractMangaImageUrls(combinedRaw, baseUrl: firstFinalUrl);
     }
+    if (source.type == BookSourceType.audio ||
+        source.type == BookSourceType.video) {
+      return _extractMediaStreamContent(combinedRaw, baseUrl: firstFinalUrl);
+    }
 
-    var cleaned = LegadoRuleAnalyzer.cleanContentHtml(combinedRaw);
-    final replaceRegex = ruleContent.replaceRegex;
+    final preservedImages = _preserveImgTagsAsTokens(
+      combinedRaw,
+      baseUrl: firstFinalUrl,
+    );
+    var cleaned = LegadoRuleAnalyzer.cleanContentHtml(preservedImages);
+    final replaceRegex = ruleContent?.replaceRegex;
     if (replaceRegex != null && replaceRegex.trim().isNotEmpty) {
       cleaned = _applyInlineReplaceRegex(cleaned, replaceRegex.trim());
     }
     return cleaned;
+  }
+
+  static final RegExp _imgTagPattern = RegExp(
+    r'<img\b([^>]*)/?>',
+    caseSensitive: false,
+  );
+
+  static String? _extractImgAttribute(String attrs) {
+    final optionAware = RegExp(
+      r'''(?:data-original|data-src|src)\s*=\s*(?:"([^"]*,\s*\{[\s\S]*?\})"|'([^']*,\s*\{[\s\S]*?\})'|"([^"]*)"|'([^']*)')''',
+      caseSensitive: false,
+    ).firstMatch(attrs);
+    if (optionAware == null) {
+      return null;
+    }
+    for (var g = 1; g <= 4; g++) {
+      final val = optionAware.group(g);
+      if (val != null && val.trim().isNotEmpty) {
+        return val.trim();
+      }
+    }
+    return null;
+  }
+
+  static String _resolveMediaUrlPreservingOptions(String baseUrl, String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final target = MediaStreamTarget.parse(trimmed);
+    if (target.url.isEmpty) return '';
+    final resolvedUrl = target.url.startsWith('data:')
+        ? target.url
+        : LegadoRuleAnalyzer.resolveUrl(baseUrl, target.url);
+    final commaIdx = trimmed.indexOf(',{');
+    if (commaIdx > 0) {
+      return '$resolvedUrl${trimmed.substring(commaIdx)}';
+    }
+    return resolvedUrl;
+  }
+
+  static String _preserveImgTagsAsTokens(
+    String rawHtml, {
+    required String baseUrl,
+  }) {
+    if (!rawHtml.contains('<img') && !rawHtml.contains('<IMG')) {
+      return rawHtml;
+    }
+    return rawHtml.replaceAllMapped(_imgTagPattern, (match) {
+      final rawSrc = _extractImgAttribute(match.group(1) ?? '');
+      if (rawSrc == null || rawSrc.startsWith('dp:')) {
+        return '';
+      }
+      final resolved = _resolveMediaUrlPreservingOptions(baseUrl, rawSrc);
+      if (resolved.isEmpty) {
+        return '';
+      }
+      return '\n[IMG:$resolved]\n';
+    });
+  }
+
+  static String _extractMediaStreamContent(
+    String raw, {
+    required String baseUrl,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return '';
+    }
+    final tagMatch = RegExp(
+      r'''<(?:video|audio|source|iframe)\b[^>]*src\s*=\s*(?:"([^"]*)"|'([^']*)')''',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (tagMatch != null) {
+      final src = (tagMatch.group(1) ?? tagMatch.group(2) ?? '').trim();
+      if (src.isNotEmpty) {
+        return _resolveMediaUrlPreservingOptions(baseUrl, src);
+      }
+    }
+    final playAttr = RegExp(
+      r'''data-play\s*=\s*(?:"([^"]+)"|'([^']+)')''',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (playAttr != null) {
+      final src = (playAttr.group(1) ?? playAttr.group(2) ?? '').trim();
+      if (src.isNotEmpty) {
+        return _resolveMediaUrlPreservingOptions(baseUrl, src);
+      }
+    }
+    final directHttp = RegExp(
+      r'https?://[^\s"\x27<>]+(?:,\s*\{[^\r\n<>]*\})?',
+    ).firstMatch(trimmed);
+    if (directHttp != null) {
+      return directHttp.group(0)!.trim();
+    }
+    return LegadoRuleAnalyzer.cleanContentHtml(trimmed);
   }
 
   static String _extractMangaImageUrls(
@@ -1686,15 +1824,31 @@ class LocalRuleExecutor implements SourceExecutor {
     required String baseUrl,
   }) {
     final urls = <String>[];
+    final seen = <String>{};
+    void addCandidate(String rawSrc) {
+      final resolved = _resolveMediaUrlPreservingOptions(baseUrl, rawSrc);
+      if (resolved.isNotEmpty && seen.add(resolved)) {
+        urls.add(resolved);
+      }
+    }
+
     if (rawHtmlOrUrls.contains('<img') || rawHtmlOrUrls.contains('<IMG')) {
-      final doc = html_parser.parse(rawHtmlOrUrls);
-      for (final img in doc.querySelectorAll('img')) {
-        final rawSrc = img.attributes['data-original'] ??
-            img.attributes['data-src'] ??
-            img.attributes['src'] ??
-            '';
-        if (rawSrc.trim().isNotEmpty) {
-          urls.add(LegadoRuleAnalyzer.resolveUrl(baseUrl, rawSrc.trim()));
+      for (final match in _imgTagPattern.allMatches(rawHtmlOrUrls)) {
+        final rawSrc = _extractImgAttribute(match.group(1) ?? '');
+        if (rawSrc != null && !rawSrc.startsWith('dp:')) {
+          addCandidate(rawSrc);
+        }
+      }
+      if (urls.isEmpty) {
+        final doc = html_parser.parse(rawHtmlOrUrls);
+        for (final img in doc.querySelectorAll('img')) {
+          final rawSrc = img.attributes['data-original'] ??
+              img.attributes['data-src'] ??
+              img.attributes['src'] ??
+              '';
+          if (rawSrc.trim().isNotEmpty) {
+            addCandidate(rawSrc.trim());
+          }
         }
       }
     }
@@ -1704,7 +1858,7 @@ class LocalRuleExecutor implements SourceExecutor {
     for (final line in LineSplitter.split(rawHtmlOrUrls)) {
       final trimmed = line.trim();
       if (trimmed.isNotEmpty) {
-        urls.add(LegadoRuleAnalyzer.resolveUrl(baseUrl, trimmed));
+        addCandidate(trimmed);
       }
     }
     return urls.join('\n');

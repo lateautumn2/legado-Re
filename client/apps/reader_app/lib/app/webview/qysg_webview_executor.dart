@@ -18,6 +18,7 @@ class _QysgSessionState {
   AntiBotChallengeException? lastChallenge;
   bool openedInteractiveBrowser = false;
   bool refreshExplore = false;
+  String? capturedVideoUrl;
   final List<String> toasts = <String>[];
 }
 
@@ -58,6 +59,7 @@ class _QysgCallResult {
     this.challenge,
     this.openedInteractiveBrowser = false,
     this.refreshExplore = false,
+    this.capturedVideoUrl,
     this.toasts = const <String>[],
   });
 
@@ -65,6 +67,7 @@ class _QysgCallResult {
   final AntiBotChallengeException? challenge;
   final bool openedInteractiveBrowser;
   final bool refreshExplore;
+  final String? capturedVideoUrl;
   final List<String> toasts;
 }
 
@@ -1013,6 +1016,16 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     register(handlerName: 'getdurChapterIndex', callback: (_) => 0);
     register(handlerName: 'voice', callback: (_) => '');
     register(
+      handlerName: 'showvideoplay',
+      callback: (List<dynamic> args) {
+        final url = args.isNotEmpty ? (args[0]?.toString().trim() ?? '') : '';
+        if (url.isNotEmpty) {
+          sessionState.capturedVideoUrl = url;
+        }
+        return true;
+      },
+    );
+    register(
       handlerName: 'back',
       callback: (_) {
         navigatorKey.currentState?.maybePop();
@@ -1109,6 +1122,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         session.state.lastChallenge = null;
         session.state.openedInteractiveBrowser = false;
         session.state.refreshExplore = false;
+        session.state.capturedVideoUrl = null;
         session.state.toasts.clear();
         session.state.findTransport = findTransport;
         try {
@@ -1133,6 +1147,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             challenge: session.state.lastChallenge,
             openedInteractiveBrowser: session.state.openedInteractiveBrowser,
             refreshExplore: session.state.refreshExplore,
+            capturedVideoUrl: session.state.capturedVideoUrl,
             toasts: List<String>.unmodifiable(session.state.toasts),
           );
         } on TimeoutException {
@@ -1308,11 +1323,15 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       'if (typeof content === "function") { return await content(url, bookUrl); } return "";',
       arguments: <String, dynamic>{'url': chapter.url, 'bookUrl': book.bookUrl},
     );
-    final text = QysgResultMapper.parseContent(
+    var text = QysgResultMapper.parseContent(
       call.value,
       source,
       baseUrl: chapter.url,
     );
+    if (text.trim().isEmpty &&
+        (call.capturedVideoUrl?.trim().isNotEmpty ?? false)) {
+      text = call.capturedVideoUrl!.trim();
+    }
     if (text.trim().isEmpty &&
         call.challenge != null &&
         !call.openedInteractiveBrowser) {

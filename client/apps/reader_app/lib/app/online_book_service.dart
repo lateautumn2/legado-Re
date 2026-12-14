@@ -1268,15 +1268,18 @@ class OnlineBookService {
     final seen = <String>{};
 
     void addUrl(String candidate) {
-      final clean = candidate.trim();
-      if (clean.isEmpty) {
+      final trimmed = candidate.trim();
+      if (trimmed.isEmpty) {
         return;
       }
-      if ((clean.startsWith('http://') ||
-              clean.startsWith('https://') ||
-              clean.startsWith('/')) &&
-          seen.add(clean)) {
-        urls.add(clean);
+      final parsed = MediaStreamTarget.parse(trimmed);
+      final url = parsed.url;
+      if ((url.startsWith('http://') ||
+              url.startsWith('https://') ||
+              url.startsWith('data:image/') ||
+              url.startsWith('/')) &&
+          seen.add(url)) {
+        urls.add(trimmed);
       }
     }
 
@@ -1284,13 +1287,24 @@ class OnlineBookService {
       addUrl(match.group(1) ?? '');
     }
     for (final match
-        in RegExp(r'''<img\b[^>]*src\s*=\s*["']([^"']+)["']''', caseSensitive: false)
-            .allMatches(raw)) {
-      addUrl(match.group(1) ?? '');
+        in RegExp(
+          r'''<img\b[^>]*src\s*=\s*(?:"([^"]*,\s*\{[\s\S]*?\})"|'([^']*,\s*\{[\s\S]*?\})'|"([^"]*)"|'([^']*)')''',
+          caseSensitive: false,
+        ).allMatches(raw)) {
+      addUrl(
+        match.group(1) ??
+            match.group(2) ??
+            match.group(3) ??
+            match.group(4) ??
+            '',
+      );
     }
     for (final line in LineSplitter.split(raw)) {
       final trimmed = line.trim();
-      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      final parsed = MediaStreamTarget.parse(trimmed);
+      if (parsed.url.startsWith('http://') ||
+          parsed.url.startsWith('https://') ||
+          parsed.url.startsWith('data:image/')) {
         addUrl(trimmed);
       }
     }
@@ -1299,7 +1313,8 @@ class OnlineBookService {
 
   Future<String?> loadMediaStreamUrl(Book book, BookChapter chapter) async {
     final direct = chapter.url.trim();
-    if (_looksLikeMediaUrl(direct)) {
+    final directParsed = MediaStreamTarget.parse(direct, stripFragment: true);
+    if (_looksLikeMediaUrl(directParsed.url)) {
       return direct;
     }
     final raw = await loadChapterContent(
@@ -1308,18 +1323,52 @@ class OnlineBookService {
       applyReplaceRules: false,
     );
     final srcMatch = RegExp(
-      r'''<(?:video|audio|source)\b[^>]*src\s*=\s*["']([^"']+)["']''',
+      r'''<(?:video|audio|source|iframe)\b[^>]*src\s*=\s*(?:"([^"]*)"|'([^']*)')''',
       caseSensitive: false,
     ).firstMatch(raw);
     if (srcMatch != null) {
-      final url = (srcMatch.group(1) ?? '').trim();
+      final url = (srcMatch.group(1) ?? srcMatch.group(2) ?? '').trim();
       if (url.isNotEmpty) {
         return url;
       }
     }
-    final httpMatch = RegExp(r'https?://[^\s"\x27<>]+').firstMatch(raw);
+    final playAttr = RegExp(
+      r'''data-play\s*=\s*(?:"([^"]+)"|'([^']+)')''',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (playAttr != null) {
+      final url = (playAttr.group(1) ?? playAttr.group(2) ?? '').trim();
+      if (url.isNotEmpty) {
+        return url;
+      }
+    }
+    final trimmedRaw = raw.trim();
+    if (trimmedRaw.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmedRaw);
+        if (decoded is Map) {
+          for (final key in const <String>['url', 'playUrl', 'src', 'audioUrl']) {
+            final v = decoded[key]?.toString().trim() ?? '';
+            if (v.startsWith('http://') || v.startsWith('https://')) {
+              return v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    final httpMatch = RegExp(
+      r'https?://[^\s"\x27<>]+(?:,\s*\{[^\r\n<>]*\})?',
+    ).firstMatch(raw);
     if (httpMatch != null) {
       return httpMatch.group(0)?.trim();
+    }
+    if (trimmedRaw.startsWith('/')) {
+      final base = chapter.url.startsWith('http')
+          ? chapter.url
+          : (book.bookUrl.startsWith('http') ? book.bookUrl : book.sourceUrl);
+      if (base.startsWith('http')) {
+        return LegadoRuleAnalyzer.resolveUrl(base, trimmedRaw);
+      }
     }
     return direct.isNotEmpty && direct.startsWith('http') ? direct : null;
   }

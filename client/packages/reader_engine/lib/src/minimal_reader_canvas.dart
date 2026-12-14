@@ -2195,24 +2195,37 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   }
 
   Widget _buildInlineImage(AppTokens tokens, String target) {
+    final parsed = MediaStreamTarget.parse(target);
+    final resolvedUrl = parsed.url;
+    final headers = parsed.headers.isEmpty ? null : parsed.headers;
+    final comicMode = widget.scrollParagraphs.isNotEmpty &&
+        widget.scrollParagraphs.every((p) => p.isHeading || p.isImageTag);
     Widget? imageWidget;
-    if (target.startsWith('http://') || target.startsWith('https://')) {
+    if (resolvedUrl.startsWith('http://') ||
+        resolvedUrl.startsWith('https://')) {
       imageWidget = Image.network(
-        target,
-        fit: BoxFit.contain,
-        height: 200,
+        resolvedUrl,
+        headers: headers,
+        fit: comicMode ? BoxFit.fitWidth : BoxFit.contain,
+        width: comicMode ? double.infinity : null,
+        height: comicMode ? null : 200,
         errorBuilder: (_, _, _) => _imageFallback(tokens, '网络图片加载失败'),
       );
-    } else if (!target.startsWith('epub://')) {
-      final file = File(target);
+    } else if (!resolvedUrl.startsWith('epub://')) {
+      final file = File(resolvedUrl);
       if (file.existsSync()) {
         imageWidget = Image.file(
           file,
-          fit: BoxFit.contain,
-          height: 200,
+          fit: comicMode ? BoxFit.fitWidth : BoxFit.contain,
+          width: comicMode ? double.infinity : null,
+          height: comicMode ? null : 200,
           errorBuilder: (_, _, _) => _imageFallback(tokens, '本地插图解码失败'),
         );
       }
+    }
+
+    if (comicMode && imageWidget != null) {
+      return SizedBox(width: double.infinity, child: imageWidget);
     }
 
     return Center(
@@ -2228,7 +2241,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
               width: tokens.hairlineWidth,
             ),
           ),
-          child: imageWidget ?? _imageFallback(tokens, '插图 ($target)'),
+          child: imageWidget ?? _imageFallback(tokens, '插图 ($resolvedUrl)'),
         ),
       ),
     );

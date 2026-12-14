@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
+import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ class VideoPlayerScreen extends StatefulWidget {
     this.onChapterChanged,
     this.inBookshelf = true,
     this.onToggleShelf,
+    this.onVerifyChallenge,
   });
 
   final Book book;
@@ -27,6 +29,12 @@ class VideoPlayerScreen extends StatefulWidget {
   final ValueChanged<int>? onChapterChanged;
   final bool inBookshelf;
   final VoidCallback? onToggleShelf;
+  final Future<bool> Function(
+    String url,
+    String title,
+    Map<String, String> headers,
+  )?
+  onVerifyChallenge;
 
   @override
   State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
@@ -40,12 +48,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   VideoPlayerController? _controller;
 
   late int _chapterIndex;
+  int _loadGeneration = 0;
   bool _loadingStream = false;
   bool _showControls = true;
   bool _fullscreen = false;
   double _playbackSpeed = 1.0;
   String? _streamUrl;
   String? _errorMessage;
+  AntiBotChallengeException? _pendingChallenge;
 
   @override
   void initState() {
@@ -55,12 +65,19 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         ? 0
         : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
     if (widget.chapters.isNotEmpty) {
-      unawaited(_loadEpisode(_chapterIndex, autoPlay: true));
+      unawaited(
+        _loadEpisode(
+          _chapterIndex,
+          autoPlay: true,
+          notifyChapterChange: false,
+        ),
+      );
     }
   }
 
   @override
   void dispose() {
+    _loadGeneration++;
     if (_fullscreen) {
       unawaited(
         SystemChrome.setPreferredOrientations(<DeviceOrientation>[
@@ -86,15 +103,28 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   void _onControllerTick() {
-    if (mounted) {
-      setState(() {});
+    final controller = _controller;
+    if (!mounted || controller == null) {
+      return;
     }
+    if (controller.value.hasError && _errorMessage == null) {
+      setState(() {
+        _errorMessage = '视频播放错误: ${controller.value.errorDescription ?? '无法解码流'}';
+      });
+      return;
+    }
+    setState(() {});
   }
 
-  Future<void> _loadEpisode(int index, {required bool autoPlay}) async {
+  Future<void> _loadEpisode(
+    int index, {
+    required bool autoPlay,
+    bool notifyChapterChange = true,
+  }) async {
     if (widget.chapters.isEmpty) {
       return;
     }
+    final generation = ++_loadGeneration;
     final safeIdx = index.clamp(0, widget.chapters.length - 1);
     final chapter = widget.chapters[safeIdx];
     _disposeController();
@@ -102,9 +132,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       _chapterIndex = safeIdx;
       _loadingStream = true;
       _errorMessage = null;
+      _pendingChallenge = null;
       _streamUrl = null;
     });
-    widget.onChapterChanged?.call(safeIdx);
+
+    if (notifyChapterChange) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.onChapterChanged?.call(safeIdx);
+        }
+      });
+    }
 
     try {
       String? url;
@@ -113,10 +151,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       } else if (chapter.url.trim().isNotEmpty) {
         url = chapter.url.trim();
       }
-      if (!mounted) {
+      if (!mounted || generation != _loadGeneration) {
         return;
       }
-      if (url == null || url.trim().isEmpty) {
+      final target = url == null
+          ? null
+          : MediaStreamTarget.parse(
+              url,
+              baseHeaders: widget.httpHeaders,
+              stripFragment: true,
+            );
+      if (target == null || target.url.isEmpty) {
         setState(() {
           _loadingStream = false;
           _errorMessage = '未能解析出本集视频播放地址';
@@ -124,15 +169,26 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         return;
       }
 
-      final cleanedUrl = url.trim();
+      final uri = Uri.tryParse(target.url);
+      if (uri == null || !uri.hasScheme) {
+        setState(() {
+          _loadingStream = false;
+          _errorMessage = '无效的视频播放地址: ${target.url}';
+        });
+        return;
+      }
+
       final controller = VideoPlayerController.networkUrl(
-        Uri.parse(cleanedUrl),
-        httpHeaders: widget.httpHeaders,
+        uri,
+        httpHeaders: target.headers,
+        formatHint: target.isHls ? VideoFormat.hls : null,
       );
       _controller = controller;
-      _streamUrl = cleanedUrl;
+      _streamUrl = target.url;
       await controller.initialize();
-      if (!mounted || _controller != controller) {
+      if (!mounted ||
+          generation != _loadGeneration ||
+          !identical(_controller, controller)) {
         await controller.dispose();
         return;
       }
@@ -142,20 +198,45 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         await controller.play();
       }
       setState(() => _loadingStream = false);
+    } on AntiBotChallengeException catch (error) {
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _loadingStream = false;
+          _pendingChallenge = error;
+          _errorMessage = error.message;
+        });
+      }
     } on MissingPluginException {
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
           _errorMessage = '当前运行环境不支持系统视频播放插件';
         });
       }
     } catch (error) {
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
           _errorMessage = '视频加载失败: $error';
         });
       }
+    }
+  }
+
+  Future<void> _verifyAndRetry() async {
+    final challenge = _pendingChallenge;
+    final verifier = widget.onVerifyChallenge;
+    if (challenge == null || verifier == null) {
+      await _loadEpisode(_chapterIndex, autoPlay: true, notifyChapterChange: false);
+      return;
+    }
+    final ok = await verifier(
+      challenge.challengeUrl,
+      '${widget.book.title} - 人机验证',
+      challenge.headers,
+    );
+    if (ok && mounted) {
+      await _loadEpisode(_chapterIndex, autoPlay: true, notifyChapterChange: false);
     }
   }
 
@@ -231,57 +312,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         child: Stack(
           alignment: Alignment.center,
           children: <Widget>[
-            if (initialized)
+            if (initialized && !controller.value.hasError)
               Center(
                 child: AspectRatio(
                   aspectRatio: controller.value.aspectRatio > 0
                       ? controller.value.aspectRatio
                       : 16 / 9,
                   child: VideoPlayer(controller),
-                ),
-              )
-            else if (_loadingStream)
-              const Positioned.fill(
-                child: CenteredLoading(
-                  color: Colors.white,
-                  semanticLabel: '正在加载视频',
-                ),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(
-                      Icons.play_circle_outline_rounded,
-                      size: 40,
-                      color: Colors.white54,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _errorMessage ??
-                          (widget.chapters.isEmpty
-                              ? '暂无视频剧集'
-                              : '点击播放或选择下方剧集'),
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                    if (_errorMessage != null && widget.chapters.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: MinimalPill(
-                          label: '重试加载',
-                          selected: true,
-                          onTap: () => unawaited(
-                            _loadEpisode(_chapterIndex, autoPlay: true),
-                          ),
-                        ),
-                      ),
-                  ],
                 ),
               ),
             if (_showControls)
@@ -336,7 +373,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                           ],
                         ),
                       ),
-                      if (initialized)
+                      if (initialized && !controller.value.hasError)
                         IconButton(
                           onPressed: () => unawaited(_togglePlayPause()),
                           icon: Icon(
@@ -429,6 +466,56 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                   ),
                 ),
               ),
+            if ((!initialized || controller.value.hasError) && _loadingStream)
+              const Positioned.fill(
+                child: IgnorePointer(
+                  child: CenteredLoading(
+                    color: Colors.white,
+                    semanticLabel: '正在加载视频',
+                  ),
+                ),
+              )
+            else if (!initialized || controller.value.hasError)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 40,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(
+                      Icons.play_circle_outline_rounded,
+                      size: 40,
+                      color: Colors.white54,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _errorMessage ??
+                          (widget.chapters.isEmpty
+                              ? '暂无视频剧集'
+                              : '点击播放或选择下方剧集'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    if (_errorMessage != null && widget.chapters.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: MinimalPill(
+                          label: _pendingChallenge != null &&
+                                  widget.onVerifyChallenge != null
+                              ? '去验证'
+                              : '重试加载',
+                          selected: true,
+                          onTap: () => unawaited(_verifyAndRetry()),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
@@ -464,18 +551,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 padding: const EdgeInsets.all(14),
                 child: Column(
                   children: <Widget>[
-                    TabBar(
+                    CapsuleMaterialTabBar(
                       controller: _tabController,
-                      labelColor: tokens.accent,
-                      unselectedLabelColor: tokens.inkSecondary,
-                      indicatorColor: tokens.accent,
-                      tabs: const <Tab>[
-                        Tab(text: '简介'),
-                        Tab(text: '目录'),
-                        Tab(text: '信息'),
-                      ],
+                      labels: const <String>['简介', '目录', '信息'],
                     ),
-                    const HairlineDivider(),
+                    const SizedBox(height: 8),
                     Expanded(
                       child: TabBarView(
                         controller: _tabController,

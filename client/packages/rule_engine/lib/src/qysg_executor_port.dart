@@ -575,25 +575,61 @@ class QysgResultMapper {
         ? baseUrl
         : QysgBridgeHelpers.normalizeQysgUrl(source.url);
 
-    // Preserve real <img> elements as [IMG:url] while stripping QYSG inline comment badges (dp:N).
+    if (source.type == BookSourceType.audio ||
+        source.type == BookSourceType.video) {
+      final mediaTag = RegExp(
+        r'''<(?:video|audio|source|iframe)\b[^>]*src\s*=\s*(?:"([^"]*)"|'([^']*)')''',
+        caseSensitive: false,
+      ).firstMatch(rawText);
+      if (mediaTag != null) {
+        final rawSrc = (mediaTag.group(1) ?? mediaTag.group(2) ?? '').trim();
+        if (rawSrc.isNotEmpty) {
+          final target = MediaStreamTarget.parse(rawSrc);
+          final resolved = target.url.startsWith('data:')
+              ? target.url
+              : LegadoRuleAnalyzer.resolveUrl(resolveBase, target.url);
+          final commaIdx = rawSrc.indexOf(',{');
+          return commaIdx > 0 ? '$resolved${rawSrc.substring(commaIdx)}' : resolved;
+        }
+      }
+      final directHttp = RegExp(
+        r'https?://[^\s"\x27<>]+(?:,\s*\{[^\r\n<>]*\})?',
+      ).firstMatch(rawText);
+      if (directHttp != null) {
+        return directHttp.group(0)!.trim();
+      }
+    }
+
+    // Preserve real <img> elements (including optional ,{"headers":{...}} suffixes)
+    // while stripping QYSG inline comment badges (dp:N).
     final replacedImgs = rawText.replaceAllMapped(
       RegExp(
-        r'''<img\b[^>]*src\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*/?>''',
+        r'''<img\b[^>]*src\s*=\s*(?:"([^"]*,\s*\{[\s\S]*?\})"|'([^']*,\s*\{[\s\S]*?\})'|"([^"]*)"|'([^']*)')[^>]*/?>''',
         caseSensitive: false,
       ),
       (match) {
-        final rawSrc = (match.group(1) ?? match.group(2) ?? '').trim();
+        final rawSrc = (match.group(1) ??
+                match.group(2) ??
+                match.group(3) ??
+                match.group(4) ??
+                '')
+            .trim();
         if (rawSrc.isEmpty || rawSrc.startsWith('dp:')) {
           return '';
         }
-        final cleanSrc = QysgBridgeHelpers.stripQysgUrlOptions(rawSrc);
-        if (cleanSrc.isEmpty) {
+        final target = MediaStreamTarget.parse(rawSrc);
+        if (target.url.isEmpty) {
           return '';
         }
-        final resolved = cleanSrc.startsWith('data:')
-            ? cleanSrc
-            : LegadoRuleAnalyzer.resolveUrl(resolveBase, cleanSrc);
-        return '\n[IMG:$resolved]\n';
+        final resolved = target.url.startsWith('data:')
+            ? target.url
+            : LegadoRuleAnalyzer.resolveUrl(resolveBase, target.url);
+        final commaIdx = rawSrc.indexOf(',{');
+        final preserved =
+            source.type == BookSourceType.manga && commaIdx > 0
+                ? '$resolved${rawSrc.substring(commaIdx)}'
+                : resolved;
+        return '\n[IMG:$preserved]\n';
       },
     );
 

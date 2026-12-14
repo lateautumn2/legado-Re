@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:core_domain/core_domain.dart';
+import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +16,7 @@ class MangaReaderScreen extends StatefulWidget {
     this.loadChapterImages,
     this.imageHeaders = const <String, String>{},
     this.onChapterChanged,
+    this.onVerifyChallenge,
   });
 
   final Book book;
@@ -22,6 +25,12 @@ class MangaReaderScreen extends StatefulWidget {
   final Future<List<String>> Function(BookChapter chapter)? loadChapterImages;
   final Map<String, String> imageHeaders;
   final ValueChanged<int>? onChapterChanged;
+  final Future<bool> Function(
+    String url,
+    String title,
+    Map<String, String> headers,
+  )?
+  onVerifyChallenge;
 
   @override
   State<MangaReaderScreen> createState() => _MangaReaderScreenState();
@@ -35,8 +44,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
   bool _webtoonMode = true;
   bool _loading = false;
   String? _errorMessage;
+  AntiBotChallengeException? _pendingChallenge;
 
   late int _chapterIndex;
+  int _loadGeneration = 0;
   int _currentPageIndex = 0;
   List<String> _imageUrls = const <String>[];
   int _reloadSalt = 0;
@@ -47,11 +58,12 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
     _chapterIndex = widget.chapters.isEmpty
         ? 0
         : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
-    unawaited(_loadChapter(_chapterIndex));
+    unawaited(_loadChapter(_chapterIndex, notifyChapterChange: false));
   }
 
   @override
   void dispose() {
+    _loadGeneration++;
     _pageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -69,9 +81,12 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       if (trimmed.startsWith('[IMG:') && trimmed.endsWith(']')) {
         candidate = trimmed.substring(5, trimmed.length - 1).trim();
       }
-      if ((candidate.startsWith('http://') ||
-              candidate.startsWith('https://') ||
-              File(candidate).existsSync()) &&
+      final parsed = MediaStreamTarget.parse(candidate);
+      final cleanUrl = parsed.url;
+      if ((cleanUrl.startsWith('http://') ||
+              cleanUrl.startsWith('https://') ||
+              cleanUrl.startsWith('data:image/') ||
+              File(cleanUrl).existsSync()) &&
           seen.add(candidate)) {
         urls.add(candidate);
       }
@@ -79,16 +94,21 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
     return urls;
   }
 
-  Future<void> _loadChapter(int index) async {
+  Future<void> _loadChapter(
+    int index, {
+    bool notifyChapterChange = true,
+  }) async {
     if (widget.chapters.isEmpty) {
       setState(() {
         _loading = false;
         _imageUrls = const <String>[];
         _errorMessage = '当前漫画暂无可用章节';
+        _pendingChallenge = null;
       });
       return;
     }
 
+    final generation = ++_loadGeneration;
     final safeIdx = index.clamp(0, widget.chapters.length - 1);
     final chapter = widget.chapters[safeIdx];
     setState(() {
@@ -96,8 +116,16 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       _currentPageIndex = 0;
       _loading = true;
       _errorMessage = null;
+      _pendingChallenge = null;
     });
-    widget.onChapterChanged?.call(safeIdx);
+
+    if (notifyChapterChange) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.onChapterChanged?.call(safeIdx);
+        }
+      });
+    }
 
     try {
       var images = <String>[];
@@ -106,7 +134,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       } else if (chapter.content != null && chapter.content!.trim().isNotEmpty) {
         images = _extractUrlsFromText(chapter.content!);
       }
-      if (!mounted) {
+      if (!mounted || generation != _loadGeneration) {
         return;
       }
       setState(() {
@@ -122,8 +150,18 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       if (_pageController.hasClients) {
         _pageController.jumpToPage(0);
       }
+    } on AntiBotChallengeException catch (error) {
+      if (!mounted || generation != _loadGeneration) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _imageUrls = const <String>[];
+        _pendingChallenge = error;
+        _errorMessage = error.message;
+      });
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || generation != _loadGeneration) {
         return;
       }
       setState(() {
@@ -131,6 +169,23 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
         _imageUrls = const <String>[];
         _errorMessage = '漫画章节加载失败: $error';
       });
+    }
+  }
+
+  Future<void> _verifyAndRetry() async {
+    final challenge = _pendingChallenge;
+    final verifier = widget.onVerifyChallenge;
+    if (challenge == null || verifier == null) {
+      await _loadChapter(_chapterIndex, notifyChapterChange: false);
+      return;
+    }
+    final ok = await verifier(
+      challenge.challengeUrl,
+      '${widget.book.title} - 人机验证',
+      challenge.headers,
+    );
+    if (ok && mounted) {
+      await _loadChapter(_chapterIndex, notifyChapterChange: false);
     }
   }
 
@@ -198,8 +253,13 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
   }
 
   Widget _buildImageItem(AppTokens tokens, String source, int index) {
-    final headers = widget.imageHeaders.isEmpty ? null : widget.imageHeaders;
-    final key = ValueKey<String>('$source#$_reloadSalt');
+    final target = MediaStreamTarget.parse(
+      source,
+      baseHeaders: widget.imageHeaders,
+    );
+    final url = target.url;
+    final headers = target.headers.isEmpty ? null : target.headers;
+    final key = ValueKey<String>('$url#$_reloadSalt');
 
     Widget buildErrorCard(String reason) {
       return Padding(
@@ -229,9 +289,29 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       );
     }
 
-    if (source.startsWith('http://') || source.startsWith('https://')) {
+    if (url.startsWith('data:image/')) {
+      final commaIdx = url.indexOf(',');
+      if (commaIdx > 0) {
+        try {
+          final bytes = base64Decode(
+            base64.normalize(url.substring(commaIdx + 1).trim()),
+          );
+          return Image.memory(
+            bytes,
+            key: key,
+            fit: _webtoonMode ? BoxFit.fitWidth : BoxFit.contain,
+            width: _webtoonMode ? double.infinity : null,
+            errorBuilder: (_, error, _) => buildErrorCard('$error'),
+          );
+        } catch (error) {
+          return buildErrorCard('$error');
+        }
+      }
+    }
+
+    if (url.startsWith('http://') || url.startsWith('https://')) {
       return Image.network(
-        source,
+        url,
         key: key,
         headers: headers,
         fit: _webtoonMode ? BoxFit.fitWidth : BoxFit.contain,
@@ -265,7 +345,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       );
     }
 
-    final file = File(source);
+    final file = File(url);
     if (file.existsSync()) {
       return Image.file(
         file,
@@ -344,10 +424,12 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: <Widget>[
                                     MinimalPill(
-                                      label: '重试',
+                                      label: _pendingChallenge != null &&
+                                              widget.onVerifyChallenge != null
+                                          ? '去验证'
+                                          : '重试',
                                       selected: true,
-                                      onTap: () =>
-                                          unawaited(_loadChapter(_chapterIndex)),
+                                      onTap: () => unawaited(_verifyAndRetry()),
                                     ),
                                     const SizedBox(width: 8),
                                     MinimalPill(

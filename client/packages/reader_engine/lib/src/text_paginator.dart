@@ -20,6 +20,13 @@ class TextPaginator implements PageLayoutEngine {
       chapterTitle: '',
       content: content,
     );
+    return buildNormalizedBodyTextFromParagraphs(paragraphs);
+  }
+
+  /// Builds normalized body string from pre-parsed [paragraphs].
+  static String buildNormalizedBodyTextFromParagraphs(
+    List<TextPageParagraph> paragraphs,
+  ) {
     final buffer = StringBuffer();
     var first = true;
     for (final p in paragraphs) {
@@ -178,6 +185,7 @@ class TextPaginator implements PageLayoutEngine {
     required String content,
     required LayoutViewport viewport,
     int chapterIndex = 0,
+    List<TextPageParagraph>? prebuiltParagraphs,
   }) {
     final settings = viewport.settings;
     final horizontalTotal = settings.horizontalPadding * 2;
@@ -203,14 +211,16 @@ class TextPaginator implements PageLayoutEngine {
       height: settings.lineHeight,
     );
 
-    final sourceParagraphs = buildChapterParagraphs(
-      chapterTitle: chapterTitle,
-      content: content,
-    );
+    final sourceParagraphs = prebuiltParagraphs ??
+        buildChapterParagraphs(
+          chapterTitle: chapterTitle,
+          content: content,
+        );
 
     final rawPages = <List<TextPageParagraph>>[];
     var currentPage = <TextPageParagraph>[];
     var remainingHeight = columnHeight;
+    final painter = TextPainter(textDirection: TextDirection.ltr);
 
     void flushPage() {
       if (currentPage.isNotEmpty) {
@@ -251,15 +261,13 @@ class TextPaginator implements PageLayoutEngine {
         continue;
       }
 
+      painter.textAlign = textAlign;
       while (remainingText.isNotEmpty) {
-        final painter = TextPainter(
-          text: TextSpan(text: remainingText, style: style),
-          textAlign: textAlign,
-          textDirection: TextDirection.ltr,
-        )..layout(
-            minWidth: source.isHeading ? columnWidth : 0.0,
-            maxWidth: columnWidth,
-          );
+        painter.text = TextSpan(text: remainingText, style: style);
+        painter.layout(
+          minWidth: source.isHeading ? columnWidth : 0.0,
+          maxWidth: columnWidth,
+        );
 
         if (painter.height <= remainingHeight) {
           final sliceStart = cursorOffset >= 0 ? cursorOffset : -1;
