@@ -64,9 +64,13 @@ class _LibraryReadingSettingsScreenState
   void _update(LibraryReadingSettings reading) =>
       widget.onChanged(widget.settings.copyWith(libraryReading: reading));
 
+  void _updateTts(TtsSettings tts) =>
+      widget.onChanged(widget.settings.copyWith(tts: tts));
+
   @override
   Widget build(BuildContext context) {
     final reading = widget.settings.libraryReading;
+    final tts = widget.settings.tts;
     return Scaffold(
       backgroundColor: context.tokens.canvasBg,
       appBar: AppBar(title: const Text('阅读设置')),
@@ -173,6 +177,72 @@ class _LibraryReadingSettingsScreenState
                     ),
                   ),
                 ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          FloatingCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const MinimalSectionHeader(
+                  title: 'TTS 设置',
+                  subtitle: '控制朗读预缓存与音频后台播放行为',
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.cached_rounded,
+                  title: '朗读缓存',
+                  subtitle: '提前缓存后续 ${tts.cacheSegments} 段（默认 15 段）',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MinimalPill(
+                        label: '-1',
+                        onTap: tts.cacheSegments > 0
+                            ? () => _updateTts(
+                                tts.copyWith(
+                                  cacheSegments: tts.cacheSegments - 1,
+                                ),
+                              )
+                            : null,
+                      ),
+                      const SizedBox(width: 6),
+                      MinimalPill(
+                        label: '+1',
+                        onTap: tts.cacheSegments < 50
+                            ? () => _updateTts(
+                                tts.copyWith(
+                                  cacheSegments: tts.cacheSegments + 1,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.headphones_rounded,
+                  title: '后台播放',
+                  subtitle: '切至后台或息屏后继续朗读',
+                  trailing: Switch.adaptive(
+                    value: tts.backgroundPlay,
+                    onChanged: (value) =>
+                        _updateTts(tts.copyWith(backgroundPlay: value)),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.graphic_eq_rounded,
+                  title: '同时播放',
+                  subtitle: '不抢占其他应用音频焦点，可与背景声音同时播放',
+                  trailing: Switch.adaptive(
+                    value: tts.allowSimultaneousPlay,
+                    onChanged: (value) =>
+                        _updateTts(tts.copyWith(allowSimultaneousPlay: value)),
+                  ),
+                ),
               ],
             ),
           ),

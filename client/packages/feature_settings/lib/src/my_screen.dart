@@ -12,6 +12,7 @@ class MyScreen extends StatelessWidget {
     required this.onOpenReadingSettings,
     required this.onOpenSourceSettings,
     required this.onOpenAiSettings,
+    this.onOpenTtsSettings,
     required this.onOpenBackupRestore,
     required this.onOpenCacheManage,
     required this.onOpenBookmarks,
@@ -26,6 +27,7 @@ class MyScreen extends StatelessWidget {
   final VoidCallback onOpenReadingSettings;
   final VoidCallback onOpenSourceSettings;
   final VoidCallback onOpenAiSettings;
+  final VoidCallback? onOpenTtsSettings;
   final VoidCallback onOpenBackupRestore;
   final VoidCallback onOpenCacheManage;
   final VoidCallback onOpenBookmarks;
@@ -69,6 +71,13 @@ class MyScreen extends StatelessWidget {
         icon: Icons.auto_awesome_outlined,
         onTap: onOpenAiSettings,
       ),
+      if (onOpenTtsSettings != null)
+        _MyEntry(
+          group: '外观与 AI',
+          title: 'TTS 管理',
+          icon: Icons.record_voice_over_outlined,
+          onTap: onOpenTtsSettings!,
+        ),
       _MyEntry(
         group: '同步与存储',
         title: '备份与恢复',

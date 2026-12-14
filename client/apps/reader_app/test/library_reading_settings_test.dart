@@ -128,9 +128,41 @@ void main() {
     await tester.tap(purificationSwitch);
     await tester.pumpAndSettle();
 
+    await tester.drag(find.byType(ListView).first, const Offset(0, 320));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('书架排序'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('书架排序'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('书名升序'));
+    await tester.pumpAndSettle();
+
+    final ttsCacheIncrease = find.descendant(
+      of: find.widgetWithText(MinimalSettingRow, '朗读缓存'),
+      matching: find.text('+1'),
+    );
+    await tester.ensureVisible(ttsCacheIncrease);
+    expect(find.text('提前缓存后续 15 段（默认 15 段）'), findsOneWidget);
+    await tester.tap(ttsCacheIncrease);
+    await tester.pumpAndSettle();
+    expect(find.text('提前缓存后续 16 段（默认 15 段）'), findsOneWidget);
+
+    final backgroundPlaySwitch = find.descendant(
+      of: find.widgetWithText(MinimalSettingRow, '后台播放'),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(backgroundPlaySwitch);
+    expect(tester.widget<Switch>(backgroundPlaySwitch).value, isTrue);
+    await tester.tap(backgroundPlaySwitch);
+    await tester.pumpAndSettle();
+
+    final mixPlaySwitch = find.descendant(
+      of: find.widgetWithText(MinimalSettingRow, '同时播放'),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(mixPlaySwitch);
+    expect(tester.widget<Switch>(mixPlaySwitch).value, isFalse);
+    await tester.tap(mixPlaySwitch);
     await tester.pumpAndSettle();
 
     final videoSwitch = find.descendant(
@@ -148,6 +180,9 @@ void main() {
       BookshelfSort.titleAsc,
     );
     expect(container.read(appSettingsProvider).enableReplaceRules, isTrue);
+    expect(container.read(appSettingsProvider).tts.cacheSegments, 16);
+    expect(container.read(appSettingsProvider).tts.backgroundPlay, isFalse);
+    expect(container.read(appSettingsProvider).tts.allowSimultaneousPlay, isTrue);
     expect(container.read(booksProvider), hasLength(2));
 
     await tester.binding.handlePopRoute();

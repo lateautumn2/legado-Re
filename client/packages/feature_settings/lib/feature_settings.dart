@@ -10,4 +10,5 @@ export 'src/replace_rule_manage_screen.dart';
 export 'src/settings_screen.dart';
 export 'src/source_settings_screen.dart';
 export 'src/sub_config_screens.dart';
+export 'src/tts_manage_screen.dart';
 export 'src/txt_toc_rules_screen.dart';

@@ -11,11 +11,13 @@ dependencies:
   audioplayers: ^6.1.0
   core_domain: ^0.1.0
   core_network: ^0.1.0
+  crypto: ^3.0.8
   design_system: ^0.1.0
   flutter:
     sdk: flutter
   flutter_tts: ^4.2.5
   material_ui: ^1.1.0
+  video_player: ^2.10.0
 
 dev_dependencies:
   flutter_test:

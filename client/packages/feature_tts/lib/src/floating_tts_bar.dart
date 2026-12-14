@@ -27,10 +27,16 @@ class FloatingTtsBar extends StatefulWidget {
     this.chapterText = '',
     this.initialStartText,
     this.initialCharOffset,
+    this.initialRate = 1.0,
+    this.onRateChanged,
+    this.onOpenTtsSettings,
     this.onPlayingChanged,
     this.engine,
     this.engineKind = TtsEngineKind.systemTts,
     this.onChapterFinished,
+    this.cacheSegments = 15,
+    this.backgroundPlay = true,
+    this.allowSimultaneousPlay = false,
   });
 
   final String bookTitle;
@@ -39,16 +45,23 @@ class FloatingTtsBar extends StatefulWidget {
   final String chapterText;
   final String? initialStartText;
   final int? initialCharOffset;
+  final double initialRate;
+  final ValueChanged<double>? onRateChanged;
+  final VoidCallback? onOpenTtsSettings;
   final ValueChanged<bool>? onPlayingChanged;
   final TtsEnginePort? engine;
   final TtsEngineKind engineKind;
   final VoidCallback? onChapterFinished;
+  final int cacheSegments;
+  final bool backgroundPlay;
+  final bool allowSimultaneousPlay;
 
   @override
   State<FloatingTtsBar> createState() => _FloatingTtsBarState();
 }
 
-class _FloatingTtsBarState extends State<FloatingTtsBar> {
+class _FloatingTtsBarState extends State<FloatingTtsBar>
+    with WidgetsBindingObserver {
   static const List<double> _rates = <double>[0.8, 1.0, 1.2, 1.5, 1.8, 2.0];
 
   TtsEnginePort? _ownedEngine;
@@ -56,11 +69,15 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
   List<_TtsSegment> _segments = const <_TtsSegment>[];
   int _segmentIndex = 0;
   bool _playing = true;
-  double _rate = 1.0;
+  late double _rate;
+  String? _errorMessage;
+  int _prefetchGeneration = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _rate = _nearestRate(widget.initialRate);
     _initEngine();
     _rebuildSegments();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -73,6 +90,29 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!widget.backgroundPlay &&
+        _playing &&
+        (state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden)) {
+      unawaited(_togglePlayPause());
+    }
+  }
+
+  double _nearestRate(double raw) {
+    var best = _rates[1];
+    var bestDiff = double.infinity;
+    for (final candidate in _rates) {
+      final diff = (candidate - raw).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
   void _initEngine() {
     if (widget.engine != null) {
       _activeEngine = widget.engine!;
@@ -81,6 +121,29 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
       _activeEngine = _ownedEngine!;
     }
     _activeEngine.setCompletionHandler(_handleSegmentCompleted);
+    _activeEngine.setErrorHandler(_handleEngineError);
+    _applyAudioSession();
+  }
+
+  void _applyAudioSession() {
+    final sessionEngine = _activeEngine;
+    if (sessionEngine is TtsAudioSessionCapable) {
+      unawaited(
+        (sessionEngine as TtsAudioSessionCapable).configureAudioSession(
+          backgroundPlay: widget.backgroundPlay,
+          allowSimultaneousPlay: widget.allowSimultaneousPlay,
+        ),
+      );
+    }
+  }
+
+  void _handleEngineError(String message) {
+    if (!mounted) return;
+    setState(() {
+      _playing = false;
+      _errorMessage = message;
+    });
+    _notifyPlaying(false);
   }
 
   void _notifyPlaying(bool playing) {
@@ -215,7 +278,20 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.engine != widget.engine) {
       oldWidget.engine?.setCompletionHandler(null);
+      oldWidget.engine?.setErrorHandler(null);
+      unawaited(oldWidget.engine?.stop());
       _initEngine();
+      _errorMessage = null;
+      if (_playing && _segments.isNotEmpty) {
+        unawaited(_speakCurrentSegment());
+      }
+    }
+    if (oldWidget.backgroundPlay != widget.backgroundPlay ||
+        oldWidget.allowSimultaneousPlay != widget.allowSimultaneousPlay) {
+      _applyAudioSession();
+    }
+    if (oldWidget.cacheSegments != widget.cacheSegments && _playing) {
+      _schedulePrefetch();
     }
     final textChanged = oldWidget.chapterText != widget.chapterText ||
         oldWidget.chapterTitle != widget.chapterTitle;
@@ -256,8 +332,39 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
     if (_segments.isEmpty) {
       return;
     }
+    if (_errorMessage != null && mounted) {
+      setState(() => _errorMessage = null);
+    }
     final safeIdx = _segmentIndex.clamp(0, _segments.length - 1);
+    _schedulePrefetch();
     await _activeEngine.speak(_segments[safeIdx].text, rate: _rate);
+  }
+
+  void _schedulePrefetch() {
+    final prefetcher = _activeEngine;
+    if (prefetcher is! TtsPrefetchCapable ||
+        widget.cacheSegments <= 0 ||
+        _segments.isEmpty) {
+      return;
+    }
+    final gen = ++_prefetchGeneration;
+    final startIdx = _segmentIndex + 1;
+    final endIdx = math.min(_segments.length - 1, _segmentIndex + widget.cacheSegments);
+    if (startIdx > endIdx) {
+      return;
+    }
+    final targets = <String>[
+      for (var i = startIdx; i <= endIdx; i++) _segments[i].text,
+    ];
+    final rate = _rate;
+    unawaited(() async {
+      for (final text in targets) {
+        if (!mounted || !_playing || gen != _prefetchGeneration) {
+          return;
+        }
+        await (prefetcher as TtsPrefetchCapable).prefetch(text, rate: rate);
+      }
+    }());
   }
 
   Future<void> _togglePlayPause() async {
@@ -266,7 +373,10 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
       _notifyPlaying(false);
       await _activeEngine.pause();
     } else {
-      setState(() => _playing = true);
+      setState(() {
+        _playing = true;
+        _errorMessage = null;
+      });
       _notifyPlaying(_segments.isNotEmpty);
       await _speakCurrentSegment();
     }
@@ -280,6 +390,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
     setState(() {
       _segmentIndex = next;
       _playing = true;
+      _errorMessage = null;
     });
     _notifyPlaying(true);
     await _activeEngine.stop();
@@ -290,6 +401,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
     final idx = _rates.indexOf(_rate);
     final nextRate = _rates[(idx + 1) % _rates.length];
     setState(() => _rate = nextRate);
+    widget.onRateChanged?.call(nextRate);
     if (_playing) {
       unawaited(_activeEngine.stop().then((_) => _speakCurrentSegment()));
     }
@@ -297,6 +409,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
 
   Future<void> _close() async {
     _activeEngine.setCompletionHandler(null);
+    _activeEngine.setErrorHandler(null);
     await _activeEngine.stop();
     _notifyPlaying(false);
     widget.onClose();
@@ -304,7 +417,10 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
 
   @override
   void dispose() {
+    _prefetchGeneration++;
+    WidgetsBinding.instance.removeObserver(this);
     _activeEngine.setCompletionHandler(null);
+    _activeEngine.setErrorHandler(null);
     unawaited(_activeEngine.stop());
     if (_ownedEngine != null) {
       unawaited(_ownedEngine!.dispose());
@@ -316,9 +432,11 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final kind = widget.engine?.kind ?? widget.engineKind;
-    final statusLabel = _segments.isEmpty
-        ? '暂无可朗读文本'
-        : '${kind == TtsEngineKind.systemTts ? '系统 TTS' : 'HTTP TTS'} - 第 ${_segmentIndex + 1} / ${_segments.length} 段';
+    final statusLabel = _errorMessage != null
+        ? _errorMessage!
+        : _segments.isEmpty
+            ? '暂无可朗读文本'
+            : '${kind.label} · 第 ${_segmentIndex + 1} / ${_segments.length} 段';
 
     return FloatingCard(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -378,7 +496,12 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
                   statusLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: tokens.inkMuted, fontSize: 11),
+                  style: TextStyle(
+                    color: _errorMessage != null
+                        ? Theme.of(context).colorScheme.error
+                        : tokens.inkMuted,
+                    fontSize: 11,
+                  ),
                 ),
               ],
             ),
@@ -388,7 +511,13 @@ class _FloatingTtsBarState extends State<FloatingTtsBar> {
             onTap: _cycleRate,
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           ),
-          const SizedBox(width: 4),
+          if (widget.onOpenTtsSettings != null)
+            IconButton(
+              tooltip: 'TTS 管理',
+              onPressed: widget.onOpenTtsSettings,
+              icon: Icon(Icons.tune_rounded, size: 17, color: tokens.inkSecondary),
+              visualDensity: VisualDensity.compact,
+            ),
           IconButton(
             tooltip: '关闭听书',
             onPressed: () => unawaited(_close()),
