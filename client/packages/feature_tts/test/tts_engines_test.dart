@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:feature_tts/feature_tts.dart';
+import 'package:feature_tts/src/tts_audio_helpers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeHttpClient implements HttpClientPort {
@@ -246,6 +247,50 @@ void main() {
         createTtsEngine(const TtsSettings(engine: TtsEngineType.mimo)).kind,
         TtsEngineKind.mimoTts,
       );
+    });
+
+    test('skips blank, invisible, and punctuation-only text in synthesize and speak', () async {
+      final client = _FakeHttpClient((_) async {
+        fail('Should not send network request for unspeakable text');
+      });
+
+      final httpEngine = HttpTtsEngine(
+        urlTemplate: 'http://127.0.0.1:5000/tts?text={{speakText}}',
+        httpClient: client,
+      );
+      final mimoEngine = MimoTtsEngine(
+        apiKey: 'sk-test',
+        httpClient: client,
+      );
+      final edgeEngine = ReadAloudEdgeEngine(
+        synthesizer: (_, _) async {
+          fail('Should not synthesize unspeakable text');
+        },
+      );
+
+      for (final raw in const <String>[
+        '',
+        '     \t\r\n   ',
+        '\u3000\u00A0\u200B\u2800\u3164\uFEFF',
+        '……  ——  ”  ！？',
+      ]) {
+        expect(hasSpeakableTtsText(raw), isFalse);
+        expect(await httpEngine.synthesize(raw), isEmpty);
+        expect(await mimoEngine.synthesize(raw), isEmpty);
+        expect(await edgeEngine.synthesize(raw), isEmpty);
+
+        var completed = false;
+        httpEngine.setCompletionHandler(() => completed = true);
+        await httpEngine.speak(raw);
+        await Future<void>.delayed(Duration.zero);
+        expect(completed, isTrue);
+      }
+
+      expect(
+        normalizeTtsText('  果然如此！\u200B   \u3000   \u2800 '),
+        '果然如此！',
+      );
+      expect(client.requests, isEmpty);
     });
   });
 }

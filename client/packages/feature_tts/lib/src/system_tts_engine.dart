@@ -24,6 +24,7 @@ class SystemTtsEngine implements TtsEnginePort {
   bool _initialized = false;
   VoidCallback? _onCompletion;
   ValueChanged<String>? _onError;
+  int _speakToken = 0;
 
   @override
   TtsEngineKind get kind => TtsEngineKind.systemTts;
@@ -106,27 +107,40 @@ class SystemTtsEngine implements TtsEnginePort {
 
   @override
   Future<void> speak(String text, {double rate = 1.0}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
-      _onCompletion?.call();
+    final token = ++_speakToken;
+    final normalized = normalizeTtsText(text);
+    if (!hasSpeakableTtsText(normalized)) {
+      scheduleMicrotask(() {
+        if (token == _speakToken) {
+          _onCompletion?.call();
+        }
+      });
       return;
     }
     await _ensureInitialized();
+    if (token != _speakToken) {
+      return;
+    }
     final mappedRate = (rate * 0.5).clamp(0.15, 1.0);
     try {
       await _tts.setSpeechRate(mappedRate);
-      await _tts.speak(trimmed);
+      await _tts.speak(normalized);
     } on MissingPluginException {
       // Ignore in widget tests where platform channel is not registered.
     } on PlatformException catch (error) {
-      _onError?.call('原生 TTS 播放失败: ${error.message ?? error.code}');
+      if (token == _speakToken) {
+        _onError?.call('原生 TTS 播放失败: ${error.message ?? error.code}');
+      }
     } catch (error) {
-      _onError?.call('原生 TTS 异常: $error');
+      if (token == _speakToken) {
+        _onError?.call('原生 TTS 异常: $error');
+      }
     }
   }
 
   @override
   Future<void> pause() async {
+    _speakToken++;
     try {
       await _tts.pause();
     } on MissingPluginException {
@@ -138,6 +152,7 @@ class SystemTtsEngine implements TtsEnginePort {
 
   @override
   Future<void> stop() async {
+    _speakToken++;
     try {
       await _tts.stop();
     } on MissingPluginException {
@@ -149,6 +164,7 @@ class SystemTtsEngine implements TtsEnginePort {
 
   @override
   Future<void> dispose() async {
+    _speakToken++;
     _onCompletion = null;
     _onError = null;
     await stop();
@@ -446,15 +462,15 @@ class HttpTtsEngine
   }
 
   Future<Uint8List> synthesize(String text, {double rate = 1.0}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
+    final normalized = normalizeTtsText(text);
+    if (!hasSpeakableTtsText(normalized)) {
       return Uint8List(0);
     }
     if (urlTemplate.trim().isEmpty) {
       throw StateError(openAiSpeechMode ? '请先填写本地/OpenAI TTS 接口地址' : '请先填写 HTTP TTS 接口模板');
     }
     final client = httpClient ?? DioHttpClient();
-    final request = buildRequest(trimmed, rate: rate);
+    final request = buildRequest(normalized, rate: rate);
     final response = await client.send(request);
     if (!response.isSuccessful) {
       throw StateError('HTTP TTS 请求失败 (状态码 ${response.statusCode})');
@@ -491,12 +507,16 @@ class HttpTtsEngine
 
   @override
   Future<void> speak(String text, {double rate = 1.0}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
-      _onCompletion?.call();
+    final token = ++_speakToken;
+    final normalized = normalizeTtsText(text);
+    if (!hasSpeakableTtsText(normalized)) {
+      scheduleMicrotask(() {
+        if (token == _speakToken) {
+          _onCompletion?.call();
+        }
+      });
       return;
     }
-    final token = ++_speakToken;
     final player = _ensurePlayer();
     if (player == null) {
       return;
@@ -511,12 +531,16 @@ class HttpTtsEngine
         allowSimultaneousPlay: _allowSimultaneousPlay,
       );
       final cacheKey =
-          '$urlTemplate|$openAiModel|$openAiVoice|${rate.toStringAsFixed(2)}|$trimmed';
+          '$urlTemplate|$openAiModel|$openAiVoice|${rate.toStringAsFixed(2)}|$normalized';
       final bytes = await _byteCache.getOrLoad(
         cacheKey,
-        () => synthesize(trimmed, rate: rate),
+        () => synthesize(normalized, rate: rate),
       );
-      if (token != _speakToken || bytes.isEmpty) {
+      if (token != _speakToken) {
+        return;
+      }
+      if (bytes.isEmpty) {
+        _onCompletion?.call();
         return;
       }
       await player.play(

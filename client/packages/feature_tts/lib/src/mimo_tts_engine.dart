@@ -114,17 +114,17 @@ class MimoTtsEngine
   }
 
   Future<Uint8List> synthesize(String text) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
+    final normalized = normalizeTtsText(text);
+    if (!hasSpeakableTtsText(normalized)) {
       return Uint8List(0);
     }
     if (apiKey.trim().isEmpty) {
       throw StateError('请先在 TTS 管理中配置 Mimo API Key');
     }
-    final key = '$model|$voice|$stylePrompt|$audioFormat|$trimmed';
+    final key = '$model|$voice|$stylePrompt|$audioFormat|$normalized';
     return _byteCache.getOrLoad(key, () async {
       final client = httpClient ?? DioHttpClient();
-      final response = await client.send(buildRequest(trimmed));
+      final response = await client.send(buildRequest(normalized));
       if (!response.isSuccessful) {
         var detail = '状态码 ${response.statusCode}';
         try {
@@ -189,12 +189,16 @@ class MimoTtsEngine
 
   @override
   Future<void> speak(String text, {double rate = 1.0}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
-      _onCompletion?.call();
+    final token = ++_speakToken;
+    final normalized = normalizeTtsText(text);
+    if (!hasSpeakableTtsText(normalized)) {
+      scheduleMicrotask(() {
+        if (token == _speakToken) {
+          _onCompletion?.call();
+        }
+      });
       return;
     }
-    final token = ++_speakToken;
     final player = _ensurePlayer();
     if (player == null) {
       return;
@@ -208,8 +212,12 @@ class MimoTtsEngine
         backgroundPlay: _backgroundPlay,
         allowSimultaneousPlay: _allowSimultaneousPlay,
       );
-      final bytes = await synthesize(trimmed);
-      if (token != _speakToken || bytes.isEmpty) {
+      final bytes = await synthesize(normalized);
+      if (token != _speakToken) {
+        return;
+      }
+      if (bytes.isEmpty) {
+        _onCompletion?.call();
         return;
       }
       await player.setPlaybackRate(rate.clamp(0.5, 2.0));

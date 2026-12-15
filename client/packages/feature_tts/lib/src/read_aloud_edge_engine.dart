@@ -537,18 +537,18 @@ class ReadAloudEdgeEngine
   }
 
   Future<Uint8List> synthesize(String text, {double rate = 1.0}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
+    final normalized = normalizeTtsText(text);
+    if (!hasSpeakableTtsText(normalized)) {
       return Uint8List(0);
     }
-    final key = '$voice|$pitch|${rate.toStringAsFixed(2)}|$trimmed';
+    final key = '$voice|$pitch|${rate.toStringAsFixed(2)}|$normalized';
     return _byteCache.getOrLoad(key, () async {
       final custom = _synthesizer;
       if (custom != null) {
-        return custom(trimmed, rate);
+        return custom(normalized, rate);
       }
       try {
-        return await _synthesizeOnce(trimmed, rate: rate, allowClockRetry: true);
+        return await _synthesizeOnce(normalized, rate: rate, allowClockRetry: true);
       } on WebSocketException catch (error) {
         throw StateError('Edge 大声朗读连接被拒绝（可切换 HTTP / 本地模型）: ${error.message}');
       }
@@ -725,12 +725,16 @@ class ReadAloudEdgeEngine
 
   @override
   Future<void> speak(String text, {double rate = 1.0}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
-      _onCompletion?.call();
+    final token = ++_speakToken;
+    final normalized = normalizeTtsText(text);
+    if (!hasSpeakableTtsText(normalized)) {
+      scheduleMicrotask(() {
+        if (token == _speakToken) {
+          _onCompletion?.call();
+        }
+      });
       return;
     }
-    final token = ++_speakToken;
     final player = _ensurePlayer();
     if (player == null) {
       return;
@@ -744,8 +748,12 @@ class ReadAloudEdgeEngine
         backgroundPlay: _backgroundPlay,
         allowSimultaneousPlay: _allowSimultaneousPlay,
       );
-      final bytes = await synthesize(trimmed, rate: rate);
-      if (token != _speakToken || bytes.isEmpty) {
+      final bytes = await synthesize(normalized, rate: rate);
+      if (token != _speakToken) {
+        return;
+      }
+      if (bytes.isEmpty) {
+        _onCompletion?.call();
         return;
       }
       await player.play(BytesSource(bytes, mimeType: 'audio/mpeg'));

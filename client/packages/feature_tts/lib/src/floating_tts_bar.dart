@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:design_system/design_system.dart';
 import 'package:feature_tts/src/system_tts_engine.dart';
+import 'package:feature_tts/src/tts_audio_helpers.dart';
 import 'package:feature_tts/src/tts_engine_port.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -63,6 +64,7 @@ class FloatingTtsBar extends StatefulWidget {
 class _FloatingTtsBarState extends State<FloatingTtsBar>
     with WidgetsBindingObserver {
   static const List<double> _rates = <double>[0.8, 1.0, 1.2, 1.5, 1.8, 2.0];
+  static const int _maxConsecutiveEmptySkips = 5;
 
   TtsEnginePort? _ownedEngine;
   late TtsEnginePort _activeEngine;
@@ -72,6 +74,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
   late double _rate;
   String? _errorMessage;
   int _prefetchGeneration = 0;
+  int _consecutiveEmptySkips = 0;
 
   @override
   void initState() {
@@ -137,8 +140,31 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     }
   }
 
+  static bool _isSkippableEmptySegmentError(String message) {
+    final lower = message.toLowerCase();
+    return message.contains('段内容为空') ||
+        message.contains('文本为空') ||
+        message.contains('内容为空') ||
+        lower.contains('empty text') ||
+        lower.contains('text is empty') ||
+        lower.contains('content is empty') ||
+        lower.contains('segment is empty');
+  }
+
   void _handleEngineError(String message) {
     if (!mounted) return;
+    final canAdvance =
+        _segmentIndex + 1 < _segments.length ||
+        widget.onChapterFinished != null ||
+        _segmentIndex > 0;
+    if (_playing &&
+        canAdvance &&
+        _isSkippableEmptySegmentError(message) &&
+        _consecutiveEmptySkips < _maxConsecutiveEmptySkips) {
+      _consecutiveEmptySkips++;
+      _advanceToNextSegment();
+      return;
+    }
     setState(() {
       _playing = false;
       _errorMessage = message;
@@ -154,13 +180,13 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     final cleaned = widget.chapterText
         .replaceAll(RegExp(r'\[IMG:[^\]]+\]'), ' ')
         .trim();
-    if (cleaned.isEmpty) {
-      final title = widget.chapterTitle.trim();
-      _segments = title.isEmpty
-          ? const <_TtsSegment>[]
-          : <_TtsSegment>[
+    if (!hasSpeakableTtsText(cleaned)) {
+      final title = normalizeTtsText(widget.chapterTitle);
+      _segments = hasSpeakableTtsText(title)
+          ? <_TtsSegment>[
               _TtsSegment(text: title, startOffset: 0, endOffset: title.length),
-            ];
+            ]
+          : const <_TtsSegment>[];
       _segmentIndex = 0;
       return;
     }
@@ -171,8 +197,8 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     for (final match in splitter.allMatches(cleaned)) {
       if (match.start > cursor) {
         final raw = cleaned.substring(cursor, match.start);
-        final t = raw.trim();
-        if (t.isNotEmpty) {
+        final t = normalizeTtsText(raw);
+        if (hasSpeakableTtsText(t)) {
           list.add(
             _TtsSegment(
               text: t,
@@ -185,8 +211,8 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       cursor = match.end;
     }
     if (cursor < cleaned.length) {
-      final t = cleaned.substring(cursor).trim();
-      if (t.isNotEmpty) {
+      final t = normalizeTtsText(cleaned.substring(cursor));
+      if (hasSpeakableTtsText(t)) {
         list.add(
           _TtsSegment(
             text: t,
@@ -197,15 +223,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       }
     }
 
-    _segments = list.isEmpty
-        ? <_TtsSegment>[
-            _TtsSegment(
-              text: cleaned,
-              startOffset: 0,
-              endOffset: cleaned.length,
-            ),
-          ]
-        : list;
+    _segments = list;
     _segmentIndex = _resolveInitialSegmentIndex();
   }
 
@@ -222,15 +240,20 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       // Take the first meaningful clause so selections spanning sentences still match.
       final firstClause = rawStartText
           .split(RegExp(r'[\r\n。！？；;]+'))
-          .map((s) => s.trim())
-          .firstWhere((s) => s.isNotEmpty, orElse: () => rawStartText);
+          .map(normalizeTtsText)
+          .firstWhere(
+            hasSpeakableTtsText,
+            orElse: () => normalizeTtsText(rawStartText),
+          );
 
       final matches = <int>[];
-      for (var i = 0; i < _segments.length; i++) {
-        final segClean = _segments[i].text.replaceAll('\u3000', '');
-        if (segClean.contains(firstClause) ||
-            firstClause.contains(segClean)) {
-          matches.add(i);
+      if (hasSpeakableTtsText(firstClause)) {
+        for (var i = 0; i < _segments.length; i++) {
+          final segClean = _segments[i].text.replaceAll('\u3000', '');
+          if (segClean.contains(firstClause) ||
+              firstClause.contains(segClean)) {
+            matches.add(i);
+          }
         }
       }
       if (matches.isNotEmpty) {
@@ -282,6 +305,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       unawaited(oldWidget.engine?.stop());
       _initEngine();
       _errorMessage = null;
+      _consecutiveEmptySkips = 0;
       if (_playing && _segments.isNotEmpty) {
         unawaited(_speakCurrentSegment());
       }
@@ -303,6 +327,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
           (widget.initialStartText != null ||
               widget.initialCharOffset != null)) {
         _playing = true;
+        _consecutiveEmptySkips = 0;
       }
       _notifyPlaying(_playing && _segments.isNotEmpty);
       if (_playing && _segments.isNotEmpty) {
@@ -315,6 +340,11 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     if (!mounted || !_playing) {
       return;
     }
+    _consecutiveEmptySkips = 0;
+    _advanceToNextSegment();
+  }
+
+  void _advanceToNextSegment() {
     if (_segmentIndex + 1 < _segments.length) {
       setState(() => _segmentIndex++);
       unawaited(_speakCurrentSegment());
@@ -373,6 +403,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       _notifyPlaying(false);
       await _activeEngine.pause();
     } else {
+      _consecutiveEmptySkips = 0;
       setState(() {
         _playing = true;
         _errorMessage = null;
@@ -386,6 +417,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     if (_segments.isEmpty) {
       return;
     }
+    _consecutiveEmptySkips = 0;
     final next = (_segmentIndex + delta).clamp(0, _segments.length - 1);
     setState(() {
       _segmentIndex = next;
@@ -398,6 +430,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
   }
 
   void _cycleRate() {
+    _consecutiveEmptySkips = 0;
     final idx = _rates.indexOf(_rate);
     final nextRate = _rates[(idx + 1) % _rates.length];
     setState(() => _rate = nextRate);
@@ -408,6 +441,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
   }
 
   Future<void> _close() async {
+    _consecutiveEmptySkips = 0;
     _activeEngine.setCompletionHandler(null);
     _activeEngine.setErrorHandler(null);
     await _activeEngine.stop();
