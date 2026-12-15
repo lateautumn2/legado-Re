@@ -157,6 +157,67 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     return result;
   }
 
+  /// Compiles a Legado/Java-flavoured regex safely without crashing on inline
+  /// flags (e.g. `(?i)`, `(?s)`, `(?m)`) or malformed patterns.
+  static RegExp? compileSafeRuleRegExp(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    var pattern = trimmed;
+    var caseSensitive = true;
+    var multiLine = false;
+    var dotAll = false;
+    final inlineFlagMatch =
+        RegExp(r'^\(\?([imsudU]+)\)').firstMatch(pattern);
+    if (inlineFlagMatch != null) {
+      final flags = inlineFlagMatch.group(1) ?? '';
+      if (flags.contains('i')) caseSensitive = false;
+      if (flags.contains('m')) multiLine = true;
+      if (flags.contains('s')) dotAll = true;
+      pattern = pattern.substring(inlineFlagMatch.end);
+    }
+    if (pattern.isEmpty) {
+      return null;
+    }
+    try {
+      return RegExp(
+        pattern,
+        caseSensitive: caseSensitive,
+        multiLine: multiLine,
+        dotAll: dotAll,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Builds the initial `URLRequest` for a headless WebView fetch, preserving
+  /// sanitized headers for both GET and POST requests.
+  static URLRequest? buildHeadlessInitialRequest({
+    required String normalizedUrl,
+    required String? html,
+    required String? body,
+    required Map<String, String> sanitizedHeaders,
+  }) {
+    if (html != null && html.trim().isNotEmpty) {
+      return null;
+    }
+    final isPost = body != null && body.trim().isNotEmpty;
+    if (isPost) {
+      return URLRequest(
+        url: WebUri(normalizedUrl),
+        method: 'POST',
+        body: Uint8List.fromList(utf8.encode(body)),
+        headers: sanitizedHeaders.isEmpty ? null : sanitizedHeaders,
+      );
+    }
+    return URLRequest(
+      url: WebUri(normalizedUrl),
+      headers: sanitizedHeaders.isEmpty ? null : sanitizedHeaders,
+    );
+  }
+
   @override
   Future<WebViewFetchResult> fetchWithHeadlessWebView({
     required String url,
@@ -193,24 +254,25 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
 
     final loadCompleter = Completer<void>();
     String? matchedResource;
-    final hasOverrideRegex =
-        overrideUrlRegex != null && overrideUrlRegex.trim().isNotEmpty;
-    final hasSourceRegex = sourceRegex != null && sourceRegex.trim().isNotEmpty;
-    final hasAjaxRegex = ajaxRegex != null && ajaxRegex.trim().isNotEmpty;
-    final overridePattern = hasOverrideRegex ? RegExp(overrideUrlRegex) : null;
-    final sourcePattern = hasSourceRegex ? RegExp(sourceRegex) : null;
-    final ajaxPattern = hasAjaxRegex ? RegExp(ajaxRegex) : null;
+    final overridePattern = compileSafeRuleRegExp(overrideUrlRegex);
+    final sourcePattern = compileSafeRuleRegExp(sourceRegex);
+    final ajaxPattern = compileSafeRuleRegExp(ajaxRegex);
+    final hasOverrideRegex = overridePattern != null;
+    final hasSourceRegex = sourcePattern != null;
+    final hasAjaxRegex = ajaxPattern != null;
 
-    var postDispatched = false;
+    final hasInlineHtml = html != null && html.trim().isNotEmpty;
+    final isPost = !hasInlineHtml && body != null && body.trim().isNotEmpty;
+    final initialRequest = buildHeadlessInitialRequest(
+      normalizedUrl: normalizedUrl,
+      html: html,
+      body: body,
+      sanitizedHeaders: sanitizedHeaders,
+    );
+
     final headless = HeadlessInAppWebView(
-      initialUrlRequest: (html != null && html.trim().isNotEmpty) ||
-              (body != null && body.trim().isNotEmpty)
-          ? null
-          : URLRequest(
-              url: WebUri(normalizedUrl),
-              headers: sanitizedHeaders.isEmpty ? null : sanitizedHeaders,
-            ),
-      initialData: (html != null && html.trim().isNotEmpty)
+      initialUrlRequest: initialRequest,
+      initialData: hasInlineHtml
           ? InAppWebViewInitialData(
               data: html,
               baseUrl: normalizedUrl.isEmpty ? null : WebUri(normalizedUrl),
@@ -228,20 +290,11 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         useShouldInterceptAjaxRequest: hasAjaxRegex,
         userAgent: requestUa,
       ),
-      onWebViewCreated: (controller) {
-        if ((html == null || html.trim().isEmpty) &&
-            body != null &&
-            body.trim().isNotEmpty) {
-          postDispatched = true;
-          unawaited(
-            controller.postUrl(
-              url: WebUri(normalizedUrl),
-              postData: Uint8List.fromList(utf8.encode(body)),
-            ),
-          );
-        }
-      },
       onLoadStop: (controller, loadedUrl) {
+        final loadedStr = loadedUrl?.toString().trim().toLowerCase() ?? '';
+        if (isPost && loadedStr == 'about:blank') {
+          return;
+        }
         if (!loadCompleter.isCompleted) {
           loadCompleter.complete();
         }
@@ -294,9 +347,6 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     try {
       await headless.run();
       await loadCompleter.future.timeout(timeout, onTimeout: () {});
-      if (postDispatched) {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-      }
 
       final controller = headless.webViewController;
       var resultHtml = '';
@@ -350,6 +400,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     String? initialHtml,
     Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
+    bool showVerifyAction = true,
   }) {
     final completer = Completer<InteractiveBrowserResult>();
     _interactiveLock = _interactiveLock.then((_) async {
@@ -379,6 +430,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
               initialHtml: initialHtml,
               customJsHandlers: customJsHandlers,
               shouldOverrideUrlLoading: shouldOverrideUrlLoading,
+              showVerifyAction: showVerifyAction,
             ),
           ),
         );

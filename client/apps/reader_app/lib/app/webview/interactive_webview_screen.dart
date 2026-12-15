@@ -5,6 +5,7 @@ import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/external_url_launcher.dart';
 
 class InteractiveWebViewScreen extends StatefulWidget {
   const InteractiveWebViewScreen({
@@ -18,6 +19,9 @@ class InteractiveWebViewScreen extends StatefulWidget {
     this.initialHtml,
     this.customJsHandlers,
     this.shouldOverrideUrlLoading,
+    this.showVerifyAction = true,
+    this.onDownloadUrl,
+    this.testWebViewBuilder,
   });
 
   final String url;
@@ -30,6 +34,12 @@ class InteractiveWebViewScreen extends StatefulWidget {
   final Map<String, FutureOr<dynamic> Function(List<dynamic>)>?
       customJsHandlers;
   final Future<bool> Function(String url)? shouldOverrideUrlLoading;
+  final bool showVerifyAction;
+  final ExternalUrlLauncher? onDownloadUrl;
+  final Widget Function(
+    BuildContext context,
+    Future<void> Function(String url) onDownload,
+  )? testWebViewBuilder;
 
   static const Set<String> _safeRequestHeaderNames = <String>{
     'referer',
@@ -69,6 +79,27 @@ class InteractiveWebViewScreen extends StatefulWidget {
   static bool _hasHeaderControlChars(String s) =>
       s.contains('\r') || s.contains('\n') || s.contains('\u0000');
 
+  /// Determines whether an interactive verification flow succeeded.
+  ///
+  /// When the user dismisses the screen (`markCompleted == false`), a stale
+  /// `cf_clearance` cookie that was already present before opening the page
+  /// must NOT be treated as a fresh verification pass.
+  static bool resolveCompletionState({
+    required bool markCompleted,
+    required String? initialCfClearance,
+    required String? currentCfClearance,
+  }) {
+    if (markCompleted) {
+      return true;
+    }
+    final current = currentCfClearance?.trim();
+    if (current == null || current.isEmpty) {
+      return false;
+    }
+    final initial = initialCfClearance?.trim();
+    return current != initial;
+  }
+
   @override
   State<InteractiveWebViewScreen> createState() =>
       _InteractiveWebViewScreenState();
@@ -80,6 +111,7 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
   late String _currentUrl = DioHttpClient.normalizeUrlScheme(widget.url);
   late final String? _inlineHtml =
       _decodeInlineHtml(widget.url, widget.initialHtml);
+  String? _initialCfClearance;
   bool _finishing = false;
   bool _initialLoadStarted = false;
 
@@ -131,11 +163,33 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
     }
 
     final targetUri = Uri.tryParse(_currentUrl);
+    final cookieManager = CookieManager.instance();
+    final initialCandidates = _syncUrlCandidates(<String>[_currentUrl, widget.url]);
+    for (final candidate in initialCandidates) {
+      try {
+        for (final c in await cookieManager.getCookies(url: WebUri(candidate))) {
+          final v = c.value?.toString().trim() ?? '';
+          if (c.name == 'cf_clearance' && v.isNotEmpty) {
+            _initialCfClearance = v;
+            break;
+          }
+        }
+      } catch (_) {}
+      if (_initialCfClearance != null) {
+        break;
+      }
+    }
+
     final store = widget.cookieStore;
     if (targetUri != null && store != null) {
       final stored = await store.loadCookies(targetUri);
+      final storedCf = stored['cf_clearance']?.trim();
+      if (_initialCfClearance == null &&
+          storedCf != null &&
+          storedCf.isNotEmpty) {
+        _initialCfClearance = storedCf;
+      }
       if (stored.isNotEmpty) {
-        final cookieManager = CookieManager.instance();
         final webUri = WebUri(_currentUrl);
         final existing = <String, String>{};
         try {
@@ -348,8 +402,11 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       }
     }
 
-    final resolvedCompleted =
-        markCompleted || collectedCookies.containsKey('cf_clearance');
+    final resolvedCompleted = InteractiveWebViewScreen.resolveCompletionState(
+      markCompleted: markCompleted,
+      initialCfClearance: _initialCfClearance,
+      currentCfClearance: collectedCookies['cf_clearance'],
+    );
 
     for (final normalized in urlsToSync) {
       final parsed = Uri.tryParse(normalized);
@@ -392,6 +449,24 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
     } else {
       _finishing = false;
     }
+  }
+
+  Future<void> _handleDownloadRequest(String url) async {
+    final cleanUrl = url.trim();
+    if (cleanUrl.isEmpty) {
+      return;
+    }
+    final launcher = widget.onDownloadUrl ?? launchExternalUrl;
+    final launched = await launcher(cleanUrl);
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(launched ? '已在外部浏览器中打开下载链接' : '无法拉起外部下载器，请复制链接到浏览器下载'),
+      ),
+    );
   }
 
   @override
@@ -443,17 +518,18 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
               icon: const Icon(Icons.refresh_rounded, size: 20),
               onPressed: () => unawaited(_controller?.reload() ?? Future.value()),
             ),
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: MinimalPill(
-                label: _inlineHtml != null ? '保存设置' : '完成验证',
-                icon: _inlineHtml != null
-                    ? Icons.check_rounded
-                    : Icons.verified_user_outlined,
-                selected: true,
-                onTap: () => unawaited(_finish(markCompleted: true)),
+            if (widget.showVerifyAction)
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: MinimalPill(
+                  label: _inlineHtml != null ? '保存设置' : '完成验证',
+                  icon: _inlineHtml != null
+                      ? Icons.check_rounded
+                      : Icons.verified_user_outlined,
+                  selected: true,
+                  onTap: () => unawaited(_finish(markCompleted: true)),
+                ),
               ),
-            ),
           ],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(2),
@@ -467,7 +543,9 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
                 : const HairlineDivider(),
           ),
         ),
-        body: InAppWebView(
+        body: widget.testWebViewBuilder != null
+            ? widget.testWebViewBuilder!(context, _handleDownloadRequest)
+            : InAppWebView(
           initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
             domStorageEnabled: true,
@@ -478,6 +556,7 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
             mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
             useShouldOverrideUrlLoading:
                 widget.shouldOverrideUrlLoading != null,
+            useOnDownloadStart: true,
             userAgent: widget.defaultUserAgent,
           ),
           onWebViewCreated: (controller) {
@@ -527,6 +606,12 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
                       ? NavigationActionPolicy.ALLOW
                       : NavigationActionPolicy.CANCEL;
                 },
+          onDownloadStarting: (controller, downloadStartRequest) {
+            unawaited(
+              _handleDownloadRequest(downloadStartRequest.url.toString()),
+            );
+            return null;
+          },
         ),
       ),
     );

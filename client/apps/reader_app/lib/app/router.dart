@@ -32,6 +32,7 @@ import 'package:reader_app/app/book_reader_page.dart';
 import 'package:reader_app/app/cache_management.dart';
 import 'package:reader_app/app/chapter_download_screen.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
+import 'package:reader_app/app/external_url_launcher.dart';
 import 'package:reader_app/app/providers.dart';
 import 'package:rule_engine/rule_engine.dart' show DictionaryLookup;
 
@@ -286,12 +287,16 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
               decoded.map((k, v) => MapEntry(k.toString(), v)),
             );
           },
-          onOpenReleasePage: (url) => unawaited(
-            ref.read(webViewBridgeProvider).openInteractiveBrowser(
-              url: url,
-              title: '版本更新',
-            ),
-          ),
+          onOpenReleasePage: (url) => unawaited(() async {
+            final launched = await ref.read(externalUrlLauncherProvider)(url);
+            if (!launched) {
+              await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+                url: url,
+                title: '版本更新',
+                showVerifyAction: false,
+              );
+            }
+          }()),
         ),
         routes: [
           _appRoute(
@@ -1148,8 +1153,14 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         return res.completed;
       },
       onRefreshDetail: (current) async {
-        final refreshed = await onlineService.refreshBookDetailAndToc(current);
-        if (shelfBooks.any((b) => b.id == refreshed.book.id)) {
+        final wasOnShelf =
+            ref.read(booksProvider).any((b) => b.id == current.id);
+        final refreshed = await onlineService.refreshBookDetailAndToc(
+          current,
+          requireExistingBook: wasOnShelf,
+        );
+        if (context.mounted &&
+            ref.read(booksProvider).any((b) => b.id == refreshed.book.id)) {
           ref.read(booksProvider.notifier).addImportedBook(refreshed.book);
         }
         return refreshed;
@@ -2114,6 +2125,9 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         required int pageIndex,
         required double progress,
       }) {
+        if (_findBook(ref.read(booksProvider), book.id) == null) {
+          return;
+        }
         ref.read(booksProvider.notifier).updateReadingProgress(
               bookId: book.id,
               chapterIndex: chapterIndex,
@@ -2215,10 +2229,12 @@ class _MediaBookChapterHost extends ConsumerStatefulWidget {
     required this.bookId,
     required this.fallbackTitle,
     required this.builder,
+    this.keepSnapshotWhenRemovedFromShelf = false,
   });
 
   final String bookId;
   final String fallbackTitle;
+  final bool keepSnapshotWhenRemovedFromShelf;
   final Widget Function(
     BuildContext context,
     WidgetRef ref,
@@ -2234,6 +2250,7 @@ class _MediaBookChapterHost extends ConsumerStatefulWidget {
 }
 
 class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
+  Book? _cachedBook;
   List<BookChapter> _chapters = const <BookChapter>[];
   bool _loaded = false;
 
@@ -2252,6 +2269,7 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
       }
       return;
     }
+    _cachedBook = book;
     final chapters =
         await ref.read(onlineBookServiceProvider).ensureChaptersLoaded(book);
     if (!mounted) {
@@ -2265,9 +2283,14 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
 
   @override
   Widget build(BuildContext context) {
-    final book = ref.watch(
+    final shelfBook = ref.watch(
       booksProvider.select((books) => _findBook(books, widget.bookId)),
     );
+    if (shelfBook != null) {
+      _cachedBook = shelfBook;
+    }
+    final book = shelfBook ??
+        (widget.keepSnapshotWhenRemovedFromShelf ? _cachedBook : null);
     if (book == null) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.fallbackTitle)),
@@ -2298,12 +2321,22 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
           final title = chapterIdx >= 0 && chapterIdx < _chapters.length
               ? _chapters[chapterIdx].title
               : book.currentChapterTitle;
+          final progress = ((chapterIdx + 1) / total).clamp(0.0, 1.0);
+          _cachedBook = book.copyWith(
+            currentChapterIndex: chapterIdx,
+            currentChapterTitle: title,
+            currentPageIndex: 0,
+            progress: progress,
+          );
+          if (_findBook(ref.read(booksProvider), book.id) == null) {
+            return;
+          }
           ref.read(booksProvider.notifier).updateReadingProgress(
                 bookId: book.id,
                 chapterIndex: chapterIdx,
                 chapterTitle: title,
                 pageIndex: 0,
-                progress: ((chapterIdx + 1) / total).clamp(0.0, 1.0),
+                progress: progress,
               );
         }
 
@@ -2402,6 +2435,7 @@ class _VideoRoute extends ConsumerWidget {
     return _MediaBookChapterHost(
       bookId: bookId,
       fallbackTitle: '视频播放',
+      keepSnapshotWhenRemovedFromShelf: true,
       builder: (_, innerRef, book, chapters, headers, onChapterChanged) {
         final inShelf = shelfBooks.any((b) => b.id == book.id);
         return VideoPlayerScreen(
@@ -2715,5 +2749,5 @@ Book? _findBook(List<Book> books, String bookId) {
       return book;
     }
   }
-  return books.isEmpty ? null : books.first;
+  return null;
 }

@@ -37,16 +37,21 @@ class _QysgRuntimeSession {
   final Map<String, String> cacheMap;
   final _QysgSessionState state;
   bool disposed = false;
+  int inFlightCount = 0;
   int lastUsedMs = DateTime.now().millisecondsSinceEpoch;
   Future<void> _serial = Future<void>.value();
 
   Future<T> runExclusive<T>(Future<T> Function() action) {
     final completer = Completer<T>();
+    inFlightCount++;
     _serial = _serial.catchError((Object _) {}).then((_) async {
       try {
         completer.complete(await action());
       } catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
+      } finally {
+        inFlightCount = inFlightCount > 0 ? inFlightCount - 1 : 0;
+        lastUsedMs = DateTime.now().millisecondsSinceEpoch;
       }
     });
     return completer.future;
@@ -128,6 +133,25 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     } catch (_) {}
   }
 
+  /// Selects the least-recently-used idle session key for cache eviction.
+  /// Active sessions (`active == true`) are never evicted.
+  static K? selectEvictionKey<K>(
+    Iterable<({K key, int lastUsedMs, bool active})> entries,
+  ) {
+    K? oldestKey;
+    int? oldestMs;
+    for (final entry in entries) {
+      if (entry.active) {
+        continue;
+      }
+      if (oldestMs == null || entry.lastUsedMs < oldestMs) {
+        oldestMs = entry.lastUsedMs;
+        oldestKey = entry.key;
+      }
+    }
+    return oldestKey;
+  }
+
   String _sessionKey(BookSource source) =>
       '${source.url}|${(source.qysgHtml ?? '').hashCode}';
 
@@ -171,16 +195,18 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     }
 
     if (_sessions.length >= maxCachedSessions) {
-      _QysgRuntimeSession? oldest;
-      for (final item in _sessions.values) {
-        if (oldest == null || item.lastUsedMs < oldest.lastUsedMs) {
-          oldest = item;
-        }
-      }
+      final evictKey = selectEvictionKey<String>(
+        _sessions.values.map(
+          (item) => (
+            key: item.cacheKey,
+            lastUsedMs: item.lastUsedMs,
+            active: item.disposed || item.inFlightCount > 0,
+          ),
+        ),
+      );
+      final oldest = evictKey == null ? null : _sessions[evictKey];
       if (oldest != null) {
-        _sessions.remove(oldest.cacheKey);
-        oldest.disposed = true;
-        unawaited(oldest.headless.dispose());
+        _retireSession(oldest);
       }
     }
 

@@ -609,12 +609,15 @@ class OnlineBookService {
   }
 
   Future<({Book book, List<BookChapter> chapters})> refreshBookDetailAndToc(
-    Book book,
-  ) async {
+    Book book, {
+    bool requireExistingBook = false,
+  }) async {
     if (book.isLocal) {
       final existing = await _chapterRepo.listChapters(book.id);
       return (book: book, chapters: existing);
     }
+
+    final existedBefore = await _bookRepo.getBookById(book.id) != null;
 
     final source = await _findSourceByUrlOrName(
       sourceUrl: book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl,
@@ -676,13 +679,58 @@ class OnlineBookService {
               ? chapters.first.title
               : updatedBook.currentChapterTitle,
         );
-        await _chapterRepo.replaceChapters(updatedBook.id, chapters, preserveCachedContent: true);
       }
     }
-    await _bookRepo.upsertBook(updatedBook);
+
+    // Re-read the shelf row before writing so concurrent progress/group edits
+    // are preserved and a removed book is never resurrected.
+    final latest = await _bookRepo.getBookById(book.id);
+    if (latest == null) {
+      if (existedBefore || requireExistingBook) {
+        return (book: updatedBook, chapters: chapters ?? const <BookChapter>[]);
+      }
+      return (book: updatedBook, chapters: chapters ?? const <BookChapter>[]);
+    }
+    if (latest.sourceUrl != book.sourceUrl ||
+        latest.bookUrl != book.bookUrl ||
+        latest.originUrl != book.originUrl) {
+      return (book: latest, chapters: await _chapterRepo.listChapters(latest.id));
+    }
+
+    if (chapters != null && chapters.isNotEmpty) {
+      await _chapterRepo.replaceChapters(
+        latest.id,
+        chapters,
+        preserveCachedContent: true,
+      );
+    }
+
+    final mergedBook = latest.copyWith(
+      title: updatedBook.title.isEmpty ? latest.title : updatedBook.title,
+      author: updatedBook.author.isEmpty ? latest.author : updatedBook.author,
+      coverUrl: (updatedBook.coverUrl != null &&
+              updatedBook.coverUrl!.trim().isNotEmpty)
+          ? updatedBook.coverUrl
+          : latest.coverUrl,
+      intro: updatedBook.intro.isEmpty ? latest.intro : updatedBook.intro,
+      kind: updatedBook.kind.isEmpty ? latest.kind : updatedBook.kind,
+      tocUrl: updatedBook.tocUrl.isEmpty ? latest.tocUrl : updatedBook.tocUrl,
+      totalChapters: chapters != null && chapters.isNotEmpty
+          ? chapters.length
+          : latest.totalChapters,
+      latestChapterTitle: updatedBook.latestChapterTitle.isEmpty
+          ? latest.latestChapterTitle
+          : updatedBook.latestChapterTitle,
+      currentChapterTitle: latest.currentChapterTitle.isNotEmpty
+          ? latest.currentChapterTitle
+          : (chapters != null && chapters.isNotEmpty
+              ? chapters.first.title
+              : latest.currentChapterTitle),
+    );
+    await _bookRepo.upsertBook(mergedBook);
     return (
-      book: updatedBook,
-      chapters: chapters ?? await _chapterRepo.listChapters(updatedBook.id),
+      book: mergedBook,
+      chapters: chapters ?? await _chapterRepo.listChapters(mergedBook.id),
     );
   }
 
@@ -1389,36 +1437,20 @@ class OnlineBookService {
 
   Future<List<({int chapterIndex, String chapterTitle, String snippet})>>
       searchInBook(String bookId, String query) async {
-    final q = query.trim().toLowerCase();
+    final q = query.trim();
     if (q.isEmpty) {
       return const <({int chapterIndex, String chapterTitle, String snippet})>[];
     }
-    final chapters = await _chapterRepo.listChapters(bookId);
-    final matches = <({int chapterIndex, String chapterTitle, String snippet})>[];
-    for (final chapter in chapters) {
-      final content = chapter.content ?? '';
-      final titleMatch = chapter.title.toLowerCase().contains(q);
-      final bodyIdx = content.toLowerCase().indexOf(q);
-      if (titleMatch || bodyIdx >= 0) {
-        var snippet = chapter.title;
-        if (bodyIdx >= 0) {
-          final start = (bodyIdx - 18).clamp(0, content.length);
-          final end = (bodyIdx + q.length + 36).clamp(start, content.length);
-          snippet = content.substring(start, end).replaceAll('\n', ' ').trim();
-        }
-        matches.add(
-          (
-            chapterIndex: chapter.index,
-            chapterTitle: chapter.title,
-            snippet: snippet,
+    final matches = await _chapterRepo.searchChapters(bookId, q, limit: 60);
+    return matches
+        .map(
+          (m) => (
+            chapterIndex: m.chapterIndex,
+            chapterTitle: m.chapterTitle,
+            snippet: m.snippet,
           ),
-        );
-        if (matches.length >= 60) {
-          break;
-        }
-      }
-    }
-    return matches;
+        )
+        .toList(growable: false);
   }
 
   Map<String, String> headersForBook(Book book, List<BookSource> sources) {

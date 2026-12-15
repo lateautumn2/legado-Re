@@ -348,6 +348,74 @@ final Provider<LocalBookImporter> localBookImporterProvider =
 final Provider<SourceRequestScheduler> sourceRequestSchedulerProvider =
     Provider<SourceRequestScheduler>((ref) => SourceRequestScheduler());
 
+Map<String, String> _loadKvStringMap(LegadoDatabase? db, String key) {
+  if (db == null) {
+    return const <String, String>{};
+  }
+  try {
+    final rows = db.raw.select(
+      'SELECT value FROM app_kv WHERE key = ? LIMIT 1;',
+      <Object?>[key],
+    );
+    if (rows.isEmpty) {
+      return const <String, String>{};
+    }
+    final raw = rows.first['value'] as String?;
+    if (raw == null || raw.trim().isEmpty) {
+      return const <String, String>{};
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return <String, String>{
+        for (final entry in decoded.entries)
+          if (entry.key != null && entry.value != null)
+            entry.key.toString(): entry.value.toString(),
+      };
+    }
+  } catch (_) {}
+  return const <String, String>{};
+}
+
+void _saveKvStringMap(
+  LegadoDatabase? db,
+  String key,
+  Map<String, String> data,
+) {
+  if (db == null) {
+    return;
+  }
+  try {
+    final stmt = db.raw.prepare('''
+      INSERT INTO app_kv (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+    ''');
+    try {
+      stmt.execute(<Object?>[key, jsonEncode(data)]);
+    } finally {
+      stmt.close();
+    }
+  } catch (_) {}
+}
+
+final Provider<LegadoJsRuntime> legadoJsRuntimeProvider =
+    Provider<LegadoJsRuntime>((ref) {
+  final db = ref.watch(databaseProvider);
+  return LegadoJsRuntime(
+    httpClient: ref.watch(httpClientProvider),
+    cookieStore: ref.watch(cookieStoreProvider),
+    webViewBridge: ref.watch(webViewBridgeProvider),
+    initialCacheStore: _loadKvStringMap(db, 'legado_js_cache_v1'),
+    initialLoginInfoStore: _loadKvStringMap(db, 'legado_js_login_info_v1'),
+    onCacheChanged: db == null
+        ? null
+        : (cache) => _saveKvStringMap(db, 'legado_js_cache_v1', cache),
+    onLoginInfoChanged: db == null
+        ? null
+        : (loginInfo) =>
+            _saveKvStringMap(db, 'legado_js_login_info_v1', loginInfo),
+  );
+});
+
 final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
     Provider<SourceExecutorRouter>((ref) {
   final endpoint = ref.watch(appSettingsProvider.select((settings) =>
@@ -360,6 +428,7 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
   final webViewBridge = ref.watch(webViewBridgeProvider);
   final qysgExecutor = ref.watch(qysgExecutorProvider);
   final userAgentStore = ref.watch(hostUserAgentStoreProvider);
+  final jsRuntime = ref.watch(legadoJsRuntimeProvider);
 
   return SourceExecutorRouter(
     scheduler: ref.watch(sourceRequestSchedulerProvider),
@@ -370,6 +439,7 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
       webViewBridge: webViewBridge,
       qysgExecutor: qysgExecutor,
       userAgentStore: userAgentStore,
+      jsRuntime: jsRuntime,
     ),
     remoteExecutor: endpoint.isEmpty
         ? null

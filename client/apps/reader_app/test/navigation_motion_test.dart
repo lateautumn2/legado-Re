@@ -33,9 +33,14 @@ void main() {
       return ModalRoute.of(tester.element(page))!;
     }
 
+    final windowsBuilder =
+        AppMotion.pageTransitions.builders[TargetPlatform.windows]!;
     final normal = await openTheme();
-    expect(normal.transitionDuration, const Duration(milliseconds: 240));
-    expect(normal.reverseTransitionDuration, const Duration(milliseconds: 185));
+    expect(normal.transitionDuration, windowsBuilder.transitionDuration);
+    expect(
+      normal.reverseTransitionDuration,
+      windowsBuilder.reverseTransitionDuration,
+    );
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
