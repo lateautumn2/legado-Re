@@ -961,6 +961,15 @@ class LocalRuleExecutor implements SourceExecutor {
     BookSource source,
     String keyword, {
     int page = 1,
+  }) =>
+      _jsRuntime.runWithIsolatedContext(
+        () => _searchImpl(source, keyword, page: page),
+      );
+
+  Future<List<SearchResultItem>> _searchImpl(
+    BookSource source,
+    String keyword, {
+    int page = 1,
   }) async {
     if (source.isQysg) {
       return _requireQysg().search(source, keyword, page: page);
@@ -1023,6 +1032,15 @@ class LocalRuleExecutor implements SourceExecutor {
 
   @override
   Future<List<SearchResultItem>> explore(
+    BookSource source,
+    String exploreUrl, {
+    int page = 1,
+  }) =>
+      _jsRuntime.runWithIsolatedContext(
+        () => _exploreImpl(source, exploreUrl, page: page),
+      );
+
+  Future<List<SearchResultItem>> _exploreImpl(
     BookSource source,
     String exploreUrl, {
     int page = 1,
@@ -1183,7 +1201,12 @@ class LocalRuleExecutor implements SourceExecutor {
   }
 
   @override
-  Future<Book> getBookInfo(BookSource source, String bookUrl) async {
+  Future<Book> getBookInfo(BookSource source, String bookUrl) =>
+      _jsRuntime.runWithIsolatedContext(
+        () => _getBookInfoImpl(source, bookUrl),
+      );
+
+  Future<Book> _getBookInfoImpl(BookSource source, String bookUrl) async {
     if (source.isQysg) {
       return _requireQysg().getBookInfo(source, bookUrl);
     }
@@ -1364,6 +1387,15 @@ class LocalRuleExecutor implements SourceExecutor {
         userAgent: _userAgentStore,
       );
     }
+    return _jsRuntime.runWithIsolatedContext(
+      () => _getChapterListImpl(source, book),
+    );
+  }
+
+  Future<List<BookChapter>> _getChapterListImpl(
+    BookSource source,
+    Book book,
+  ) async {
     final ruleToc = source.ruleToc;
     if (ruleToc == null || ruleToc.chapterList == null) {
       throw UnsupportedRuleException(
@@ -1585,6 +1617,15 @@ class LocalRuleExecutor implements SourceExecutor {
 
   @override
   Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter,
+  ) =>
+      _jsRuntime.runWithIsolatedContext(
+        () => _getContentImpl(source, book, chapter),
+      );
+
+  Future<String> _getContentImpl(
     BookSource source,
     Book book,
     BookChapter chapter,

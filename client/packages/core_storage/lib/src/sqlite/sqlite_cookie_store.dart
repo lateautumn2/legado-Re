@@ -93,6 +93,44 @@ class SqliteCookieStore implements CookieStorePort {
   }
 
   @override
+  Future<void> removeCookieKeys(Uri uri, Set<String> names) async {
+    if (names.isEmpty) {
+      return;
+    }
+    final host = _normalizeHost(uri.host);
+    if (host.isEmpty) {
+      return;
+    }
+    final existing = _loadExactHostCookies(host);
+    if (existing.isEmpty) {
+      return;
+    }
+    final remaining = <String, String>{...existing};
+    var changed = false;
+    for (final name in names) {
+      if (remaining.remove(name) != null) {
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    if (remaining.isEmpty) {
+      await removeCookies(uri);
+      return;
+    }
+    final stmt = _database.raw.prepare('''
+      INSERT INTO cookies (host, cookie) VALUES (?, ?)
+      ON CONFLICT(host) DO UPDATE SET cookie = excluded.cookie;
+    ''');
+    try {
+      stmt.execute(<Object?>[host, jsonEncode(remaining)]);
+    } finally {
+      stmt.close();
+    }
+  }
+
+  @override
   Future<void> removeCookies(Uri uri) async {
     final host = _normalizeHost(uri.host);
     if (host.isEmpty) {

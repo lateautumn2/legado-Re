@@ -52,6 +52,7 @@ abstract interface class HttpClientPort {
 abstract interface class CookieStorePort {
   Future<Map<String, String>> loadCookies(Uri uri);
   Future<void> saveCookies(Uri uri, Map<String, String> cookies);
+  Future<void> removeCookieKeys(Uri uri, Set<String> names);
   Future<void> removeCookies(Uri uri);
   Future<void> clear();
 }

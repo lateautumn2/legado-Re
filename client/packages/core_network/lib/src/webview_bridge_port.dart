@@ -224,5 +224,6 @@ abstract interface class WebViewBridgePort {
     String? initialHtml,
     Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
+    bool showVerifyAction = true,
   });
 }

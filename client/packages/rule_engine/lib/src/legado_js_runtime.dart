@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -45,22 +46,94 @@ class LegadoJsRuntime {
     WebViewBridgePort? webViewBridge,
     void Function(String message)? onLog,
     SourceJsCompilationCache? compilationCache,
+    Map<String, String>? initialCacheStore,
+    Map<String, String>? initialLoginInfoStore,
+    void Function(Map<String, String> cache)? onCacheChanged,
+    void Function(Map<String, String> loginInfo)? onLoginInfoChanged,
   })  : _httpClient = httpClient,
         _cookieStore = cookieStore,
         _webViewBridge = webViewBridge,
         _onLog = onLog,
-        _compilationCache = compilationCache;
+        _compilationCache = compilationCache,
+        _onCacheChanged = onCacheChanged,
+        _onLoginInfoChanged = onLoginInfoChanged {
+    if (initialCacheStore != null && initialCacheStore.isNotEmpty) {
+      _cacheStore.addAll(initialCacheStore);
+    }
+    if (initialLoginInfoStore != null && initialLoginInfoStore.isNotEmpty) {
+      _loginInfoStore.addAll(initialLoginInfoStore);
+    }
+  }
+
+  static final Object _contextVarsZoneKey = Object();
+  static const String _cacheNsSeparator = '\u0000';
 
   final HttpClientPort? _httpClient;
   final CookieStorePort? _cookieStore;
   final WebViewBridgePort? _webViewBridge;
   final void Function(String message)? _onLog;
   final SourceJsCompilationCache? _compilationCache;
+  final void Function(Map<String, String> cache)? _onCacheChanged;
+  final void Function(Map<String, String> loginInfo)? _onLoginInfoChanged;
   final Map<String, String> _cacheStore = <String, String>{};
+  final Map<String, String> _memoryCacheStore = <String, String>{};
   final Map<String, String> _contextStore = <String, String>{};
   final Map<String, String> _runtimeVariables = <String, String>{};
   final Map<String, String> _loginInfoStore = <String, String>{};
   final _preparedLibraries = <String, ({String code, Set<String> asyncFns})>{};
+
+  Map<String, String> get _activeContextStore {
+    final scoped = Zone.current[_contextVarsZoneKey];
+    if (scoped is Map<String, String>) {
+      return scoped;
+    }
+    return _contextStore;
+  }
+
+  /// Runs [action] inside an isolated request-level `contextVars` map so
+  /// concurrent executions using `@put`/`@get` or `java.put`/`java.get` never
+  /// overwrite each other across async suspension points.
+  Future<T> runWithIsolatedContext<T>(
+    Future<T> Function() action, {
+    Map<String, String>? initialContext,
+  }) {
+    final inherited = Zone.current[_contextVarsZoneKey];
+    if (inherited is Map<String, String> && initialContext == null) {
+      return action();
+    }
+    final store = <String, String>{
+      ..._contextStore,
+      if (initialContext != null) ...initialContext,
+    };
+    return runZoned(
+      action,
+      zoneValues: <Object, Object>{_contextVarsZoneKey: store},
+    );
+  }
+
+  String _scopedCacheKey(BookSource? source, String rawKey) {
+    final ns = source?.url.trim() ?? '';
+    if (ns.isEmpty) {
+      return rawKey;
+    }
+    return '$ns$_cacheNsSeparator$rawKey';
+  }
+
+  void _notifyCacheChanged() {
+    _onCacheChanged?.call(Map<String, String>.unmodifiable(_cacheStore));
+  }
+
+  void _notifyLoginInfoChanged() {
+    _onLoginInfoChanged?.call(
+      Map<String, String>.unmodifiable(_loginInfoStore),
+    );
+  }
+
+  Map<String, String> exportCacheStore() =>
+      Map<String, String>.unmodifiable(_cacheStore);
+
+  Map<String, String> exportLoginInfoStore() =>
+      Map<String, String>.unmodifiable(_loginInfoStore);
 
   ({String code, Set<String> asyncFns}) _prepareLibrary(String source) {
     // Large jsLibs are repeated for every chapter field. Only reuse normalized
@@ -79,9 +152,12 @@ class LegadoJsRuntime {
   }
 
   TocBindingSnapshot snapshotTocBindings(String sourceUrl, String bookId) {
+    final cachePrefix = '$sourceUrl$_cacheNsSeparator';
     return TocBindingSnapshot(
-      Map.of(_cacheStore),
-      Map.of(_contextStore),
+      Map.fromEntries(_cacheStore.entries.where((entry) =>
+          entry.key.startsWith(cachePrefix) ||
+          !entry.key.contains(_cacheNsSeparator))),
+      Map.of(_activeContextStore),
       Map.fromEntries(_runtimeVariables.entries.where((entry) =>
           entry.key.startsWith('$sourceUrl:') ||
           entry.key.startsWith('book:$bookId:') ||
@@ -93,38 +169,49 @@ class LegadoJsRuntime {
 
   void restoreTocBindings(TocBindingSnapshot snapshot) {
     _cacheStore.addAll(snapshot.cache);
-    _contextStore.addAll(snapshot.context);
+    _activeContextStore.addAll(snapshot.context);
     _runtimeVariables.addAll(snapshot.variables);
     _loginInfoStore.addAll(snapshot.login);
   }
 
   void mergeTocBindings(TocBindingSnapshot before, TocBindingSnapshot after) {
-    void merge(
+    bool merge(
       Map<String, String> target,
       Map<String, String> original,
       Map<String, String> next,
     ) {
+      var changed = false;
       for (final key in {...original.keys, ...next.keys}) {
         if (original[key] == next[key] || target[key] != original[key]) continue;
         final value = next[key];
         if (value == null) {
-          target.remove(key);
+          if (target.remove(key) != null) {
+            changed = true;
+          }
         } else {
           target[key] = value;
+          changed = true;
         }
       }
+      return changed;
     }
 
-    merge(_cacheStore, before.cache, after.cache);
-    merge(_contextStore, before.context, after.context);
+    final cacheChanged = merge(_cacheStore, before.cache, after.cache);
+    merge(_activeContextStore, before.context, after.context);
     merge(_runtimeVariables, before.variables, after.variables);
-    merge(_loginInfoStore, before.login, after.login);
+    final loginChanged = merge(_loginInfoStore, before.login, after.login);
+    if (cacheChanged) {
+      _notifyCacheChanged();
+    }
+    if (loginChanged) {
+      _notifyLoginInfoChanged();
+    }
   }
 
-  String getContextVar(String key) => _contextStore[key] ?? '';
+  String getContextVar(String key) => _activeContextStore[key] ?? '';
 
   void putContextVar(String key, String value) {
-    _contextStore[key] = value;
+    _activeContextStore[key] = value;
   }
 
   static const Set<String> _asyncJavaMethodNames = <String>{
@@ -369,7 +456,10 @@ class LegadoJsRuntime {
         onVariableChanged?.call(nextVar);
       },
       onLoginInfoChanged: (nextLogin) {
-        _loginInfoStore[source.url] = nextLogin;
+        if (_loginInfoStore[source.url] != nextLogin) {
+          _loginInfoStore[source.url] = nextLogin;
+          _notifyLoginInfoChanged();
+        }
       },
       onToast: toasts.add,
       onUpLoginData: (data) {
@@ -496,6 +586,7 @@ class LegadoJsRuntime {
   }) async {
     final domRegistry = <dom.Element>[];
     var currentContent = result;
+    var effectiveBaseUrl = baseUrl;
     var currentSourceVar = source?.variable ?? '';
     final sourceKey = source?.url ?? baseUrl;
     var currentLoginInfo =
@@ -527,7 +618,8 @@ class LegadoJsRuntime {
           'HttpClientPort is not configured for JS network calls',
         );
       }
-      final effectiveBase = baseUrl.isNotEmpty ? baseUrl : (source?.url ?? '');
+      final effectiveBase =
+          effectiveBaseUrl.isNotEmpty ? effectiveBaseUrl : (source?.url ?? '');
       final targetUrl = LegadoRuleAnalyzer.resolveUrl(effectiveBase, rawUrl);
       final safeHeaderJson = containsJs(source?.header) ? null : source?.header;
 
@@ -744,19 +836,22 @@ class LegadoJsRuntime {
 
     interpreter.setGlobal('__dom_attr', ([Object? rawId, Object? attr]) {
       final elem = resolveDomElement(rawId);
-      final name = attr?.toString() ?? '';
+      final name = attr?.toString().trim() ?? '';
       if (elem == null || name.isEmpty) {
         return '';
       }
-      final val = elem.attributes[name] ?? '';
-      if ((name == 'href' || name == 'src') &&
-          val.isNotEmpty &&
-          baseUrl.isNotEmpty &&
-          !val.startsWith('http://') &&
-          !val.startsWith('https://')) {
-        return val;
+      if (name.startsWith('abs:')) {
+        final actualAttr = name.substring(4);
+        final rawVal = elem.attributes[actualAttr] ?? '';
+        if (rawVal.isEmpty) {
+          return '';
+        }
+        final base = effectiveBaseUrl.isNotEmpty
+            ? effectiveBaseUrl
+            : (source?.url ?? '');
+        return LegadoRuleAnalyzer.resolveUrl(base, rawVal);
       }
-      return val;
+      return elem.attributes[name] ?? '';
     });
 
     interpreter.setGlobal('__dom_text', ([Object? rawId]) {
@@ -840,11 +935,18 @@ class LegadoJsRuntime {
       'getLoginInfo': () => currentLoginInfo,
       'putLoginInfo': ([Object? val]) {
         currentLoginInfo = val?.toString() ?? '{}';
+        if (sourceKey.isNotEmpty && _loginInfoStore[sourceKey] != currentLoginInfo) {
+          _loginInfoStore[sourceKey] = currentLoginInfo;
+          _notifyLoginInfoChanged();
+        }
         onLoginInfoChanged?.call(currentLoginInfo);
         return currentLoginInfo;
       },
       'removeLoginInfo': () {
         currentLoginInfo = '{}';
+        if (sourceKey.isNotEmpty && _loginInfoStore.remove(sourceKey) != null) {
+          _notifyLoginInfoChanged();
+        }
         onLoginInfoChanged?.call('{}');
         return true;
       },
@@ -937,20 +1039,35 @@ class LegadoJsRuntime {
     });
 
     interpreter.setGlobal('cache', <String, Object?>{
-      'get': ([Object? k]) => _cacheStore[k?.toString() ?? ''] ?? '',
+      'get': ([Object? k]) {
+        final scoped = _scopedCacheKey(source, k?.toString() ?? '');
+        return _cacheStore[scoped] ?? '';
+      },
       'put': ([Object? k, Object? v]) {
+        final scoped = _scopedCacheKey(source, k?.toString() ?? '');
         final val = v?.toString() ?? '';
-        _cacheStore[k?.toString() ?? ''] = val;
+        _cacheStore[scoped] = val;
+        _memoryCacheStore[scoped] = val;
+        _notifyCacheChanged();
         return val;
       },
       'delete': ([Object? k]) {
-        _cacheStore.remove(k?.toString() ?? '');
+        final scoped = _scopedCacheKey(source, k?.toString() ?? '');
+        final removed = _cacheStore.remove(scoped) != null;
+        _memoryCacheStore.remove(scoped);
+        if (removed) {
+          _notifyCacheChanged();
+        }
         return true;
       },
-      'getFromMemory': ([Object? k]) => _cacheStore[k?.toString() ?? ''] ?? '',
+      'getFromMemory': ([Object? k]) {
+        final scoped = _scopedCacheKey(source, k?.toString() ?? '');
+        return _memoryCacheStore[scoped] ?? _cacheStore[scoped] ?? '';
+      },
       'putMemory': ([Object? k, Object? v]) {
+        final scoped = _scopedCacheKey(source, k?.toString() ?? '');
         final val = v?.toString() ?? '';
-        _cacheStore[k?.toString() ?? ''] = val;
+        _memoryCacheStore[scoped] = val;
         return val;
       },
     });
@@ -1000,7 +1117,9 @@ class LegadoJsRuntime {
           LegadoRuleAnalyzer.resolveUrl(
             customBase?.toString().isNotEmpty == true
                 ? customBase.toString()
-                : (baseUrl.isNotEmpty ? baseUrl : (source?.url ?? '')),
+                : (effectiveBaseUrl.isNotEmpty
+                    ? effectiveBaseUrl
+                    : (source?.url ?? '')),
             rawUrl?.toString() ?? '',
           ),
       'htmlFormat': ([Object? html]) =>
@@ -1010,10 +1129,10 @@ class LegadoJsRuntime {
           'legado-android-${(source?.url ?? "app").hashCode.abs()}',
       'put': ([Object? k, Object? v]) {
         final val = v?.toString() ?? '';
-        _contextStore[k?.toString() ?? ''] = val;
+        _activeContextStore[k?.toString() ?? ''] = val;
         return val;
       },
-      'get': ([Object? k]) => _contextStore[k?.toString() ?? ''] ?? '',
+      'get': ([Object? k]) => _activeContextStore[k?.toString() ?? ''] ?? '',
       'getCookie': ([Object? tag, Object? key]) =>
           _readCookieKeySync(tag, key),
       'log': ([Object? msg]) {
@@ -1056,12 +1175,16 @@ class LegadoJsRuntime {
       'refreshTocUrl': () => '',
       'setContent': ([Object? content, Object? newBaseUrl]) {
         currentContent = content;
+        final nextBase = newBaseUrl?.toString().trim() ?? '';
+        if (nextBase.isNotEmpty) {
+          effectiveBaseUrl = nextBase;
+        }
         return _sanitizeForJs(content);
       },
       'getString': ([Object? rule]) => LegadoRuleAnalyzer.selectString(
         currentContent,
         rule?.toString(),
-        baseUrl: baseUrl,
+        baseUrl: effectiveBaseUrl,
       ),
       'getStringList': ([Object? rule]) => LegadoRuleAnalyzer.selectElements(
         currentContent,

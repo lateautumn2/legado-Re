@@ -37,6 +37,46 @@ class SqliteChapterRepository implements ChapterRepository {
   }
 
   @override
+  Future<List<ChapterSearchMatch>> searchChapters(
+    String bookId,
+    String query, {
+    int limit = 60,
+  }) async {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty || limit <= 0) {
+      return const <ChapterSearchMatch>[];
+    }
+    final pattern = '%${escapeSqlLikePattern(q)}%';
+    final rows = _database.raw.select(
+      r'''
+      SELECT chapter_index, title, content
+      FROM book_chapters
+      WHERE book_id = ?
+        AND (
+          LOWER(title) LIKE ? ESCAPE '\'
+          OR LOWER(COALESCE(content, '')) LIKE ? ESCAPE '\'
+        )
+      ORDER BY chapter_index ASC
+      LIMIT ?;
+      ''',
+      <Object?>[bookId, pattern, pattern, limit],
+    );
+    return rows
+        .map(
+          (row) => ChapterSearchMatch(
+            chapterIndex: row['chapter_index'] as int,
+            chapterTitle: row['title'] as String,
+            snippet: buildChapterSearchSnippet(
+              row['title'] as String,
+              row['content'] as String?,
+              q,
+            ),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  @override
   Future<List<BookChapter>> listReadableAfter(
     BookChapter current,
     int limit,

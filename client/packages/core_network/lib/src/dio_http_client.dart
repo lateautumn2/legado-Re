@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:charset/charset.dart';
 import 'package:core_network/src/http_client_port.dart';
@@ -284,15 +285,39 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     }
   }
 
+  static DateTime? _parseCookieExpires(String rawValue) {
+    final trimmed = rawValue.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    try {
+      return HttpDate.parse(trimmed).toUtc();
+    } catch (_) {
+      // Handle legacy Netscape format e.g. `Thu, 01-Jan-1970 00:00:00 GMT`.
+      final normalized = trimmed.replaceFirstMapped(
+        RegExp(r'(\d{1,2})-([A-Za-z]{3})-(\d{2,4})'),
+        (m) => '${m.group(1)} ${m.group(2)} ${m.group(3)}',
+      );
+      try {
+        return HttpDate.parse(normalized).toUtc();
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
   Future<void> _saveSetCookies({
     required CookieStorePort cookieStore,
     required Uri requestUri,
     required Uri finalUri,
     required List<String> rawHeaders,
+    DateTime? nowUtc,
   }) async {
     final targetUri = finalUri.host.isNotEmpty ? finalUri : requestUri;
     final targetHost = targetUri.host.toLowerCase();
     final byHost = <String, Map<String, String>>{};
+    final deleteByHost = <String, Set<String>>{};
+    final currentUtc = (nowUtc ?? DateTime.now()).toUtc();
 
     for (final raw in rawHeaders) {
       final segments = raw.split(';');
@@ -311,9 +336,12 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
       }
 
       String? cookieDomain;
+      int? maxAge;
+      DateTime? expiresAt;
       for (var i = 1; i < segments.length; i++) {
         final attr = segments[i].trim();
-        if (attr.toLowerCase().startsWith('domain=')) {
+        final lower = attr.toLowerCase();
+        if (lower.startsWith('domain=')) {
           final rawDom = attr
               .substring(7)
               .trim()
@@ -322,18 +350,44 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
           if (rawDom.isNotEmpty) {
             cookieDomain = rawDom;
           }
-          break;
+        } else if (lower.startsWith('max-age=')) {
+          maxAge = int.tryParse(attr.substring(8).trim());
+        } else if (lower.startsWith('expires=')) {
+          expiresAt = _parseCookieExpires(attr.substring(8));
         }
       }
 
-      byHost.putIfAbsent(targetHost, () => <String, String>{})[name] = value;
-      if (cookieDomain != null &&
-          cookieDomain != targetHost &&
-          (targetHost == cookieDomain ||
-              targetHost.endsWith('.$cookieDomain'))) {
-        byHost.putIfAbsent(cookieDomain, () => <String, String>{})[name] =
-            value;
+      final isExpired = (maxAge != null && maxAge <= 0) ||
+          (maxAge == null && expiresAt != null && !expiresAt.isAfter(currentUtc));
+
+      final hosts = <String>[
+        targetHost,
+        if (cookieDomain != null &&
+            cookieDomain != targetHost &&
+            (targetHost == cookieDomain ||
+                targetHost.endsWith('.$cookieDomain')))
+          cookieDomain,
+      ];
+
+      for (final host in hosts) {
+        if (isExpired) {
+          byHost[host]?.remove(name);
+          deleteByHost.putIfAbsent(host, () => <String>{}).add(name);
+        } else {
+          deleteByHost[host]?.remove(name);
+          byHost.putIfAbsent(host, () => <String, String>{})[name] = value;
+        }
       }
+    }
+
+    for (final entry in deleteByHost.entries) {
+      if (entry.key.isEmpty || entry.value.isEmpty) {
+        continue;
+      }
+      await cookieStore.removeCookieKeys(
+        Uri(scheme: targetUri.scheme, host: entry.key),
+        entry.value,
+      );
     }
 
     for (final entry in byHost.entries) {

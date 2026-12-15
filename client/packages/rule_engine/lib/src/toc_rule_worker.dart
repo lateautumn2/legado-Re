@@ -127,6 +127,7 @@ class TocRuleWorker {
         _Rpc.http => await http!.send(call.data as NetworkRequest),
         _Rpc.cookies => await cookies!.loadCookies(call.data as Uri),
         _Rpc.saveCookies => await _saveCookies(cookies!, call.data),
+        _Rpc.removeCookieKeys => await _removeCookieKeys(cookies!, call.data),
         _Rpc.removeCookies => await _removeCookies(cookies!, call.data as Uri),
         _Rpc.clearCookies => await _clearCookies(cookies!),
         _Rpc.userAgent => await webView!.getDefaultUserAgent(),
@@ -153,6 +154,15 @@ class TocRuleWorker {
   ) async {
     final (uri, cookies) = data as (Uri, Map<String, String>);
     await store.saveCookies(uri, cookies);
+    return null;
+  }
+
+  static Future<Object?> _removeCookieKeys(
+    CookieStorePort store,
+    Object? data,
+  ) async {
+    final (uri, names) = data as (Uri, Set<String>);
+    await store.removeCookieKeys(uri, names);
     return null;
   }
 
@@ -207,19 +217,21 @@ class TocRuleWorker {
       compilationCache: SourceJsCompilationCache(),
     )..restoreTocBindings(task.state);
     try {
-      final chapters = await LocalRuleExecutor(
-        httpClient: http,
-        cookieStore: cookies,
-        webViewBridge: webView,
-        userAgentStore: ua,
-        jsRuntime: runtime,
-      ).getChapterList(task.source, task.book);
-      task.host.send(
-        _Done(
-          chapters: chapters,
-          state: runtime.snapshotTocBindings(task.source.url, task.book.id),
-        ),
-      );
+      await runtime.runWithIsolatedContext(() async {
+        final chapters = await LocalRuleExecutor(
+          httpClient: http,
+          cookieStore: cookies,
+          webViewBridge: webView,
+          userAgentStore: ua,
+          jsRuntime: runtime,
+        ).getChapterList(task.source, task.book);
+        task.host.send(
+          _Done(
+            chapters: chapters,
+            state: runtime.snapshotTocBindings(task.source.url, task.book.id),
+          ),
+        );
+      });
     } catch (error) {
       task.host.send(_Done(error: _transferError(error)));
     }
@@ -310,6 +322,12 @@ class _WorkerBridge
   }
 
   @override
+  Future<void> removeCookieKeys(Uri uri, Set<String> names) async {
+    _cookieCache.clear();
+    await _call<Object?>(_Rpc.removeCookieKeys, (uri, names));
+  }
+
+  @override
   Future<void> removeCookies(Uri uri) async {
     _cookieCache.clear();
     await _call<Object?>(_Rpc.removeCookies, uri);
@@ -365,6 +383,7 @@ class _WorkerBridge
     String? initialHtml,
     Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
+    bool showVerifyAction = true,
   }) async {
     if (customJsHandlers != null || shouldOverrideUrlLoading != null) {
       throw const UnsupportedRuleException(
@@ -396,6 +415,7 @@ enum _Rpc {
   http,
   cookies,
   saveCookies,
+  removeCookieKeys,
   removeCookies,
   clearCookies,
   userAgent,

@@ -57,6 +57,27 @@ class InMemoryCookieStore implements CookieStorePort {
   }
 
   @override
+  Future<void> removeCookieKeys(Uri uri, Set<String> names) async {
+    if (names.isEmpty) {
+      return;
+    }
+    final host = _normalizeHost(uri.host);
+    if (host.isEmpty) {
+      return;
+    }
+    final current = _byHost[host];
+    if (current == null) {
+      return;
+    }
+    for (final name in names) {
+      current.remove(name);
+    }
+    if (current.isEmpty) {
+      _byHost.remove(host);
+    }
+  }
+
+  @override
   Future<void> removeCookies(Uri uri) async {
     final host = _normalizeHost(uri.host);
     if (host.isEmpty) {

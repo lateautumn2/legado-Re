@@ -111,7 +111,7 @@ void main() {
     );
     expect(client.requests.map((req) => req.url), [first, second]);
   });
-  final paginationBook = Book(
+  const paginationBook = Book(
     id: 'pagination',
     title: 'Book',
     author: 'Author',
@@ -1579,6 +1579,7 @@ class _FakeWebViewBridge implements WebViewBridgePort {
     Future<bool> Function(String url)? shouldOverrideUrlLoading,
     String? initialHtml,
     Map<String, FutureOr<dynamic> Function(List<dynamic>)>? customJsHandlers,
+    bool showVerifyAction = true,
   }) async {
     return InteractiveBrowserResult(
       html: interactiveHtml,

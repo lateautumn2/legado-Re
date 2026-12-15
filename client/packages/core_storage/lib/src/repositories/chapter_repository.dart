@@ -11,8 +11,60 @@ Set<String> uniqueChapterUrls(List<BookChapter> chapters) {
   return seen..removeAll(duplicate);
 }
 
+/// A single match returned by [ChapterRepository.searchChapters].
+class ChapterSearchMatch {
+  const ChapterSearchMatch({
+    required this.chapterIndex,
+    required this.chapterTitle,
+    required this.snippet,
+  });
+
+  final int chapterIndex;
+  final String chapterTitle;
+  final String snippet;
+}
+
+/// Escapes SQLite `LIKE` wildcard characters (`\`, `%`, `_`) using `\` as the
+/// `ESCAPE` character.
+String escapeSqlLikePattern(String input) {
+  return input
+      .replaceAll(r'\', r'\\')
+      .replaceAll('%', r'\%')
+      .replaceAll('_', r'\_');
+}
+
+/// Builds a concise context snippet around the first match of [lowerQuery] in
+/// [content], falling back to [title] when only the chapter title matched.
+String buildChapterSearchSnippet(
+  String title,
+  String? content,
+  String lowerQuery,
+) {
+  final body = content ?? '';
+  if (body.isNotEmpty && lowerQuery.isNotEmpty) {
+    final bodyIdx = body.toLowerCase().indexOf(lowerQuery);
+    if (bodyIdx >= 0) {
+      final start = (bodyIdx - 18).clamp(0, body.length);
+      final end = (bodyIdx + lowerQuery.length + 36).clamp(start, body.length);
+      final snippet = body.substring(start, end).replaceAll('\n', ' ').trim();
+      if (snippet.isNotEmpty) {
+        return snippet;
+      }
+    }
+  }
+  return title;
+}
+
 abstract interface class ChapterRepository {
   Future<List<BookChapter>> listChapters(String bookId);
+
+  /// Searches chapter titles and cached/local chapter contents without loading
+  /// every chapter body into memory.
+  Future<List<ChapterSearchMatch>> searchChapters(
+    String bookId,
+    String query, {
+    int limit = 60,
+  });
 
   /// Bounded lookahead anchored to an unchanged chapter in the saved catalog.
   Future<List<BookChapter>> listReadableAfter(BookChapter current, int limit);
@@ -47,6 +99,38 @@ class InMemoryChapterRepository implements ChapterRepository {
     return List<BookChapter>.unmodifiable(
       _chaptersByBook[bookId] ?? const <BookChapter>[],
     );
+  }
+
+  @override
+  Future<List<ChapterSearchMatch>> searchChapters(
+    String bookId,
+    String query, {
+    int limit = 60,
+  }) async {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty || limit <= 0) {
+      return const <ChapterSearchMatch>[];
+    }
+    final chapters = _chaptersByBook[bookId] ?? const <BookChapter>[];
+    final matches = <ChapterSearchMatch>[];
+    for (final chapter in chapters) {
+      final titleMatch = chapter.title.toLowerCase().contains(q);
+      final content = chapter.content ?? '';
+      final bodyMatch = content.toLowerCase().contains(q);
+      if (titleMatch || bodyMatch) {
+        matches.add(
+          ChapterSearchMatch(
+            chapterIndex: chapter.index,
+            chapterTitle: chapter.title,
+            snippet: buildChapterSearchSnippet(chapter.title, content, q),
+          ),
+        );
+        if (matches.length >= limit) {
+          break;
+        }
+      }
+    }
+    return matches;
   }
 
   @override
