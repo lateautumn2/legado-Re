@@ -461,6 +461,9 @@ class HttpTtsEngine
     );
   }
 
+  String _cacheKey(String normalized, double rate) =>
+      '$urlTemplate|$openAiModel|$openAiVoice|${rate.toStringAsFixed(2)}|$normalized';
+
   Future<Uint8List> synthesize(String text, {double rate = 1.0}) async {
     final normalized = normalizeTtsText(text);
     if (!hasSpeakableTtsText(normalized)) {
@@ -469,19 +472,22 @@ class HttpTtsEngine
     if (urlTemplate.trim().isEmpty) {
       throw StateError(openAiSpeechMode ? '请先填写本地/OpenAI TTS 接口地址' : '请先填写 HTTP TTS 接口模板');
     }
-    final client = httpClient ?? DioHttpClient();
-    final request = buildRequest(normalized, rate: rate);
-    final response = await client.send(request);
-    if (!response.isSuccessful) {
-      throw StateError('HTTP TTS 请求失败 (状态码 ${response.statusCode})');
-    }
-    final bytes = response.rawBytes.isNotEmpty
-        ? Uint8List.fromList(response.rawBytes)
-        : Uint8List.fromList(latin1.encode(response.body));
-    if (bytes.isEmpty) {
-      throw StateError('HTTP TTS 返回空音频');
-    }
-    return bytes;
+    final cacheKey = _cacheKey(normalized, rate);
+    return _byteCache.getOrLoad(cacheKey, () async {
+      final client = httpClient ?? DioHttpClient();
+      final request = buildRequest(normalized, rate: rate);
+      final response = await client.send(request);
+      if (!response.isSuccessful) {
+        throw StateError('HTTP TTS 请求失败 (状态码 ${response.statusCode})');
+      }
+      final bytes = response.rawBytes.isNotEmpty
+          ? Uint8List.fromList(response.rawBytes)
+          : Uint8List.fromList(latin1.encode(response.body));
+      if (bytes.isEmpty) {
+        throw StateError('HTTP TTS 返回空音频');
+      }
+      return bytes;
+    });
   }
 
   @override
@@ -530,12 +536,7 @@ class HttpTtsEngine
         backgroundPlay: _backgroundPlay,
         allowSimultaneousPlay: _allowSimultaneousPlay,
       );
-      final cacheKey =
-          '$urlTemplate|$openAiModel|$openAiVoice|${rate.toStringAsFixed(2)}|$normalized';
-      final bytes = await _byteCache.getOrLoad(
-        cacheKey,
-        () => synthesize(normalized, rate: rate),
-      );
+      final bytes = await synthesize(normalized, rate: rate);
       if (token != _speakToken) {
         return;
       }

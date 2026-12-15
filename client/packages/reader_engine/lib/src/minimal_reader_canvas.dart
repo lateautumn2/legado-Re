@@ -232,11 +232,13 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   // Selection state
   _ActiveTextSelection? _activeSelection;
   bool _isDraggingHandle = false;
+  bool _scrollSelectionSyncScheduled = false;
   Rect? _startHandleRect;
   Rect? _endHandleRect;
   int? _selectionAnchorOffset;
 
   double _viewportWidth = 400.0;
+  double _contentWidth = 400.0;
 
   @override
   void initState() {
@@ -384,8 +386,20 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         (widget.isLoadingChapter && !oldWidget.isLoadingChapter) ||
         widget.settings.pageTurnMode != oldWidget.settings.pageTurnMode ||
         widget.settings.showPageDividers != oldWidget.settings.showPageDividers;
+    final placeholderInvalidated = pageIdentityChanged ||
+        (widget.isLocked && !oldWidget.isLocked) ||
+        (oldWidget.isLoadingChapter && !widget.isLoadingChapter) ||
+        widget.settings.pageTurnMode != oldWidget.settings.pageTurnMode ||
+        widget.settings.showPageDividers != oldWidget.settings.showPageDividers;
     if (dragInvalidated && (_isDraggingTurn || _dragSettling)) {
       _dragController.stop();
+      _isDraggingTurn = false;
+      _dragSettling = false;
+      _dragDirection = 0;
+      _dragProgress = 0.0;
+    }
+    if (placeholderInvalidated && _waitingCrossChapterPlaceholder) {
+      _waitingCrossChapterPlaceholder = false;
       _isDraggingTurn = false;
       _dragSettling = false;
       _dragDirection = 0;
@@ -422,7 +436,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
           pageIndex: oldWidget.currentPageIndex,
           chapterTitle: oldWidget.chapterTitle,
           chapterIndex: oldWidget.chapterIndex,
-          viewportWidth: _viewportWidth,
+          viewportWidth: _contentWidth,
           settings: oldWidget.settings,
           progressLabel: oldWidget.progressLabel,
           isBookmarked: oldWidget.isBookmarked,
@@ -569,12 +583,29 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     }
 
     if (boxes.isEmpty) {
+      if (_startHandleRect != null || _endHandleRect != null) {
+        setState(() {
+          _startHandleRect = null;
+          _endHandleRect = null;
+        });
+      }
+      widget.onSelectionChanged?.call(null);
       return;
     }
 
     var union = boxes.first;
     for (var i = 1; i < boxes.length; i++) {
       union = union.expandToInclude(boxes[i]);
+    }
+    if (union.bottom < 0 || union.top > canvasBox.size.height) {
+      if (_startHandleRect != null || _endHandleRect != null) {
+        setState(() {
+          _startHandleRect = null;
+          _endHandleRect = null;
+        });
+      }
+      widget.onSelectionChanged?.call(null);
+      return;
     }
     final first = boxes.first;
     final last = boxes.last;
@@ -992,7 +1023,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     );
     final clampedIndex = widget.currentPageIndex.clamp(0, safePages.length - 1);
     final step =
-        TextPaginator.isTwoColumnLayout(_viewportWidth, widget.settings) ? 2 : 1;
+        TextPaginator.isTwoColumnLayout(_contentWidth, widget.settings) ? 2 : 1;
 
     if (_dragDirection == 0 && _dragDeltaX.abs() > 4.0) {
       if (_dragDeltaX < 0) {
@@ -1076,7 +1107,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     );
     final clampedIndex = widget.currentPageIndex.clamp(0, safePages.length - 1);
     final step =
-        TextPaginator.isTwoColumnLayout(_viewportWidth, widget.settings) ? 2 : 1;
+        TextPaginator.isTwoColumnLayout(_contentWidth, widget.settings) ? 2 : 1;
     final isSameChapterTurn = direction == 1
         ? clampedIndex + step < safePages.length
         : clampedIndex > 0;
@@ -1125,6 +1156,22 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         widget.onTapNext?.call();
       } else {
         widget.onTapPrevious?.call();
+      }
+      if (!isSameChapterTurn) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_waitingCrossChapterPlaceholder) {
+            return;
+          }
+          if (!widget.isLoadingChapter) {
+            setState(() {
+              _waitingCrossChapterPlaceholder = false;
+              _isDraggingTurn = false;
+              _dragSettling = false;
+              _dragDirection = 0;
+              _dragProgress = 0.0;
+            });
+          }
+        });
       }
     } else {
       if (!reduceMotion && _dragProgress > 0.01) {
@@ -1199,11 +1246,15 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       child: LayoutBuilder(
         builder: (context, constraints) {
           _viewportWidth = constraints.maxWidth;
+          final safeHorizontal = MediaQuery.paddingOf(context).horizontal;
+          final contentWidth =
+              (constraints.maxWidth - safeHorizontal).clamp(160.0, 4000.0);
+          _contentWidth = contentWidth;
           final isScrollMode =
               widget.settings.pageTurnMode == PageTurnMode.scroll;
           final useTwoColumns = !isScrollMode &&
               TextPaginator.isTwoColumnLayout(
-                constraints.maxWidth,
+                contentWidth,
                 widget.settings,
               );
           final secondPage = (useTwoColumns && clampedIndex + 1 < safePages.length)
@@ -2268,13 +2319,42 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     );
   }
 
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (_activeSelection == null || _isDraggingHandle) {
+      return false;
+    }
+    if (notification is ScrollStartNotification ||
+        notification is ScrollUpdateNotification) {
+      if (!_scrollSelectionSyncScheduled) {
+        _scrollSelectionSyncScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _scrollSelectionSyncScheduled = false;
+          if (!mounted || _activeSelection == null || _isDraggingHandle) {
+            return;
+          }
+          _computeAndEmitSelectionGeometry(isDragging: true);
+        });
+      }
+    } else if (notification is ScrollEndNotification) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _activeSelection == null || _isDraggingHandle) {
+          return;
+        }
+        _computeAndEmitSelectionGeometry(isDragging: false);
+      });
+    }
+    return false;
+  }
+
   Widget _buildScrollBody(
     AppTokens tokens,
     List<_ResolvedHighlightSpan> resolvedHighlights,
   ) {
     return ColoredBox(
       color: tokens.canvasBg,
-      child: ListView(
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _handleScrollNotification,
+        child: ListView(
         physics: _isDraggingHandle
             ? const NeverScrollableScrollPhysics()
             : const BouncingScrollPhysics(),
@@ -2312,6 +2392,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
               ),
             ),
         ],
+      ),
       ),
     );
   }

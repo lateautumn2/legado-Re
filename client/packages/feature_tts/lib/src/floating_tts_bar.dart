@@ -329,7 +329,12 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
         _playing = true;
         _consecutiveEmptySkips = 0;
       }
-      _notifyPlaying(_playing && _segments.isNotEmpty);
+      final shouldReportPlaying = _playing && _segments.isNotEmpty;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _notifyPlaying(shouldReportPlaying);
+        }
+      });
       if (_playing && _segments.isNotEmpty) {
         unawaited(_activeEngine.stop().then((_) => _speakCurrentSegment()));
       }

@@ -48,18 +48,28 @@ class AppReleaseInfo {
   }
 }
 
-/// Compares two dot-separated version strings numerically (`major.YY.MMDDNN`).
+/// Compares two dot-separated version strings numerically (`major.YY.MMDDNN`),
+/// with SemVer-compatible prerelease precedence (`-beta.1` < release).
 /// Returns > 0 if [a] is newer than [b], < 0 if older, and 0 if equal.
 int compareReleaseVersions(String a, String b) {
-  List<int>? parseParts(String raw) {
+  ({List<int> core, List<String> prerelease})? parseVersion(String raw) {
     var clean = AppReleaseInfo._stripLeadingV(raw);
     final plusIdx = clean.indexOf('+');
     if (plusIdx >= 0) {
       clean = clean.substring(0, plusIdx);
     }
+    var prerelease = const <String>[];
     final dashIdx = clean.indexOf('-');
     if (dashIdx >= 0) {
+      final preStr = clean.substring(dashIdx + 1).trim();
       clean = clean.substring(0, dashIdx);
+      if (preStr.isNotEmpty) {
+        prerelease = preStr
+            .split('.')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList(growable: false);
+      }
     }
     if (clean.isEmpty) return null;
     final segments = clean.split('.');
@@ -69,24 +79,46 @@ int compareReleaseVersions(String a, String b) {
       if (parsed == null) return null;
       nums.add(parsed);
     }
-    return nums;
+    return (core: nums, prerelease: prerelease);
   }
 
-  final partsA = parseParts(a);
-  final partsB = parseParts(b);
-  if (partsA == null || partsB == null) {
+  final parsedA = parseVersion(a);
+  final parsedB = parseVersion(b);
+  if (parsedA == null || parsedB == null) {
     return AppReleaseInfo._stripLeadingV(
       a,
     ).compareTo(AppReleaseInfo._stripLeadingV(b));
   }
-  final maxLen =
-      partsA.length > partsB.length ? partsA.length : partsB.length;
+  final maxLen = parsedA.core.length > parsedB.core.length
+      ? parsedA.core.length
+      : parsedB.core.length;
   for (var i = 0; i < maxLen; i++) {
-    final va = i < partsA.length ? partsA[i] : 0;
-    final vb = i < partsB.length ? partsB[i] : 0;
+    final va = i < parsedA.core.length ? parsedA.core[i] : 0;
+    final vb = i < parsedB.core.length ? parsedB.core[i] : 0;
     if (va != vb) return va.compareTo(vb);
   }
-  return 0;
+  final preA = parsedA.prerelease;
+  final preB = parsedB.prerelease;
+  if (preA.isEmpty && preB.isEmpty) return 0;
+  // A stable release always sorts newer than a prerelease of the same core.
+  if (preA.isEmpty) return 1;
+  if (preB.isEmpty) return -1;
+
+  final minPre = preA.length < preB.length ? preA.length : preB.length;
+  for (var i = 0; i < minPre; i++) {
+    final idA = preA[i];
+    final idB = preB[i];
+    if (idA == idB) continue;
+    final numA = int.tryParse(idA);
+    final numB = int.tryParse(idB);
+    if (numA != null && numB != null) {
+      return numA.compareTo(numB);
+    }
+    if (numA != null) return -1;
+    if (numB != null) return 1;
+    return idA.compareTo(idB);
+  }
+  return preA.length.compareTo(preB.length);
 }
 
 /// Returns whether [remoteVersion] is strictly newer than [currentVersion].

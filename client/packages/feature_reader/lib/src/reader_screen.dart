@@ -156,7 +156,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _refreshingChapter = false;
   bool _verifyingWebView = false;
   bool _isScreenLocked = false;
-  bool _isModalSheetOpen = false;
+  int _modalSheetDepth = 0;
+  bool get _isModalSheetOpen => _modalSheetDepth > 0;
   bool _isCurrentReaderRoute = true;
   Animation<double>? _routeAnimation;
   bool _routeOpenSettled = true;
@@ -236,20 +237,27 @@ class _ReaderScreenState extends State<ReaderScreen> {
     ));
   }
 
-  bool _chaptersStructureEquals(List<BookChapter> a, List<BookChapter> b) {
-    if (identical(a, b)) {
-      return true;
-    }
-    if (a.length != b.length) {
+  bool _currentChapterChanged(
+    List<BookChapter> oldChapters,
+    List<BookChapter> newChapters,
+  ) {
+    if (identical(oldChapters, newChapters)) {
       return false;
     }
-    if (a.isEmpty) {
+    if (oldChapters.isEmpty && newChapters.isEmpty) {
+      return false;
+    }
+    if (oldChapters.isEmpty != newChapters.isEmpty) {
       return true;
     }
-    return a.first.id == b.first.id &&
-        a.first.url == b.first.url &&
-        a.last.id == b.last.id &&
-        a.last.url == b.last.url;
+    if (_chapterIndex < 0 ||
+        _chapterIndex >= oldChapters.length ||
+        _chapterIndex >= newChapters.length) {
+      return true;
+    }
+    final oldCh = oldChapters[_chapterIndex];
+    final newCh = newChapters[_chapterIndex];
+    return oldCh.id != newCh.id || oldCh.url != newCh.url;
   }
 
   void _handleRouteAnimationStatus(AnimationStatus status) {
@@ -301,18 +309,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _lastLightThemePreset = widget.themePreset;
     }
 
-    final bookIdentityChanged = oldWidget.book.id != widget.book.id ||
+    final bookChanged = oldWidget.book.id != widget.book.id ||
         oldWidget.book.sourceUrl != widget.book.sourceUrl ||
         oldWidget.book.bookUrl != widget.book.bookUrl ||
-        oldWidget.book.originUrl != widget.book.originUrl ||
-        !_chaptersStructureEquals(oldWidget.chapters, widget.chapters);
+        oldWidget.book.originUrl != widget.book.originUrl;
 
-    if (bookIdentityChanged) {
-      _chapterIndex = _clampChapterIndex(widget.book.currentChapterIndex);
+    if (bookChanged ||
+        _currentChapterChanged(oldWidget.chapters, widget.chapters)) {
+      _chapterIndex = _clampChapterIndex(
+        bookChanged ? widget.book.currentChapterIndex : _chapterIndex,
+      );
       unawaited(
         _loadChapter(
           _chapterIndex,
-          initialPageIndex: widget.book.currentPageIndex,
+          initialPageIndex: bookChanged ? widget.book.currentPageIndex : 0,
         ),
       );
     }
@@ -346,9 +356,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     unawaited(
-      _platformController.setHideStatusBar(widget.readerSettings.hideStatusBar),
+      _platformController.setHideStatusBar(
+        _isCurrentReaderRoute && widget.readerSettings.hideStatusBar,
+      ),
     );
-    _platformController.setScreenWakeMode(widget.readerSettings.screenWakeMode);
+    _platformController.setScreenWakeMode(
+      _isCurrentReaderRoute
+          ? widget.readerSettings.screenWakeMode
+          : ReaderScreenWakeMode.system,
+    );
     final allowVolumeKeys = _isCurrentReaderRoute &&
         widget.readerSettings.volumeKeyPageTurn &&
         !_isScreenLocked &&
@@ -367,7 +383,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     _platformController.noteReaderInteraction();
-    final width = _lastViewportSize?.width ?? MediaQuery.sizeOf(context).width;
+    final fallbackWidth =
+        (MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal)
+            .clamp(160.0, 4000.0);
+    final width = _lastViewportSize?.width ?? fallbackWidth;
     if (direction < 0) {
       _previousPage(width);
     } else {
@@ -475,7 +494,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _advanceAutoTurn({bool swept = false}) {
-    final width = _lastViewportSize?.width ?? MediaQuery.sizeOf(context).width;
+    final fallbackWidth =
+        (MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal)
+            .clamp(160.0, 4000.0);
+    final width = _lastViewportSize?.width ?? fallbackWidth;
     if (_isAtEndOfBook(width)) {
       _setAutoTurnActive(false);
       _showToast('已读至全书末尾');
@@ -605,6 +627,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       setState(() {
         _loadingChapter = false;
         _challengeUrl = null;
+        _ttsInitialStartText = null;
+        _ttsInitialCharOffset = null;
         _chapterIndex = 0;
         _chapterTitle = widget.book.currentChapterTitle.isEmpty
             ? '正文'
@@ -630,6 +654,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _loadingChapter = true;
       _activeSelection = null;
       _clearSelectionNonce++;
+      _ttsInitialStartText = null;
+      _ttsInitialCharOffset = null;
     });
 
     void fail(String message) {
@@ -1128,13 +1154,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   Future<void> _runModalSheet(Future<void> Function() opener) async {
     _clearSelection();
-    setState(() => _isModalSheetOpen = true);
+    setState(() => _modalSheetDepth++);
     _syncPlatformCapabilities();
     try {
       await opener();
     } finally {
       if (mounted) {
-        setState(() => _isModalSheetOpen = false);
+        setState(() => _modalSheetDepth = math.max(0, _modalSheetDepth - 1));
         _syncPlatformCapabilities();
       }
     }
@@ -1834,7 +1860,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           );
           _ensurePaginated(paginationSize);
 
-          final step = _pageStep(viewportSize.width);
+          final step = _pageStep(paginationSize.width);
           final hasPrevPage =
               _pageIndex > 0 || _chapterIndex > 0;
           final hasNextPage = (_pages.isNotEmpty && _pageIndex + step < _pages.length) ||
@@ -1895,8 +1921,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   }
                   setState(() => _showOverlay = !_showOverlay);
                 },
-                onTapPrevious: () => _previousPage(viewportSize.width),
-                onTapNext: () => _nextPage(viewportSize.width),
+                onTapPrevious: () => _previousPage(paginationSize.width),
+                onTapNext: () => _nextPage(paginationSize.width),
                 onPreviousChapter: _chapterIndex > 0
                     ? () => unawaited(
                           _loadChapter(
@@ -1923,6 +1949,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 ReaderSelectionActionBubble(
                   selectionInfo: _activeSelection!,
                   viewportSize: viewportSize,
+                  bottomObstacleHeight: _showTtsBar ? 96.0 : 0.0,
                   onCopy: () => unawaited(_handleSelectionCopy(_activeSelection!)),
                   onReadAloud: () => _handleSelectionReadAloud(_activeSelection!),
                   onDict: () => _handleSelectionDict(_activeSelection!),

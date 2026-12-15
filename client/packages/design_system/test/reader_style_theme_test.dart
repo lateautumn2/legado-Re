@@ -51,7 +51,7 @@ void main() {
         final picture = recorder.endRecording();
         final image = await picture.toImage(180, 240);
         final data = (await image.toByteData())!;
-        final center = (120 * 180 + 90) * 4;
+        const center = (120 * 180 + 90) * 4;
         expect(data.getUint32(center), 0);
         final pixels = data.buffer.asUint8List();
         expect(pixels.every((byte) => byte == 0), style == ReaderStyle.paper);

@@ -80,9 +80,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _loadGeneration++;
     if (_fullscreen) {
       unawaited(
-        SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-          DeviceOrientation.portraitUp,
-        ]),
+        SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]),
       );
       unawaited(
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
@@ -273,9 +271,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         ]);
         await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       } else {
-        await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-          DeviceOrientation.portraitUp,
-        ]);
+        await SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]);
         await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       }
     } catch (_) {
@@ -529,7 +525,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (_fullscreen) {
       return Scaffold(
         backgroundColor: Colors.black,
-        body: SafeArea(child: _buildViewport()),
+        body: SafeArea(child: SizedBox.expand(child: _buildViewport())),
       );
     }
 

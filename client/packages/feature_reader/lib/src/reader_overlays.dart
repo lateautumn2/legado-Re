@@ -782,6 +782,7 @@ class ReaderSelectionActionBubble extends StatelessWidget {
     super.key,
     required this.selectionInfo,
     required this.viewportSize,
+    this.bottomObstacleHeight = 0.0,
     required this.onCopy,
     required this.onReadAloud,
     required this.onDict,
@@ -792,6 +793,7 @@ class ReaderSelectionActionBubble extends StatelessWidget {
 
   final ReaderSelectionInfo selectionInfo;
   final Size viewportSize;
+  final double bottomObstacleHeight;
   final VoidCallback onCopy;
   final VoidCallback onReadAloud;
   final VoidCallback onDict;
@@ -802,20 +804,33 @@ class ReaderSelectionActionBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final safePadding = MediaQuery.paddingOf(context);
     final rect = selectionInfo.selectionRect;
-    final flipBelow = rect.top < 112.0;
     const bubbleHeight = 52.0;
     const itemWidth = 52.0;
-    final bubbleWidth = math.min(viewportSize.width - 20.0, itemWidth * 6 + 12.0);
+    final availableWidth =
+        math.max(120.0, viewportSize.width - safePadding.horizontal - 20.0);
+    final bubbleWidth = math.min(availableWidth, itemWidth * 6 + 12.0);
+    final minLeft = safePadding.left + 10.0;
+    final maxLeft = math.max(
+      minLeft,
+      viewportSize.width - safePadding.right - bubbleWidth - 10.0,
+    );
     final rawLeft = rect.center.dx - bubbleWidth / 2;
-    final left = rawLeft
-        .clamp(10.0, math.max(10.0, viewportSize.width - bubbleWidth - 10.0))
-        .toDouble();
+    final left = rawLeft.clamp(minLeft, maxLeft).toDouble();
+    final minTop = safePadding.top + 12.0;
+    final maxTop = math.max(
+      minTop,
+      viewportSize.height -
+          safePadding.bottom -
+          bottomObstacleHeight -
+          bubbleHeight -
+          12.0,
+    );
+    final flipBelow = rect.top - bubbleHeight - 14.0 < minTop;
     final top = (flipBelow
-            ? (rect.bottom + 14.0)
-                .clamp(16.0, math.max(16.0, viewportSize.height - bubbleHeight - 24.0))
-            : (rect.top - bubbleHeight - 14.0)
-                .clamp(16.0, math.max(16.0, viewportSize.height - bubbleHeight - 24.0)))
+            ? (rect.bottom + 14.0).clamp(minTop, maxTop)
+            : (rect.top - bubbleHeight - 14.0).clamp(minTop, maxTop))
         .toDouble();
     final arrowLocalX =
         (rect.center.dx - left).clamp(18.0, bubbleWidth - 18.0).toDouble();
