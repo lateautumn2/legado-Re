@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:test/test.dart';
+
 import 'release.dart';
 
 void check(bool condition, String message) {
@@ -15,8 +17,30 @@ void rejects(void Function() body, String message) {
   throw StateError(message);
 }
 
+File _locateGradleProperties() {
+  final candidates = <File>[
+    File.fromUri(
+      Platform.script.resolve('../apps/reader_app/android/gradle.properties'),
+    ),
+    File('${Directory.current.path}/apps/reader_app/android/gradle.properties'),
+    File(
+      '${Directory.current.path}/client/apps/reader_app/android/gradle.properties',
+    ),
+  ];
+  for (final candidate in candidates) {
+    if (candidate.existsSync()) {
+      return candidate;
+    }
+  }
+  throw FileSystemException(
+    'Unable to locate apps/reader_app/android/gradle.properties from '
+    '${Directory.current.path} or ${Platform.script}',
+  );
+}
+
 void main() {
-  final version = ReleaseVersion.parseTag('3.26.121101');
+  test('Reading Re release validation', () {
+    final version = ReleaseVersion.parseTag('3.26.121101');
   check(version.pubspecVersion == '3.26.121101+26121101', 'pubspec metadata');
   check(version.androidCode == 26121101, 'Android chronological code');
   check(version.iosBuild == '2612.11.1', 'iOS build component widths');
@@ -69,9 +93,7 @@ void main() {
             '--build-name=3.26.121101 --build-number=26121101',
     'ARM64 split release targets one ABI with the chronological manifest code',
   );
-  final gradleProperties = File.fromUri(
-    Platform.script.resolve('../apps/reader_app/android/gradle.properties'),
-  ).readAsStringSync();
+  final gradleProperties = _locateGradleProperties().readAsStringSync();
   check(
     gradleProperties
         .split(RegExp(r'\r?\n'))
@@ -100,5 +122,6 @@ void main() {
             '--build-number=26121101',
     'Windows release uses the same human-readable tag',
   );
-  stdout.writeln('Reading Re release validation passed.');
+    stdout.writeln('Reading Re release validation passed.');
+  });
 }

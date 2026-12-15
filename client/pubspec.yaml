@@ -22,3 +22,6 @@ workspace:
   - packages/feature_manga
   - packages/feature_video
   - packages/feature_settings
+
+dev_dependencies:
+  test: any

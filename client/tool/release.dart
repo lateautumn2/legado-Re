@@ -44,8 +44,9 @@ class ReleaseVersion {
       r'^version:[^\S\r\n]*([1-9]\d{0,4})\.(\d{1,2})\.(\d{1,6})\+\d+(?:[ \t]*(?:#[^\r\n]*)?)\r?$',
       multiLine: true,
     ).firstMatch(yaml);
-    if (match == null)
+    if (match == null) {
       throw const FormatException('Missing release pubspec version.');
+    }
     final version = ReleaseVersion.parseTag(
       '${match[1]}.${match[2]!.padLeft(2, '0')}.${match[3]!.padLeft(6, '0')}',
     );
