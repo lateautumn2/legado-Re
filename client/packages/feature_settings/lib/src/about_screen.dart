@@ -1,25 +1,140 @@
+import 'dart:async';
+
 import 'package:design_system/design_system.dart';
 import 'package:feature_settings/src/reading_re_logo.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+/// Metadata for a published application release.
+class AppReleaseInfo {
+  const AppReleaseInfo({
+    required this.version,
+    this.releaseNotes = '',
+    this.releaseUrl = '',
+    this.publishedAt,
+  });
+
+  /// Parses a GitHub `/releases/latest` JSON payload.
+  factory AppReleaseInfo.fromGitHubJson(Map<String, Object?> json) {
+    final rawTag = (json['tag_name'] ?? '').toString().trim();
+    final rawName = (json['name'] ?? '').toString().trim();
+    final normalizedTag = _stripLeadingV(rawTag.isNotEmpty ? rawTag : rawName);
+    final rawBody = (json['body'] ?? '').toString().trim();
+    final rawUrl = (json['html_url'] ?? '').toString().trim();
+    final rawPublished = (json['published_at'] ?? '').toString().trim();
+    return AppReleaseInfo(
+      version: normalizedTag,
+      releaseNotes: rawBody,
+      releaseUrl: rawUrl.isNotEmpty
+          ? rawUrl
+          : 'https://github.com/lateautumn2/legado-Re/releases',
+      publishedAt: rawPublished.isEmpty ? null : DateTime.tryParse(rawPublished),
+    );
+  }
+
+  final String version;
+  final String releaseNotes;
+  final String releaseUrl;
+  final DateTime? publishedAt;
+
+  static String _stripLeadingV(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.length > 1 &&
+        (trimmed.startsWith('v') || trimmed.startsWith('V'))) {
+      return trimmed.substring(1).trim();
+    }
+    return trimmed;
+  }
+}
+
+/// Compares two dot-separated version strings numerically (`major.YY.MMDDNN`).
+/// Returns > 0 if [a] is newer than [b], < 0 if older, and 0 if equal.
+int compareReleaseVersions(String a, String b) {
+  List<int>? parseParts(String raw) {
+    var clean = AppReleaseInfo._stripLeadingV(raw);
+    final plusIdx = clean.indexOf('+');
+    if (plusIdx >= 0) {
+      clean = clean.substring(0, plusIdx);
+    }
+    final dashIdx = clean.indexOf('-');
+    if (dashIdx >= 0) {
+      clean = clean.substring(0, dashIdx);
+    }
+    if (clean.isEmpty) return null;
+    final segments = clean.split('.');
+    final nums = <int>[];
+    for (final seg in segments) {
+      final parsed = int.tryParse(seg.trim());
+      if (parsed == null) return null;
+      nums.add(parsed);
+    }
+    return nums;
+  }
+
+  final partsA = parseParts(a);
+  final partsB = parseParts(b);
+  if (partsA == null || partsB == null) {
+    return AppReleaseInfo._stripLeadingV(
+      a,
+    ).compareTo(AppReleaseInfo._stripLeadingV(b));
+  }
+  final maxLen =
+      partsA.length > partsB.length ? partsA.length : partsB.length;
+  for (var i = 0; i < maxLen; i++) {
+    final va = i < partsA.length ? partsA[i] : 0;
+    final vb = i < partsB.length ? partsB[i] : 0;
+    if (va != vb) return va.compareTo(vb);
+  }
+  return 0;
+}
+
+/// Returns whether [remoteVersion] is strictly newer than [currentVersion].
+bool hasNewerReleaseVersion(String currentVersion, String remoteVersion) {
+  final current = currentVersion.trim();
+  final remote = remoteVersion.trim();
+  if (current.isEmpty || remote.isEmpty) return false;
+  return compareReleaseVersions(remote, current) > 0;
+}
+
 class AboutScreen extends StatefulWidget {
   const AboutScreen({
     super.key,
     required this.onOpenAgreement,
     required this.onOpenPrivacy,
+    this.onCheckUpdate,
+    this.onOpenReleasePage,
   });
 
   final VoidCallback onOpenAgreement;
   final VoidCallback onOpenPrivacy;
+  final Future<AppReleaseInfo?> Function(String currentVersion)? onCheckUpdate;
+  final ValueChanged<String>? onOpenReleasePage;
 
   @override
   State<AboutScreen> createState() => _AboutScreenState();
 }
 
 class _AboutScreenState extends State<AboutScreen> {
-  late final Future<String?> _version = _loadVersion();
+  String? _version;
+  AppReleaseInfo? _latestRelease;
+  bool _checkingUpdate = false;
+  bool _userRequestedDialog = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_initVersion());
+  }
+
+  Future<void> _initVersion() async {
+    final resolved = await _loadVersion();
+    if (!mounted || resolved == null) return;
+    setState(() => _version = resolved);
+    if (widget.onCheckUpdate != null) {
+      await _checkForUpdate(resolved, userInitiated: false);
+    }
+  }
 
   Future<String?> _loadVersion() async {
     try {
@@ -37,10 +152,256 @@ class _AboutScreenState extends State<AboutScreen> {
     }
   }
 
+  bool get _hasUpdate {
+    final current = _version;
+    final latest = _latestRelease;
+    if (current == null || latest == null) return false;
+    return hasNewerReleaseVersion(current, latest.version);
+  }
+
+  Future<void> _handleVersionTap(String currentVersion) async {
+    if (_hasUpdate && _latestRelease != null) {
+      await _showUpdateDialog(currentVersion, _latestRelease!);
+      return;
+    }
+    if (_checkingUpdate) {
+      if (!_userRequestedDialog) {
+        setState(() => _userRequestedDialog = true);
+      }
+      return;
+    }
+    await _checkForUpdate(currentVersion, userInitiated: true);
+  }
+
+  Future<void> _checkForUpdate(
+    String currentVersion, {
+    required bool userInitiated,
+  }) async {
+    final checker = widget.onCheckUpdate;
+    if (checker == null) return;
+    setState(() {
+      _checkingUpdate = true;
+      if (userInitiated) {
+        _userRequestedDialog = true;
+      }
+    });
+    try {
+      final release = await checker(currentVersion);
+      if (!mounted) return;
+      final showFeedback = userInitiated || _userRequestedDialog;
+      setState(() {
+        _latestRelease = release;
+        _checkingUpdate = false;
+        _userRequestedDialog = false;
+      });
+      if (release == null || release.version.trim().isEmpty) {
+        if (showFeedback) {
+          _showSnackBar('未能获取最新版本信息');
+        }
+        return;
+      }
+      if (hasNewerReleaseVersion(currentVersion, release.version)) {
+        if (showFeedback) {
+          await _showUpdateDialog(currentVersion, release);
+        }
+      } else if (showFeedback) {
+        _showSnackBar('当前已是最新版本 ($currentVersion)');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      final showFeedback = userInitiated || _userRequestedDialog;
+      setState(() {
+        _checkingUpdate = false;
+        _userRequestedDialog = false;
+      });
+      if (showFeedback) {
+        _showSnackBar('检查更新失败，请检查网络后重试');
+      }
+    }
+  }
+
+  void _showSnackBar(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(message),
+        ),
+      );
+  }
+
+  Future<void> _showUpdateDialog(
+    String currentVersion,
+    AppReleaseInfo release,
+  ) async {
+    final tokens = context.tokens;
+    final theme = Theme.of(context);
+    final notes = release.releaseNotes.trim().isNotEmpty
+        ? release.releaseNotes.trim()
+        : '暂无版本更新说明。';
+    final published = release.publishedAt?.toLocal();
+    final publishedText = published == null
+        ? null
+        : '${published.year}-${published.month.toString().padLeft(2, '0')}-'
+              '${published.day.toString().padLeft(2, '0')}';
+
+    await showAppDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('发现新版本'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                children: [
+                  Text('当前版本：', style: theme.textTheme.bodyMedium),
+                  Text(
+                    currentVersion,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: tokens.inkSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 2,
+                children: [
+                  Text('最新版本：', style: theme.textTheme.bodyMedium),
+                  Text(
+                    release.version,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: tokens.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (publishedText != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Text(
+                        publishedText,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '版本更新说明',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    notes,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+          if (widget.onOpenReleasePage != null &&
+              release.releaseUrl.isNotEmpty)
+            FilledButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                widget.onOpenReleasePage!(release.releaseUrl);
+              },
+              child: const Text('前往下载'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVersionBadge(BuildContext context, String version) {
+    final tokens = context.tokens;
+    final hasUpdate = _hasUpdate;
+    final latest = _latestRelease;
+    final pill = MinimalPill(
+      label: '版本 $version',
+      onTap: widget.onCheckUpdate == null
+          ? null
+          : () => unawaited(_handleVersionTap(version)),
+    );
+    final badged = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        pill,
+        if (hasUpdate)
+          Positioned(
+            top: -2,
+            right: -2,
+            child: IgnorePointer(
+              child: Container(
+                key: const ValueKey<String>('about-update-badge'),
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE53935),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: tokens.cardSurface,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        badged,
+        if (_checkingUpdate && _userRequestedDialog) ...[
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 12,
+            height: 12,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.8,
+              color: tokens.accent,
+            ),
+          ),
+        ],
+      ],
+    );
+    if (widget.onCheckUpdate == null) {
+      return row;
+    }
+    return Tooltip(
+      message: hasUpdate && latest != null
+          ? '发现新版本 ${latest.version}，点击查看更新说明'
+          : '点击检测更新',
+      child: row,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final theme = Theme.of(context);
+    final version = _version;
     return Scaffold(
       backgroundColor: tokens.canvasBg,
       appBar: AppBar(title: const Text('关于阅读 Re')),
@@ -58,17 +419,11 @@ class _AboutScreenState extends State<AboutScreen> {
                   textAlign: TextAlign.center,
                   style: theme.textTheme.headlineSmall,
                 ),
-                FutureBuilder<String?>(
-                  future: _version,
-                  builder: (context, snapshot) {
-                    final version = snapshot.data;
-                    if (version == null) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Center(child: MinimalPill(label: '版本 $version')),
-                    );
-                  },
-                ),
+                if (version != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Center(child: _buildVersionBadge(context, version)),
+                  ),
                 const SizedBox(height: 8),
                 Text(
                   '阅读 Re 从阅读 R 演变而来，使用 Flutter 重构，旨在还原最原本的阅读体验。',

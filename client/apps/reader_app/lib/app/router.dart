@@ -263,6 +263,35 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => AboutScreen(
           onOpenAgreement: () => unawaited(context.push('/about/agreement')),
           onOpenPrivacy: () => unawaited(context.push('/about/privacy')),
+          onCheckUpdate: (_) async {
+            final res = await ref.read(httpClientProvider).send(
+              const NetworkRequest(
+                url:
+                    'https://api.github.com/repos/lateautumn2/legado-Re/releases/latest',
+                headers: <String, String>{
+                  'Accept': 'application/vnd.github+json',
+                  'User-Agent': 'Reading-Re',
+                },
+                timeout: Duration(seconds: 12),
+              ),
+            );
+            if (!res.isSuccessful) {
+              throw StateError('检查更新失败 (HTTP ${res.statusCode})');
+            }
+            final decoded = jsonDecode(res.body);
+            if (decoded is! Map) {
+              throw const FormatException('版本信息格式无效');
+            }
+            return AppReleaseInfo.fromGitHubJson(
+              decoded.map((k, v) => MapEntry(k.toString(), v)),
+            );
+          },
+          onOpenReleasePage: (url) => unawaited(
+            ref.read(webViewBridgeProvider).openInteractiveBrowser(
+              url: url,
+              title: '版本更新',
+            ),
+          ),
         ),
         routes: [
           _appRoute(
