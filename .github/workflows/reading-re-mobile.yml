@@ -47,6 +47,9 @@ jobs:
           git clone --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git "$SDK"
           test "$(git -C "$SDK" rev-parse HEAD)" = "$FLUTTER_COMMIT"
           printf '%s\n' "$SDK/bin" >> "$GITHUB_PATH"
+      - name: Resolve locked dependencies
+        working-directory: client
+        run: flutter pub get --enforce-lockfile
       - name: Validate release version
         shell: bash
         env:
@@ -54,7 +57,7 @@ jobs:
           GIT_REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          dart client/tool/release_test.dart
+          (cd client && dart test tool/release_test.dart)
           if [ "$GIT_REF_TYPE" = tag ]; then
             TAG="$GIT_REF_NAME"
           else
@@ -62,9 +65,6 @@ jobs:
           fi
           dart client/tool/release.dart metadata "$TAG" > "$RUNNER_TEMP/reading-re-version.json"
           printf 'BUILD_TAG=%s\n' "$TAG" >> "$GITHUB_ENV"
-      - name: Resolve locked dependencies
-        working-directory: client
-        run: flutter pub get --enforce-lockfile
       - name: Compile ARM64 debug APK (no release signing)
         if: github.ref_type != 'tag' || vars.READING_RE_ANDROID_CERT_SHA256 == ''
         run: dart client/tool/release.dart build apk-arm64 "$BUILD_TAG" --debug
@@ -162,6 +162,9 @@ jobs:
           git clone --depth 1 --branch "$FLUTTER_TAG" https://github.com/flutter/flutter.git "$SDK"
           test "$(git -C "$SDK" rev-parse HEAD)" = "$FLUTTER_COMMIT"
           printf '%s\n' "$SDK/bin" >> "$GITHUB_PATH"
+      - name: Resolve locked dependencies
+        working-directory: client
+        run: flutter pub get --enforce-lockfile
       - name: Validate release version
         shell: bash
         env:
@@ -169,7 +172,7 @@ jobs:
           GIT_REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          dart client/tool/release_test.dart
+          (cd client && dart test tool/release_test.dart)
           if [ "$GIT_REF_TYPE" = tag ]; then
             TAG="$GIT_REF_NAME"
           else
@@ -177,9 +180,6 @@ jobs:
           fi
           dart client/tool/release.dart metadata "$TAG" > "$RUNNER_TEMP/reading-re-version.json"
           printf 'BUILD_TAG=%s\n' "$TAG" >> "$GITHUB_ENV"
-      - name: Resolve locked dependencies
-        working-directory: client
-        run: flutter pub get --enforce-lockfile
       - name: Build and package unsigned iPhone ARM64 IPA
         shell: bash
         run: |
@@ -215,14 +215,22 @@ jobs:
             throw 'NuGet is required for the Windows WebView2 plugin'
           }
           Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $sdk 'bin') -Encoding utf8
+      - name: Resolve locked dependencies
+        working-directory: client
+        run: flutter pub get --enforce-lockfile
       - name: Validate release version
         shell: pwsh
         env:
           GIT_REF_NAME: ${{ github.ref_name }}
           GIT_REF_TYPE: ${{ github.ref_type }}
         run: |
-          dart client/tool/release_test.dart
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location client
+          try {
+            dart test tool/release_test.dart
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
           if ($env:GIT_REF_TYPE -eq 'tag') {
             $tag = $env:GIT_REF_NAME
           } else {
@@ -232,9 +240,6 @@ jobs:
           dart client/tool/release.dart verify $tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "BUILD_TAG=$tag" -Encoding utf8
-      - name: Resolve locked dependencies
-        working-directory: client
-        run: flutter pub get --enforce-lockfile
       - name: Build Windows and verify portable ZIP
         shell: pwsh
         run: |
