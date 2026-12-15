@@ -572,4 +572,75 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'nav-indicator decoration stays continuous without post-switch flash across styles',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      for (final style in AppStyle.values) {
+        var selected = 0;
+        final theme = AppTheme.build(
+          ThemePreset.paperLight,
+          AccentPreset.slateTeal,
+          appStyle: style,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey<AppStyle>(style),
+            theme: theme,
+            home: StatefulBuilder(
+              builder: (context, setState) => AdaptiveShell(
+                currentIndex: selected,
+                onSelect: (index) => setState(() => selected = index),
+                items: const [
+                  AdaptiveNavItem(
+                    label: '书架',
+                    icon: Icons.collections_bookmark_outlined,
+                    selectedIcon: Icons.collections_bookmark,
+                  ),
+                  AdaptiveNavItem(
+                    label: '发现',
+                    icon: Icons.explore_outlined,
+                    selectedIcon: Icons.explore,
+                  ),
+                ],
+                body: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        );
+
+        final indicatorFinder = find.byKey(const ValueKey('nav-indicator'));
+        final restDecoration =
+            tester.widget<Container>(indicatorFinder).decoration! as BoxDecoration;
+
+        await tester.tap(find.text('发现'));
+        await tester.pump();
+
+        for (final dt in const <int>[16, 48, 80, 140, 210]) {
+          await tester.pump(Duration(milliseconds: dt));
+          final dec =
+              tester.widget<Container>(indicatorFinder).decoration! as BoxDecoration;
+          if (style == AppStyle.liquidGlass) {
+            final grad = dec.gradient! as LinearGradient;
+            final border = dec.border! as Border;
+            expect(grad.colors.first.a, greaterThanOrEqualTo(0.279));
+            expect(border.top.color.a, greaterThanOrEqualTo(0.359));
+            expect(dec.boxShadow!.single.blurRadius, greaterThanOrEqualTo(9.9));
+          } else {
+            expect(dec, equals(restDecoration));
+          }
+        }
+
+        await tester.pumpAndSettle();
+        final finalDecoration =
+            tester.widget<Container>(indicatorFinder).decoration! as BoxDecoration;
+        expect(finalDecoration, equals(restDecoration));
+      }
+    },
+  );
 }

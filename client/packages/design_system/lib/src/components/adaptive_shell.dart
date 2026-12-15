@@ -233,42 +233,45 @@ class _NavigationLaneState extends State<_NavigationLane>
       );
     }
     final base = finish.tabDecoration(tokens);
-    if (lift <= 0.001) return base;
-    final isLiquid = finish.style == AppStyle.liquidGlass;
+    if (finish.style != AppStyle.liquidGlass || lift <= 0.001) {
+      return base;
+    }
     final activeFill = Color.alphaBlend(
-      tokens.accent.withValues(alpha: isLiquid ? .24 : .18),
-      tokens.cardSurface.withValues(alpha: isLiquid ? .76 : .92),
+      tokens.accent.withValues(alpha: .24),
+      tokens.cardSurface.withValues(alpha: .76),
     );
-    final fill = Color.lerp(base.color, activeFill, lift) ?? activeFill;
     final rimColor = Color.lerp(
       Colors.white.withValues(alpha: .72),
       tokens.accent.withValues(alpha: .45),
       0.30,
     )!;
-    return base.copyWith(
-      color: fill,
+    final lifted = BoxDecoration(
+      color: activeFill,
       gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          Colors.white.withValues(alpha: (isLiquid ? .34 : .20) * lift),
-          Colors.white.withValues(alpha: .02 * lift),
-          tokens.accent.withValues(alpha: .14 * lift),
+          Colors.white.withValues(alpha: .34),
+          Colors.white.withValues(alpha: .06),
+          tokens.accent.withValues(alpha: .18),
         ],
+        stops: const [0, .5, 1],
       ),
+      borderRadius: base.borderRadius,
       border: Border.all(
-        color: rimColor.withValues(alpha: (isLiquid ? .58 : .32) * lift),
+        color: rimColor.withValues(alpha: .58),
         width: 1.0,
       ),
       boxShadow: <BoxShadow>[
         BoxShadow(
-          color: tokens.accent.withValues(alpha: (isLiquid ? .22 : .14) * lift),
-          blurRadius: 14 * lift,
+          color: tokens.accent.withValues(alpha: .22),
+          blurRadius: 14,
           spreadRadius: -2,
-          offset: Offset(0, 3 * lift),
+          offset: const Offset(0, 3),
         ),
       ],
     );
+    return BoxDecoration.lerp(base, lifted, lift.clamp(0.0, 1.0)) ?? base;
   }
 
   @override
@@ -394,6 +397,7 @@ class _NavigationLaneState extends State<_NavigationLane>
                 splashColor: Colors.transparent,
                 highlightColor: Colors.transparent,
                 hoverColor: Colors.transparent,
+                focusColor: Colors.transparent,
                 child: Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: 2,
