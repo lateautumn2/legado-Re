@@ -3,7 +3,7 @@
 
   <h1>阅读 Re</h1>
 
-  <p>为阅读而做的开源客户端。用 Flutter 重构阅读 R，保留书源与本地阅读，界面回归书本。</p>
+  <p>阅读 Re 从阅读 R 演变而来，使用 Flutter 重构，旨在还原最原本的阅读体验。</p>
 
   <p>
     <a href="https://github.com/lateautumn2/legado-Re/releases">版本发布</a> ·
