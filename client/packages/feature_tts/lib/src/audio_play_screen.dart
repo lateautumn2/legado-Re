@@ -499,18 +499,19 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
       await _loadAndPlayChapter(_chapterIndex, autoPlay: true);
       return;
     }
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _errorMessage = null;
     });
     await _disposeBackends();
-    if (!mounted) {
+    if (!mounted || generation != _loadGeneration) {
       return;
     }
     await _prepareAndMaybePlay(
       target,
       autoPlay: true,
-      generation: _loadGeneration,
+      generation: generation,
     );
   }
 

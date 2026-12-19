@@ -17,6 +17,15 @@ class AiChatService {
 
   final HttpClientPort _httpClient;
   final Dio? _streamDio;
+  final Map<String, AiAttachmentWireMode> _preferredAttachmentModes =
+      <String, AiAttachmentWireMode>{};
+
+  static const int maxToolOutputChars = 12000;
+  static const Utf8Decoder _safeUtf8Decoder = Utf8Decoder(allowMalformed: true);
+
+  void dispose() {
+    _streamDio?.close(force: true);
+  }
 
   String normalizeBaseUrl(String raw) {
     var clean = raw.trim();
@@ -77,6 +86,7 @@ class AiChatService {
     String? systemPrompt,
     List<AiToolDefinition> tools = const <AiToolDefinition>[],
     int maxToolRounds = 5,
+    void Function(void Function() abort)? onAbortReady,
   }) async* {
     final base = normalizeBaseUrl(baseUrl);
     if (base.isEmpty) {
@@ -97,14 +107,21 @@ class AiChatService {
       ...history.where((m) => m.role != AiRole.system),
     ];
 
+    final hasAttachments = conversation.any((m) => m.attachments.isNotEmpty);
+    final targetKey = '$base|${model.trim()}';
+    var attachmentMode =
+        _preferredAttachmentModes[targetKey] ?? AiAttachmentWireMode.filePart;
     for (var round = 0; round < maxToolRounds; round++) {
       final assistantBuffer = StringBuffer();
       final pendingCalls = <int, _ToolCallAccumulator>{};
+      var holdBuffer =
+          hasAttachments && attachmentMode != AiAttachmentWireMode.inlineText;
+      var retryNextAttachmentMode = false;
 
       final requestPayload = <String, Object?>{
         'model': model.trim().isEmpty ? 'gpt-4o-mini' : model.trim(),
         'messages': conversation
-            .map((m) => m.toOpenAiJson())
+            .map((m) => m.toOpenAiJson(attachmentMode: attachmentMode))
             .toList(growable: false),
         'stream': true,
         if (tools.isNotEmpty)
@@ -113,19 +130,63 @@ class AiChatService {
               .toList(growable: false),
       };
 
+      String? finishReason;
+      var sawValidEvent = false;
+      final cancelToken = _streamDio != null ? CancelToken() : null;
+      if (cancelToken != null && onAbortReady != null) {
+        onAbortReady(() {
+          if (!cancelToken.isCancelled) {
+            cancelToken.cancel('cancelled_by_user');
+          }
+        });
+      }
       try {
         await for (final chunk in _performCompletionRound(
           url: '$base/chat/completions',
           apiKey: apiKey,
           payload: requestPayload,
+          cancelToken: cancelToken,
         )) {
           final parsed = _parseSseOrJsonPayload(chunk);
           if (parsed == null) {
             continue;
           }
+          sawValidEvent = true;
+          if (parsed.errorMessage != null) {
+            final nextMode = _nextAttachmentFallbackMode(
+              conversation,
+              attachmentMode,
+              parsed.errorMessage!,
+            );
+            if ((assistantBuffer.isEmpty || holdBuffer) && nextMode != null) {
+              _preferredAttachmentModes[targetKey] = nextMode;
+              attachmentMode = nextMode;
+              retryNextAttachmentMode = true;
+              round--;
+              break;
+            }
+            if (holdBuffer && assistantBuffer.isNotEmpty) {
+              yield AiStreamEvent(deltaText: assistantBuffer.toString());
+              holdBuffer = false;
+            }
+            yield AiStreamEvent(error: parsed.errorMessage, isDone: true);
+            return;
+          }
+          if (parsed.finishReason != null) {
+            finishReason = parsed.finishReason;
+          }
           if (parsed.deltaText.isNotEmpty) {
             assistantBuffer.write(parsed.deltaText);
-            yield AiStreamEvent(deltaText: parsed.deltaText);
+            if (holdBuffer) {
+              final snapshot = assistantBuffer.toString();
+              if (snapshot.length > 200 &&
+                  !_looksLikeAttachmentInability(snapshot, attachmentMode)) {
+                yield AiStreamEvent(deltaText: snapshot);
+                holdBuffer = false;
+              }
+            } else {
+              yield AiStreamEvent(deltaText: parsed.deltaText);
+            }
           }
           for (final partialCall in parsed.toolCallDeltas) {
             final acc = pendingCalls.putIfAbsent(
@@ -138,13 +199,80 @@ class AiChatService {
               argumentsPart: partialCall.argumentsPart,
             );
           }
+          if (holdBuffer && pendingCalls.isNotEmpty) {
+            if (assistantBuffer.isNotEmpty) {
+              yield AiStreamEvent(deltaText: assistantBuffer.toString());
+            }
+            holdBuffer = false;
+          }
         }
       } catch (error) {
-        yield AiStreamEvent(error: '$error', isDone: true);
+        if (error is DioException && CancelToken.isCancel(error)) {
+          yield const AiStreamEvent(isDone: true);
+          return;
+        }
+        final errorText = '$error';
+        final nextMode = _nextAttachmentFallbackMode(
+          conversation,
+          attachmentMode,
+          errorText,
+        );
+        if ((assistantBuffer.isEmpty || holdBuffer) && nextMode != null) {
+          _preferredAttachmentModes[targetKey] = nextMode;
+          attachmentMode = nextMode;
+          round--;
+          continue;
+        }
+        if (holdBuffer && assistantBuffer.isNotEmpty) {
+          yield AiStreamEvent(deltaText: assistantBuffer.toString());
+          holdBuffer = false;
+        }
+        yield AiStreamEvent(error: errorText, isDone: true);
         return;
       }
 
+      if (retryNextAttachmentMode) {
+        continue;
+      }
+
       if (pendingCalls.isEmpty) {
+        if (holdBuffer) {
+          final collected = assistantBuffer.toString();
+          if (collected.trim().isEmpty ||
+              _looksLikeAttachmentInability(collected, attachmentMode)) {
+            final nextMode = _nextAttachmentStep(attachmentMode);
+            if (nextMode != null) {
+              _preferredAttachmentModes[targetKey] = nextMode;
+              attachmentMode = nextMode;
+              round--;
+              continue;
+            }
+          }
+          if (collected.isNotEmpty) {
+            yield AiStreamEvent(deltaText: collected);
+          }
+          holdBuffer = false;
+        }
+        if (assistantBuffer.isEmpty && finishReason != null) {
+          final normalized = finishReason.toLowerCase();
+          if (normalized.contains('filter') ||
+              normalized.contains('safety') ||
+              normalized.contains('prohibited') ||
+              normalized.contains('block')) {
+            yield AiStreamEvent(
+              error: '上游模型触发内容安全策略拦截 ($finishReason)',
+              isDone: true,
+            );
+            return;
+          }
+        }
+        if (!sawValidEvent && assistantBuffer.isEmpty && finishReason == null) {
+          yield const AiStreamEvent(
+            error: '上游服务未返回有效的 OpenAI 流式或 JSON 响应，请检查 Base URL',
+            isDone: true,
+          );
+          return;
+        }
         yield const AiStreamEvent(isDone: true);
         return;
       }
@@ -156,6 +284,13 @@ class AiChatService {
           .toList(growable: false);
 
       if (resolvedCalls.isEmpty) {
+        if (!sawValidEvent && assistantBuffer.isEmpty && finishReason == null) {
+          yield const AiStreamEvent(
+            error: '上游服务未返回有效的 OpenAI 流式或 JSON 响应，请检查 Base URL',
+            isDone: true,
+          );
+          return;
+        }
         yield const AiStreamEvent(isDone: true);
         return;
       }
@@ -181,6 +316,10 @@ class AiChatService {
         } else {
           try {
             toolOutput = await tool.execute(call.decodeArguments());
+            if (toolOutput.length > maxToolOutputChars) {
+              toolOutput =
+                  '${toolOutput.substring(0, maxToolOutputChars)}\n...(工具输出过长已截断)';
+            }
           } catch (error) {
             toolOutput = '工具 "${call.name}" 执行失败: $error';
           }
@@ -207,6 +346,7 @@ class AiChatService {
     required String url,
     required String apiKey,
     required Map<String, Object?> payload,
+    CancelToken? cancelToken,
   }) async* {
     final dio = _streamDio;
     final encoded = jsonEncode(payload);
@@ -216,6 +356,7 @@ class AiChatService {
       final response = await dio.post<ResponseBody>(
         url,
         data: encoded,
+        cancelToken: cancelToken,
         options: Options(
           headers: <String, String>{
             ...headers,
@@ -224,7 +365,7 @@ class AiChatService {
           responseType: ResponseType.stream,
           sendTimeout: const Duration(seconds: 30),
           receiveTimeout: const Duration(seconds: 120),
-          validateStatus: (code) => code != null && code < 500,
+          validateStatus: (code) => code != null,
         ),
       );
       final status = response.statusCode ?? 500;
@@ -233,12 +374,12 @@ class AiChatService {
         throw StateError('AI 接口返回空响应 ($status)');
       }
       if (status < 200 || status >= 300) {
-        final rawError = await utf8.decoder.bind(body.stream).join();
+        final rawError = await _safeUtf8Decoder.bind(body.stream).join();
         throw StateError('AI 接口错误 ($status): $rawError');
       }
 
       final lineBuffer = StringBuffer();
-      await for (final chunk in utf8.decoder.bind(body.stream)) {
+      await for (final chunk in _safeUtf8Decoder.bind(body.stream)) {
         lineBuffer.write(chunk);
         final current = lineBuffer.toString();
         final lines = current.split('\n');
@@ -303,6 +444,17 @@ class AiChatService {
       if (decoded is! Map) {
         return null;
       }
+      final rawError = decoded['error'];
+      if (rawError != null) {
+        final msg = rawError is Map
+            ? (rawError['message']?.toString() ?? jsonEncode(rawError))
+            : rawError.toString();
+        return _ParsedChunk(
+          deltaText: '',
+          toolCallDeltas: const <_ToolCallDelta>[],
+          errorMessage: 'AI 接口错误: $msg',
+        );
+      }
       final choices = decoded['choices'];
       if (choices is! List || choices.isEmpty) {
         return null;
@@ -311,10 +463,18 @@ class AiChatService {
       if (first is! Map) {
         return null;
       }
+      final finishReason = first['finish_reason']?.toString();
       final deltaOrMessage = (first['delta'] is Map)
           ? first['delta'] as Map
           : (first['message'] is Map ? first['message'] as Map : null);
       if (deltaOrMessage == null) {
+        if (finishReason != null && finishReason.isNotEmpty) {
+          return _ParsedChunk(
+            deltaText: '',
+            toolCallDeltas: const <_ToolCallDelta>[],
+            finishReason: finishReason,
+          );
+        }
         return null;
       }
 
@@ -342,10 +502,77 @@ class AiChatService {
       return _ParsedChunk(
         deltaText: text,
         toolCallDeltas: toolCallDeltas,
+        finishReason: finishReason,
       );
     } catch (_) {
       return null;
     }
+  }
+
+  AiAttachmentWireMode? _nextAttachmentStep(AiAttachmentWireMode currentMode) {
+    switch (currentMode) {
+      case AiAttachmentWireMode.filePart:
+        return AiAttachmentWireMode.inlineText;
+      case AiAttachmentWireMode.inlineText:
+        return null;
+    }
+  }
+
+  bool _looksLikeAttachmentInability(
+    String text,
+    AiAttachmentWireMode currentMode,
+  ) {
+    if (currentMode != AiAttachmentWireMode.filePart) {
+      return false;
+    }
+    final lower = text.toLowerCase();
+    return lower.contains('[attachment text/plain]') ||
+        lower.contains('无法在当前环境下读取本地附件') ||
+        lower.contains('未包含具体的文本内容') ||
+        lower.contains('无法读取附件');
+  }
+
+  AiAttachmentWireMode? _nextAttachmentFallbackMode(
+    List<AiChatMessage> conversation,
+    AiAttachmentWireMode currentMode,
+    String errorText,
+  ) {
+    final next = _nextAttachmentStep(currentMode);
+    if (next == null || !conversation.any((m) => m.attachments.isNotEmpty)) {
+      return null;
+    }
+    final lower = errorText.toLowerCase();
+    if (lower.contains('safety') ||
+        lower.contains('prohibited') ||
+        lower.contains('policy') ||
+        lower.contains('filter') ||
+        lower.contains('api key') ||
+        lower.contains('unauthorized') ||
+        lower.contains('authentication') ||
+        lower.contains('model not found') ||
+        lower.contains('does not exist') ||
+        lower.contains('rate limit') ||
+        lower.contains('quota') ||
+        lower.contains('(401)') ||
+        lower.contains('(403)') ||
+        lower.contains('(404)') ||
+        lower.contains('(429)')) {
+      return null;
+    }
+    final looksLikeFormatOrServerSchemaError =
+        lower.contains('file_data') ||
+        lower.contains('file part') ||
+        lower.contains('type: file') ||
+        lower.contains('content part') ||
+        lower.contains('multimodal') ||
+        lower.contains('unsupported content') ||
+        lower.contains('converting file') ||
+        (lower.contains('file') &&
+            (lower.contains('unsupported') ||
+                lower.contains('invalid') ||
+                lower.contains('unknown') ||
+                lower.contains('error')));
+    return looksLikeFormatOrServerSchemaError ? next : null;
   }
 
   Map<String, String> _buildHeaders(String apiKey) {
@@ -387,10 +614,14 @@ class _ParsedChunk {
   const _ParsedChunk({
     required this.deltaText,
     required this.toolCallDeltas,
+    this.errorMessage,
+    this.finishReason,
   });
 
   final String deltaText;
   final List<_ToolCallDelta> toolCallDeltas;
+  final String? errorMessage;
+  final String? finishReason;
 }
 
 class _ToolCallAccumulator {

@@ -173,7 +173,11 @@ class AppCacheManagement {
     bool remove = false,
     bool Function(String name)? accepts,
   }) async {
-    final parent = await (await base()).resolveSymbolicLinks();
+    final baseDir = await base();
+    if (!await baseDir.exists()) {
+      return (count: 0, bytes: 0);
+    }
+    final parent = await baseDir.resolveSymbolicLinks();
     final root = p.join(parent, subdirectory);
     // A link here could point into Documents or out of the app sandbox.
     if (await FileSystemEntity.type(root, followLinks: false) !=
@@ -198,7 +202,13 @@ class AppCacheManagement {
         continue;
       }
       final length = await entity.length();
-      if (remove) await entity.delete();
+      if (remove) {
+        try {
+          await entity.delete();
+        } on FileSystemException {
+          continue;
+        }
+      }
       bytes += length;
       count++;
     }

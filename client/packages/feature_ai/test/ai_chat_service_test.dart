@@ -158,5 +158,73 @@ data: [DONE]
       final output = await tools.single.execute(const <String, Object?>{'term': '物理'});
       expect(output, 'MCP结果: 量子力学');
     });
+
+    test('streamChat falls back directly from filePart to inlineText on 500 schema error and remembers working mode', () async {
+      var attempt = 0;
+      final client = _FakeHttpClient((request) async {
+        attempt++;
+        final bodyMap = jsonDecode(request.body as String) as Map;
+        final msgs = bodyMap['messages'] as List;
+        final userMsg = msgs.last as Map;
+        if (attempt == 1) {
+          final contentList = userMsg['content'] as List;
+          expect((contentList[0] as Map)['type'], 'text');
+          expect((contentList[1] as Map)['type'], 'file');
+          final fileObj = (contentList[1] as Map)['file'] as Map;
+          expect(fileObj['filename'], 'chap.txt');
+          expect(
+            fileObj['file_data'],
+            startsWith('data:text/plain;base64,'),
+          );
+          return const NetworkResponse(
+            statusCode: 500,
+            body: '{"error":{"message":"internal error converting file part"}}',
+          );
+        }
+        expect(userMsg['content'], isA<String>());
+        expect(userMsg['content'], contains('章节正文内容'));
+        return const NetworkResponse(
+          statusCode: 200,
+          body: 'data: {"choices":[{"delta":{"content":"总结完成"}}]}\n\ndata: [DONE]\n',
+        );
+      });
+
+      final service = AiChatService(httpClient: client);
+      const attachmentMsg = AiChatMessage(
+        id: 'u1',
+        role: AiRole.user,
+        content: '请总结',
+        attachments: <AiTextAttachment>[
+          AiTextAttachment(filename: 'chap.txt', content: '章节正文内容'),
+        ],
+      );
+      final events = await service
+          .streamChat(
+            baseUrl: 'https://api.example.com/v1',
+            apiKey: 'sk-test',
+            model: 'test-model',
+            systemPrompt: 'pure agent',
+            history: const <AiChatMessage>[attachmentMsg],
+          )
+          .toList();
+
+      expect(attempt, 2);
+      expect(events.where((e) => e.deltaText == '总结完成'), hasLength(1));
+      expect(events.last.isDone, isTrue);
+      expect(events.any((e) => e.error != null), isFalse);
+
+      // Next request to the same baseUrl+model goes straight to inlineText.
+      final secondEvents = await service
+          .streamChat(
+            baseUrl: 'https://api.example.com/v1',
+            apiKey: 'sk-test',
+            model: 'test-model',
+            systemPrompt: 'pure agent',
+            history: const <AiChatMessage>[attachmentMsg],
+          )
+          .toList();
+      expect(attempt, 3);
+      expect(secondEvents.where((e) => e.deltaText == '总结完成'), hasLength(1));
+    });
   });
 }

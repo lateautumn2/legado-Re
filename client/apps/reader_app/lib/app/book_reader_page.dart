@@ -85,7 +85,8 @@ class _BookReaderRoute extends PageRoute<void> {
     if (!hasRemoteBookCover(url)) return;
     final ctx = navigator?.context;
     if (ctx == null) return;
-    final cache = BookCoverImageScope.maybeOf(ctx);
+    final scope = ctx.getInheritedWidgetOfExactType<BookCoverImageScope>();
+    final cache = scope?.notifier;
     if (cache == null) return;
 
     void pinBytes(Uint8List? bytes) {

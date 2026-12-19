@@ -39,6 +39,7 @@ class SqliteBookSourceRepository implements BookSourceRepository {
     final executionPolicy = _parsePolicy(row['execution_policy'] as String?);
     final weight = row['weight'] as int;
     final comment = row['comment'] as String;
+    final hasVarRow = row['var_value'] != null;
     final variable = (row['var_value'] as String?) ?? '';
 
     if (rawJson.trim().isNotEmpty) {
@@ -66,7 +67,7 @@ class SqliteBookSourceRepository implements BookSourceRepository {
             executionPolicy: executionPolicy,
             weight: weight,
             comment: comment,
-            variable: variable.isNotEmpty ? variable : parsed.variable,
+            variable: hasVarRow ? variable : parsed.variable,
           );
         }
       } catch (_) {
@@ -92,7 +93,7 @@ class SqliteBookSourceRepository implements BookSourceRepository {
   @override
   Future<List<BookSource>> listSources() async {
     final rows = _database.raw.select('''
-      SELECT book_sources.*, COALESCE(source_variables.value, '') AS var_value
+      SELECT book_sources.*, source_variables.value AS var_value
       FROM book_sources
       LEFT JOIN source_variables ON source_variables.source_url = book_sources.url
       ORDER BY
@@ -105,7 +106,7 @@ class SqliteBookSourceRepository implements BookSourceRepository {
   @override
   Future<BookSource?> getSourceByUrl(String url) async {
     final rows = _database.raw.select('''
-      SELECT book_sources.*, COALESCE(source_variables.value, '') AS var_value
+      SELECT book_sources.*, source_variables.value AS var_value
       FROM book_sources
       LEFT JOIN source_variables ON source_variables.source_url = book_sources.url
       WHERE book_sources.url = ?
@@ -183,14 +184,24 @@ class SqliteBookSourceRepository implements BookSourceRepository {
 
   @override
   Future<void> removeSource(String url) async {
-    final stmt = _database.raw.prepare(
-      'DELETE FROM book_sources WHERE url = ?;',
-    );
-    try {
-      stmt.execute(<Object?>[url]);
-    } finally {
-      stmt.close();
-    }
+    _database.runInTransaction(() {
+      final stmt = _database.raw.prepare(
+        'DELETE FROM book_sources WHERE url = ?;',
+      );
+      try {
+        stmt.execute(<Object?>[url]);
+      } finally {
+        stmt.close();
+      }
+      final varStmt = _database.raw.prepare(
+        'DELETE FROM source_variables WHERE source_url = ?;',
+      );
+      try {
+        varStmt.execute(<Object?>[url]);
+      } finally {
+        varStmt.close();
+      }
+    });
   }
 
   @override

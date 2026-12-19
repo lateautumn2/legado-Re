@@ -397,6 +397,9 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
       setState(() {
         _book = result.book;
         _chapters = result.chapters;
+        _errorText = null;
+        _challengeUrl = null;
+        _challengeHeaders = const <String, String>{};
       });
     } catch (error) {
       if (!mounted) {
@@ -519,6 +522,8 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
+        notificationPredicate: (_) =>
+            widget.onRefreshDetail != null && !_book.isLocal,
         color: tokens.accent,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),

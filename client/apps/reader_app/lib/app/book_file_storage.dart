@@ -83,7 +83,11 @@ class BookFileStorage {
         }
         return await file.rename(target.path);
       } finally {
-        await staging.delete(recursive: true);
+        try {
+          await staging.delete(recursive: true);
+        } catch (_) {
+          // Do not mask the primary write/rename error on Windows locked files.
+        }
       }
     } on FileSystemException {
       if (customPath == null) rethrow;

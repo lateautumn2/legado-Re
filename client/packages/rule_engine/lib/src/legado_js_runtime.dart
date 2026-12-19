@@ -277,8 +277,6 @@ class LegadoJsRuntime {
     final candidates = <String>{
       if (baseUrl.isNotEmpty) baseUrl,
       if (source != null && source.url.isNotEmpty) source.url,
-      'https://fanqienovel.com',
-      'https://www.69shuba.com',
     };
     if (source != null) {
       _collectCandidateHostsFromText(source.variable, candidates);
@@ -721,6 +719,7 @@ class LegadoJsRuntime {
       if (bridge == null) {
         return '';
       }
+      SourceRequestDeadline.check();
       final list = args is List ? args : <dynamic>[args];
       final op = list.isNotEmpty ? (list[0]?.toString() ?? 'webView') : 'webView';
       final htmlArg = list.length > 1 ? list[1]?.toString() : null;
@@ -730,11 +729,16 @@ class LegadoJsRuntime {
         baseUrl.isNotEmpty ? baseUrl : (source?.url ?? ''),
         urlArg,
       );
+      final webViewTimeout = SourceRequestDeadline.limitTransportTimeout(
+            const Duration(seconds: 20),
+          ) ??
+          const Duration(seconds: 20);
       if (op == 'webViewGetSource') {
         final res = await bridge.fetchWithHeadlessWebView(
           url: targetUrl,
           html: (htmlArg == null || htmlArg.isEmpty) ? null : htmlArg,
           sourceRegex: (ruleArg == null || ruleArg.isEmpty) ? null : ruleArg,
+          timeout: webViewTimeout,
         );
         return res.matchedResource ?? res.html;
       }
@@ -744,6 +748,7 @@ class LegadoJsRuntime {
           html: (htmlArg == null || htmlArg.isEmpty) ? null : htmlArg,
           overrideUrlRegex:
               (ruleArg == null || ruleArg.isEmpty) ? null : ruleArg,
+          timeout: webViewTimeout,
         );
         return res.matchedResource ?? res.html;
       }
@@ -751,6 +756,7 @@ class LegadoJsRuntime {
         url: targetUrl,
         html: (htmlArg == null || htmlArg.isEmpty) ? null : htmlArg,
         js: (ruleArg == null || ruleArg.isEmpty) ? null : ruleArg,
+        timeout: webViewTimeout,
       );
       return res.html;
     });
@@ -1024,10 +1030,20 @@ class LegadoJsRuntime {
       'removeCookie': ([Object? url]) {
         final target = url?.toString().trim() ?? '';
         _runtimeVariables.remove('cookie:$target');
+        _runtimeVariables.removeWhere(
+          (k, _) => k.startsWith('cookieKey:$target:'),
+        );
         final uri = _tryParseCookieUri(target);
         if (uri != null && uri.host.isNotEmpty) {
-          _runtimeVariables.remove('cookie:${uri.host.toLowerCase()}');
-          _cookieStore?.removeCookies(uri);
+          final hostLower = uri.host.toLowerCase();
+          _runtimeVariables.remove('cookie:$hostLower');
+          _runtimeVariables.removeWhere(
+            (k, _) => k.startsWith('cookieKey:$hostLower:'),
+          );
+          final store = _cookieStore;
+          if (store != null) {
+            unawaited(store.removeCookies(uri).catchError((_) {}));
+          }
         }
         return true;
       },

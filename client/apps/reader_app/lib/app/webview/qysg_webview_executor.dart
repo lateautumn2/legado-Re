@@ -1053,19 +1053,19 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     );
     register(
       handlerName: 'back',
-      callback: (_) {
-        navigatorKey.currentState?.maybePop();
-        return true;
-      },
+      callback: (_) => false,
     );
     register(
       handlerName: 'openurl',
       callback: (List<dynamic> args) async {
-        final url = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
-        if (url.startsWith('http://') || url.startsWith('https://')) {
+        final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
+        final parsed = Uri.tryParse(rawUrl.trim());
+        if (parsed != null &&
+            (parsed.scheme == 'http' || parsed.scheme == 'https') &&
+            parsed.host.isNotEmpty) {
           sessionState.openedInteractiveBrowser = true;
           await _webViewBridge.openInteractiveBrowser(
-            url: url,
+            url: parsed.toString(),
             title: source.name,
           );
           sessionState.lastChallenge = null;
@@ -1216,9 +1216,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       const __src = code;
       let __fn;
       try {
-        __fn = new Function('return (async function(){ return (' + __src + '); })')();
+        __fn = new Function('return (async function(){ return (\n' + __src + '\n); })')();
       } catch (_) {
-        __fn = new Function('return (async function(){ ' + __src + '; })')();
+        __fn = new Function('return (async function(){ \n' + __src + '\n; })')();
       }
       return await __fn();
       ''',

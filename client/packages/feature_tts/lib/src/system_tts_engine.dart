@@ -79,7 +79,6 @@ class SystemTtsEngine implements TtsEnginePort {
     if (_initialized) {
       return;
     }
-    _initialized = true;
     try {
       final targetLocale = voiceLocale.trim().isEmpty ? 'zh-CN' : voiceLocale;
       if (voiceName.trim().isNotEmpty) {
@@ -98,7 +97,9 @@ class SystemTtsEngine implements TtsEnginePort {
       _tts.setErrorHandler((msg) {
         _onError?.call('原生 TTS 失败: $msg');
       });
+      _initialized = true;
     } on MissingPluginException {
+      _initialized = true;
       // Headless tests or unsupported desktop environments.
     } on PlatformException catch (error) {
       _onError?.call('原生 TTS 初始化失败: ${error.message ?? error.code}');
@@ -461,8 +462,10 @@ class HttpTtsEngine
     );
   }
 
+  DioHttpClient? _ownedHttpClient;
+
   String _cacheKey(String normalized, double rate) =>
-      '$urlTemplate|$openAiModel|$openAiVoice|${rate.toStringAsFixed(2)}|$normalized';
+      '$urlTemplate|$headers|$contentType|$openAiSpeechMode|$openAiModel|$openAiVoice|${rate.toStringAsFixed(2)}|$normalized';
 
   Future<Uint8List> synthesize(String text, {double rate = 1.0}) async {
     final normalized = normalizeTtsText(text);
@@ -474,7 +477,7 @@ class HttpTtsEngine
     }
     final cacheKey = _cacheKey(normalized, rate);
     return _byteCache.getOrLoad(cacheKey, () async {
-      final client = httpClient ?? DioHttpClient();
+      final client = httpClient ?? (_ownedHttpClient ??= DioHttpClient());
       final request = buildRequest(normalized, rate: rate);
       final response = await client.send(request);
       if (!response.isSuccessful) {
@@ -482,7 +485,11 @@ class HttpTtsEngine
       }
       final bytes = response.rawBytes.isNotEmpty
           ? Uint8List.fromList(response.rawBytes)
-          : Uint8List.fromList(latin1.encode(response.body));
+          : Uint8List.fromList(
+              response.body.codeUnits.every((c) => c <= 0xFF)
+                  ? latin1.encode(response.body)
+                  : utf8.encode(response.body),
+            );
       if (bytes.isEmpty) {
         throw StateError('HTTP TTS 返回空音频');
       }
@@ -595,6 +602,9 @@ class HttpTtsEngine
     } on MissingPluginException {
       // Ignore missing audio plugin in tests.
     } catch (_) {}
+    _ownedPlayer = null;
+    _ownedHttpClient?.close(force: true);
+    _ownedHttpClient = null;
   }
 }
 

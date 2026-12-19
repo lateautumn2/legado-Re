@@ -83,7 +83,11 @@ class DiscoverKindsCache {
           );
         }),
       );
-      return kinds.isEmpty ? null : kinds;
+      if (kinds.isEmpty) return null;
+      _last.remove(key);
+      _last[key] = kinds;
+      if (_last.length > _maxEntries) _last.remove(_last.keys.first);
+      return kinds;
     } catch (_) {
       return null;
     }

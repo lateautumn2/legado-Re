@@ -64,7 +64,7 @@ class LocalBookImporter {
         imageOutputDir = p.join(
           docsDir.path,
           'epub_images',
-          '${DateTime.now().millisecondsSinceEpoch}',
+          '${DateTime.now().microsecondsSinceEpoch}',
         );
       }
     } catch (_) {
@@ -104,9 +104,26 @@ class LocalBookImporter {
         )
         .toList(growable: false);
 
-    await _bookRepository.upsertBook(savedBook);
-    await _chapterRepository.replaceChapters(savedBook.id, chapters);
-    return savedBook;
+    try {
+      await _bookRepository.upsertBook(savedBook);
+      await _chapterRepository.replaceChapters(savedBook.id, chapters);
+      return savedBook;
+    } catch (_) {
+      try {
+        if (await savedFile.exists()) {
+          await savedFile.delete();
+        }
+      } catch (_) {}
+      if (imageOutputDir != null) {
+        try {
+          final imgDir = Directory(imageOutputDir);
+          if (await imgDir.exists()) {
+            await imgDir.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 
   // Keep only the parser and serializable inputs in the closure; the importer

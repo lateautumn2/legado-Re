@@ -20,6 +20,7 @@ class AiFloatingPanel extends StatefulWidget {
     this.chatService,
     this.resolveTools,
     this.history,
+    this.onSelectModel,
   });
 
   final String modelName;
@@ -32,6 +33,7 @@ class AiFloatingPanel extends StatefulWidget {
   final AiChatService? chatService;
   final Future<List<AiToolDefinition>> Function()? resolveTools;
   final AiConversationHistory? history;
+  final ValueChanged<String>? onSelectModel;
 
   @override
   AiFloatingPanelState createState() => AiFloatingPanelState();
@@ -52,48 +54,145 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
   int _requestGeneration = 0;
   bool _historyOpen = false;
 
+  static const int _maxReadingContextChars = 16000;
+
   StreamSubscription<AiStreamEvent>? _streamSub;
+  void Function()? _abortActiveRequest;
+  Timer? _streamFlushTimer;
+  final StringBuffer _streamBuffer = StringBuffer();
+  String? _activeAssistantId;
   bool _streaming = false;
   String? _statusBanner;
 
   @override
   void dispose() {
+    _streamFlushTimer?.cancel();
+    _flushStreamBuffer(notify: false);
     if (_streaming) _persistConversation(showFailure: false);
+    _abortActiveRequest?.call();
+    _abortActiveRequest = null;
     unawaited(_streamSub?.cancel());
     _promptController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
+  void _flushStreamBuffer({bool notify = true}) {
+    final assistantId = _activeAssistantId;
+    if (assistantId == null || _streamBuffer.isEmpty) {
+      return;
+    }
+    final nextContent = _streamBuffer.toString();
+    void apply() {
+      final idx = _messages.indexWhere((m) => m.id == assistantId);
+      if (idx >= 0) {
+        _messages[idx] = _messages[idx].copyWith(content: nextContent);
+      }
+    }
+
+    if (notify && mounted) {
+      setState(apply);
+      _scrollToBottom();
+    } else {
+      apply();
+    }
+  }
+
+  void _scheduleStreamFlush() {
+    if (_streamFlushTimer?.isActive ?? false) {
+      return;
+    }
+    _streamFlushTimer = Timer(const Duration(milliseconds: 50), () {
+      _flushStreamBuffer();
+    });
+  }
+
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scrollController.hasClients) {
-        unawaited(
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
-          ),
-        );
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       }
     });
   }
 
+  String get _activeModel {
+    final configured = widget.settings?.aiModel.trim() ?? '';
+    return configured.isNotEmpty ? configured : widget.modelName;
+  }
+
+  AiAgentProfile? get _activeAgent =>
+      widget.settings?.resolveAgentForModel(_activeModel);
+
   String _buildSystemPrompt() {
-    final buffer = StringBuffer('你是阅读 Re 的内置 AI 阅读助手，回答简洁清晰、中文优先。');
+    final agent = _activeAgent;
+    if (agent != null && agent.content.trim().isNotEmpty) {
+      return agent.content.trim();
+    }
+    return AiAgentProfile.builtInDefault.content;
+  }
+
+  String? _buildReadingTxtContent() {
+    final parts = <String>[];
     if (widget.bookTitle != null && widget.bookTitle!.trim().isNotEmpty) {
-      buffer.write('\n当前阅读书籍：《${widget.bookTitle!.trim()}》');
+      parts.add('书名：《${widget.bookTitle!.trim()}》');
     }
     if (widget.chapterTitle != null && widget.chapterTitle!.trim().isNotEmpty) {
-      buffer.write('\n当前章节：${widget.chapterTitle!.trim()}');
+      parts.add('章节：${widget.chapterTitle!.trim()}');
     }
     if (widget.readingContext != null &&
         widget.readingContext!.trim().isNotEmpty) {
       final raw = widget.readingContext!.trim();
-      final clipped = raw.length > 2600 ? raw.substring(0, 2600) : raw;
-      buffer.write('\n以下是当前章节片段供参考：\n$clipped');
+      final clipped = raw.length > _maxReadingContextChars
+          ? '${raw.substring(0, _maxReadingContextChars)}\n\n...(章节正文过长，已截取前 $_maxReadingContextChars 字)'
+          : raw;
+      parts.add('');
+      parts.add(clipped);
     }
-    return buffer.toString();
+    if (parts.isEmpty) {
+      return null;
+    }
+    return parts.join('\n');
+  }
+
+  String _buildReadingTxtFilename() {
+    final rawBook = widget.bookTitle?.trim() ?? '';
+    final rawChapter = widget.chapterTitle?.trim() ?? '';
+    final base = <String>[
+      if (rawBook.isNotEmpty) rawBook,
+      if (rawChapter.isNotEmpty) rawChapter,
+    ].join('_');
+    final sanitized = (base.isEmpty ? 'chapter' : base)
+        .replaceAll(RegExp(r'[\\/:*?"<>|\r\n]+'), '_')
+        .trim();
+    return '${sanitized.isEmpty ? 'chapter' : sanitized}.txt';
+  }
+
+  AiTextAttachment? _packageReadingContextAsTxt() {
+    final txtContent = _buildReadingTxtContent();
+    if (txtContent == null) {
+      return null;
+    }
+    return AiTextAttachment(
+      filename: _buildReadingTxtFilename(),
+      content: txtContent,
+    );
+  }
+
+  List<AiChatMessage> _attachReadingContext(List<AiChatMessage> history) {
+    final firstUserIdx = history.indexWhere((m) => m.role == AiRole.user);
+    if (firstUserIdx < 0) {
+      return history;
+    }
+    final attachment = _packageReadingContextAsTxt();
+    if (attachment == null) {
+      return history;
+    }
+    final updated = List<AiChatMessage>.from(history);
+    final firstUser = updated[firstUserIdx];
+    updated[firstUserIdx] = firstUser.copyWith(
+      attachments: <AiTextAttachment>[attachment],
+    );
+    return updated;
   }
 
   Future<void> _send([String? presetPrompt]) async {
@@ -123,11 +222,9 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
     final service = widget.chatService;
     final baseUrl = settings?.aiBaseUrl.trim() ?? '';
     final apiKey = settings?.aiApiKey.trim() ?? '';
-    final activeModel = (settings?.aiModel.trim().isNotEmpty ?? false)
-        ? settings!.aiModel.trim()
-        : widget.modelName;
+    final activeModel = _activeModel;
 
-    if (service == null || baseUrl.isEmpty || apiKey.isEmpty) {
+    if (service == null || baseUrl.isEmpty) {
       setState(() {
         _messages.add(userMsg);
         _messages.add(
@@ -135,7 +232,7 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
             id: 'unconfigured_$now',
             role: AiRole.assistant,
             content:
-                '尚未配置 OpenAI 兼容服务或 API Key。\n请到「设置 → AI 设置」填写 Base URL、API Key 与模型。',
+                '尚未配置 OpenAI 兼容服务 Base URL。\n请到「设置 → AI 设置」填写 Base URL 与模型。',
             createdAtMs: now + 1,
           ),
         );
@@ -190,57 +287,81 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
       baseUrl: baseUrl,
       apiKey: apiKey,
       model: activeModel,
-      history: history,
+      history: _attachReadingContext(history),
       systemPrompt: _buildSystemPrompt(),
       tools: resolvedTools,
+      onAbortReady: (abort) {
+        if (generation == _requestGeneration) {
+          _abortActiveRequest = abort;
+        }
+      },
     );
 
+    _streamBuffer.clear();
+    _activeAssistantId = assistantId;
     _streamSub = stream.listen(
       (event) {
         if (!mounted || generation != _requestGeneration) {
           return;
         }
-        setState(() {
-          if (event.statusMessage != null) {
-            _statusBanner = event.statusMessage;
-          }
-          if (event.deltaText.isNotEmpty) {
-            final idx = _messages.indexWhere((m) => m.id == assistantId);
-            if (idx >= 0) {
-              final prev = _messages[idx];
-              _messages[idx] = prev.copyWith(
-                content: '${prev.content}${event.deltaText}',
-              );
+        if (event.deltaText.isNotEmpty) {
+          _streamBuffer.write(event.deltaText);
+        }
+        if (event.error != null || event.isDone || event.statusMessage != null) {
+          _streamFlushTimer?.cancel();
+          setState(() {
+            if (event.statusMessage != null) {
+              _statusBanner = event.statusMessage;
             }
-          }
-          if (event.error != null) {
-            final idx = _messages.indexWhere((m) => m.id == assistantId);
-            if (idx >= 0) {
-              final prev = _messages[idx];
-              final prefix = prev.content.isEmpty ? '' : '${prev.content}\n\n';
-              _messages[idx] = prev.copyWith(
-                content: '$prefix请求失败: ${event.error}',
-              );
+            if (_streamBuffer.isNotEmpty) {
+              final idx = _messages.indexWhere((m) => m.id == assistantId);
+              if (idx >= 0) {
+                _messages[idx] = _messages[idx].copyWith(
+                  content: _streamBuffer.toString(),
+                );
+              }
             }
-            _streaming = false;
-            _statusBanner = null;
+            if (event.error != null) {
+              final idx = _messages.indexWhere((m) => m.id == assistantId);
+              if (idx >= 0) {
+                final prev = _messages[idx];
+                final prefix = prev.content.isEmpty ? '' : '${prev.content}\n\n';
+                _messages[idx] = prev.copyWith(
+                  content: '$prefix请求失败: ${event.error}',
+                );
+              }
+              _streaming = false;
+              _statusBanner = null;
+              _abortActiveRequest = null;
+            }
+            if (event.isDone) {
+              _streaming = false;
+              _statusBanner = null;
+              _abortActiveRequest = null;
+            }
+          });
+          if (event.error != null || event.isDone) {
+            _persistConversation();
           }
-          if (event.isDone) {
-            _streaming = false;
-            _statusBanner = null;
-          }
-        });
-        if (event.error != null || event.isDone) _persistConversation();
-        _scrollToBottom();
+          _scrollToBottom();
+        } else if (event.deltaText.isNotEmpty) {
+          _scheduleStreamFlush();
+        }
       },
       onError: (Object error) {
         if (!mounted || generation != _requestGeneration) {
           return;
         }
+        _streamFlushTimer?.cancel();
+        _abortActiveRequest = null;
         setState(() {
           final idx = _messages.indexWhere((m) => m.id == assistantId);
           if (idx >= 0) {
-            _messages[idx] = _messages[idx].copyWith(content: '流式连接异常: $error');
+            final streamed = _streamBuffer.toString();
+            final prefix = streamed.isEmpty ? '' : '$streamed\n\n';
+            _messages[idx] = _messages[idx].copyWith(
+              content: '${prefix}流式连接异常: $error',
+            );
           }
           _streaming = false;
           _statusBanner = null;
@@ -250,7 +371,10 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
       },
       onDone: () {
         if (!mounted || generation != _requestGeneration) return;
+        _streamFlushTimer?.cancel();
+        _flushStreamBuffer();
         _streamSub = null;
+        _abortActiveRequest = null;
         if (_streaming) {
           setState(() {
             _streaming = false;
@@ -264,13 +388,23 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
 
   Future<void> _stopStreaming() async {
     ++_requestGeneration;
+    _streamFlushTimer?.cancel();
+    _flushStreamBuffer(notify: false);
+    final stoppedId = _activeAssistantId;
+    _abortActiveRequest?.call();
+    _abortActiveRequest = null;
     await _streamSub?.cancel();
     _streamSub = null;
+    _activeAssistantId = null;
     if (mounted) {
       setState(() {
         _streaming = false;
         _statusBanner = null;
-        _messages.removeWhere((message) => message.content.isEmpty);
+        if (stoppedId != null) {
+          _messages.removeWhere(
+            (message) => message.id == stoppedId && message.content.isEmpty,
+          );
+        }
       });
       _persistConversation();
     }
@@ -445,6 +579,7 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
       return;
     }
     setState(() {
+      _conversationId = null;
       _messages
         ..clear()
         ..add(
@@ -465,24 +600,7 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: <Widget>[
-            MinimalPill(
-              label: widget.modelName,
-              icon: Icons.auto_awesome_outlined,
-              selected: true,
-            ),
-            if (widget.bookTitle != null && widget.bookTitle!.isNotEmpty)
-              MinimalPill(
-                label: '《${widget.bookTitle!}》',
-                icon: Icons.menu_book_outlined,
-              ),
-          ],
-        ),
         if (_statusBanner != null) ...<Widget>[
-          const SizedBox(height: 10),
           Row(
             children: <Widget>[
               SizedBox(
@@ -504,8 +622,8 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
         ],
-        const SizedBox(height: 12),
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: widget.compact ? 250 : 410),
           child: ListView.separated(

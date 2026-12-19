@@ -128,6 +128,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     source.format.name,
     source.exploreUrl,
     source.loginUi,
+    source.variable,
     source.qysgHtml.hashCode,
     source.jsLib.hashCode,
     source.header.hashCode,

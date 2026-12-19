@@ -429,6 +429,7 @@ class BookCoverCache extends BookCoverImages {
     _inFlight.clear();
     _refreshing.clear();
     _failed.clear();
+    _revisions.clear();
     _hot.clear();
     _hotBytes = 0;
     // Do not invalidate visible covers immediately; that would download them
@@ -438,7 +439,11 @@ class BookCoverCache extends BookCoverImages {
       final root = await _directory();
       if (root == null) return;
       await for (final file in _entries(root)) {
-        await file.delete();
+        try {
+          await file.delete();
+        } on FileSystemException {
+          // Skip files locked by the OS and continue clearing remaining cache.
+        }
       }
     });
   }

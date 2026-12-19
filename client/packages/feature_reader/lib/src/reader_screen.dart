@@ -884,6 +884,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }) {
     final oldTotal = overrideOldTotal ?? _pages.length;
     final oldPage = overrideOldPage ?? _pageIndex;
+    final anchorOffset = (preserveRatio &&
+            overrideOldTotal == null &&
+            overrideOldPage == null &&
+            oldPage >= 0 &&
+            oldPage < _pages.length)
+        ? _pages[oldPage].firstBodyOffset
+        : -1;
 
     _ensureChapterPrepared();
     final displayTitle = _preparedDisplayTitle;
@@ -908,7 +915,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _hasPaginatedCurrentChapter = true;
     _pages = paginated;
 
-    if (preserveRatio && oldTotal > 1 && paginated.length > 1) {
+    if (preserveRatio && anchorOffset >= 0 && paginated.isNotEmpty) {
+      _pageIndex = TextPaginator.findPageIndexForOffset(paginated, anchorOffset)
+          .clamp(0, paginated.length - 1);
+    } else if (preserveRatio && oldTotal > 1 && paginated.length > 1) {
       final ratio = oldPage / (oldTotal - 1);
       _pageIndex =
           (ratio * (paginated.length - 1)).round().clamp(0, paginated.length - 1);

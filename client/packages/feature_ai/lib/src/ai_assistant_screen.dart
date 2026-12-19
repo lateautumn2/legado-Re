@@ -14,6 +14,8 @@ class AiAssistantScreen extends StatefulWidget {
     this.chatService,
     this.resolveTools,
     this.history,
+    this.onSelectModel,
+    this.onOpenAgentManage,
   });
 
   final String modelName;
@@ -21,6 +23,8 @@ class AiAssistantScreen extends StatefulWidget {
   final AiChatService? chatService;
   final Future<List<AiToolDefinition>> Function()? resolveTools;
   final AiConversationHistory? history;
+  final ValueChanged<String>? onSelectModel;
+  final VoidCallback? onOpenAgentManage;
 
   @override
   State<AiAssistantScreen> createState() => _AiAssistantScreenState();
@@ -38,6 +42,12 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       appBar: AppBar(
         title: const Text('AI 阅读助手'),
         actions: <Widget>[
+          if (widget.onOpenAgentManage != null)
+            IconButton(
+              tooltip: 'Agent.md 管理',
+              onPressed: widget.onOpenAgentManage,
+              icon: const Icon(Icons.description_outlined),
+            ),
           IconButton(
             tooltip: '历史对话',
             onPressed: () => _panel.currentState?.openHistory(),
@@ -56,6 +66,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
               chatService: widget.chatService,
               resolveTools: widget.resolveTools,
               history: widget.history ?? _fallbackHistory,
+              onSelectModel: widget.onSelectModel,
             ),
           ),
         ],

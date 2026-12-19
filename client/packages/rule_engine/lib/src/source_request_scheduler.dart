@@ -107,7 +107,15 @@ class SourceRequestScheduler {
 
   void _pruneCancelled() {
     for (var i = _queue.length - 1; i >= 0; i--) {
-      if (_queue[i].canStart?.call() == false) {
+      final check = _queue[i].canStart;
+      if (check == null) continue;
+      bool keep;
+      try {
+        keep = check();
+      } catch (_) {
+        keep = false;
+      }
+      if (!keep) {
         _queue.removeAt(i).cancel();
       }
     }

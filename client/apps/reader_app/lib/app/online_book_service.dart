@@ -69,6 +69,8 @@ class OnlineBookService {
     _wantedPrefetch.clear();
   }
 
+  static final RegExp _groupSplitRegex = RegExp(r'[,;，；]');
+
   static const List<ReplaceRule> _defaultCleanupRules = <ReplaceRule>[
     ReplaceRule(
       id: 'default-whitespace',
@@ -139,7 +141,7 @@ class OnlineBookService {
               (groupFilter == null ||
                   source.group == groupFilter ||
                   source.group
-                      .split(RegExp(r'[,;，；]'))
+                      .split(_groupSplitRegex)
                       .any((group) => group.trim() == groupFilter)),
         )
         .toList(growable: false);
@@ -557,11 +559,7 @@ class OnlineBookService {
     if (lower.isEmpty || HostUserAgentStore.isIpOrLocalhost(lower)) {
       return lower;
     }
-    final parts = lower.split('.');
-    if (parts.length >= 2) {
-      return '${parts[parts.length - 2]}.${parts.last}';
-    }
-    return lower;
+    return HostUserAgentStore.registrableDomain(lower) ?? '';
   }
 
   Future<Book> addBookByUrl(String url) async {
@@ -1456,24 +1454,45 @@ class OnlineBookService {
   Map<String, String> headersForBook(Book book, List<BookSource> sources) {
     final targetUrl =
         book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl;
+    final targetHost = (Uri.tryParse(targetUrl)?.host ?? '').toLowerCase();
+    BookSource? matched;
     for (final source in sources) {
-      if (source.url == targetUrl || source.name == book.originName) {
-        final raw = source.header?.trim() ?? '';
-        if (raw.startsWith('{')) {
-          try {
-            final decoded = jsonDecode(raw);
-            if (decoded is Map) {
-              return <String, String>{
-                for (final entry in decoded.entries)
-                  if (entry.key != null && entry.value != null)
-                    entry.key.toString(): entry.value.toString(),
-              };
-            }
-          } catch (_) {
-            // Ignore invalid header JSON.
-          }
-        }
+      if (source.url == targetUrl) {
+        matched = source;
         break;
+      }
+    }
+    if (matched == null && targetHost.isNotEmpty) {
+      for (final source in sources) {
+        if (!source.enabled) continue;
+        final sourceHost = (Uri.tryParse(source.url)?.host ?? '').toLowerCase();
+        if (sourceHost == targetHost) {
+          matched = source;
+          break;
+        }
+      }
+    }
+    if (matched == null && book.originName.isNotEmpty) {
+      final nameMatches = sources
+          .where((s) => s.enabled && s.name == book.originName)
+          .toList(growable: false);
+      if (nameMatches.length == 1) {
+        matched = nameMatches.first;
+      }
+    }
+    final raw = matched?.header?.trim() ?? '';
+    if (raw.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return <String, String>{
+            for (final entry in decoded.entries)
+              if (entry.key != null && entry.value != null)
+                entry.key.toString(): entry.value.toString(),
+          };
+        }
+      } catch (_) {
+        // Ignore invalid header JSON.
       }
     }
     return const <String, String>{};
@@ -1486,14 +1505,22 @@ class OnlineBookService {
     final exact = await _sourceRepo.getSourceByUrl(sourceUrl);
     if (exact != null) return exact;
     final sources = await _sourceRepo.listSources();
-    final targetHost = Uri.tryParse(sourceUrl)?.host ?? '';
-    for (final source in sources) {
-      if (source.name == sourceName) {
-        return source;
+    final targetHost = (Uri.tryParse(sourceUrl)?.host ?? '').toLowerCase();
+    if (targetHost.isNotEmpty) {
+      for (final source in sources) {
+        if (!source.enabled) continue;
+        if ((Uri.tryParse(source.url)?.host ?? '').toLowerCase() ==
+            targetHost) {
+          return source;
+        }
       }
-      if (targetHost.isNotEmpty &&
-          (Uri.tryParse(source.url)?.host ?? '') == targetHost) {
-        return source;
+    }
+    if (sourceName.isNotEmpty) {
+      final nameMatches = sources
+          .where((s) => s.enabled && s.name == sourceName)
+          .toList(growable: false);
+      if (nameMatches.length == 1) {
+        return nameMatches.first;
       }
     }
     return null;

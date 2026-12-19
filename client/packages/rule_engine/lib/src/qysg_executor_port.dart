@@ -163,6 +163,11 @@ class QysgBridgeHelpers {
         .trim();
   }
 
+  static final RegExp _titleTagRegex = RegExp(
+    r'<title[^>]*>([\s\S]*?)</title>',
+    caseSensitive: false,
+  );
+
   static bool isAntiBotChallenge({
     required int statusCode,
     Map<String, String> headers = const <String, String>{},
@@ -177,11 +182,9 @@ class QysgBridgeHelpers {
       return true;
     }
 
-    final lower = body.toLowerCase();
-    final titleMatch = RegExp(
-      r'<title[^>]*>([\s\S]*?)</title>',
-      caseSensitive: false,
-    ).firstMatch(lower);
+    final prefix = body.length > 65536 ? body.substring(0, 65536) : body;
+    final lower = prefix.toLowerCase();
+    final titleMatch = _titleTagRegex.firstMatch(lower);
     final titleLower = (titleMatch?.group(1) ?? '').trim();
     final isChallengeTitle = titleLower.contains('just a moment') ||
         titleLower.contains('verify yourself') ||

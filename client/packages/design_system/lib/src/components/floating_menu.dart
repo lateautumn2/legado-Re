@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:design_system/src/components/app_choice_row.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
@@ -79,29 +81,26 @@ Future<T?> showFloatingMenu<T>({
       final spaceAbove = anchorRect.top - verticalGap - topBound;
       final showAbove = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
 
+      final maxHorizontal = math.max(
+        margin,
+        mediaSize.width - effectiveMaxWidth - margin,
+      );
       final rightPos = alignRight
-          ? (mediaSize.width - anchorRect.right).clamp(
-              margin,
-              mediaSize.width - effectiveMaxWidth - margin,
-            )
+          ? (mediaSize.width - anchorRect.right).clamp(margin, maxHorizontal)
           : null;
       final leftPos = alignRight
           ? null
-          : anchorRect.left.clamp(
-              margin,
-              mediaSize.width - effectiveMaxWidth - margin,
-            );
+          : anchorRect.left.clamp(margin, maxHorizontal);
 
+      final maxTop = math.max(topBound, bottomBound - 48.0);
+      final maxBottom = math.max(margin, mediaSize.height - topBound - 48.0);
       final topPos = showAbove
           ? null
-          : (anchorRect.bottom + verticalGap).clamp(
-              topBound,
-              bottomBound - 48.0,
-            );
+          : (anchorRect.bottom + verticalGap).clamp(topBound, maxTop);
       final bottomPos = showAbove
           ? (mediaSize.height - anchorRect.top + verticalGap).clamp(
               margin,
-              mediaSize.height - topBound - 48.0,
+              maxBottom,
             )
           : null;
 

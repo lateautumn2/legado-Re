@@ -171,9 +171,66 @@ class WebDavSyncRepository implements SyncRepository {
             },
           )
           .toList(growable: false),
-      'settings': settings.toJson(),
+      'settings': _sanitizeSettingsForBackup(settings.toJson()),
     };
     return payload;
+  }
+
+  static Map<String, Object?> _sanitizeSettingsForBackup(
+    Map<String, Object?> raw,
+  ) {
+    final copy = Map<String, Object?>.from(raw);
+    copy.remove('webDavPassword');
+    copy.remove('aiApiKey');
+    final rawProviders = copy['aiProviders'];
+    if (rawProviders is List) {
+      copy['aiProviders'] = <Object?>[
+        for (final item in rawProviders)
+          if (item is Map)
+            (<String, Object?>{
+              for (final e in item.entries) e.key.toString(): e.value,
+            }..remove('apiKey'))
+          else
+            item,
+      ];
+    }
+    final rawMcp = copy['mcpServers'];
+    if (rawMcp is List) {
+      copy['mcpServers'] = <Object?>[
+        for (final item in rawMcp)
+          if (item is Map)
+            (<String, Object?>{
+              for (final e in item.entries) e.key.toString(): e.value,
+            }..remove('authHeader'))
+          else
+            item,
+      ];
+    }
+    final rawTts = copy['tts'];
+    if (rawTts is Map) {
+      final ttsCopy = <String, Object?>{
+        for (final e in rawTts.entries) e.key.toString(): e.value,
+      };
+      ttsCopy.remove('mimoApiKey');
+      ttsCopy.remove('openAiApiKey');
+      final rawProfiles = ttsCopy['profiles'];
+      if (rawProfiles is List) {
+        ttsCopy['profiles'] = <Object?>[
+          for (final item in rawProfiles)
+            if (item is Map)
+              (<String, Object?>{
+                for (final e in item.entries) e.key.toString(): e.value,
+              }
+                ..remove('apiKey')
+                ..remove('mimoApiKey')
+                ..remove('openAiApiKey'))
+            else
+              item,
+        ];
+      }
+      copy['tts'] = ttsCopy;
+    }
+    return copy;
   }
 
   Future<SyncSnapshotSummary> importLocalBackupJson(String jsonContent) =>
@@ -398,12 +455,17 @@ class WebDavSyncRepository implements SyncRepository {
       }
     }
 
-    if (rawRules is List) {
+    if (rawRules is List && (!preserveLocalDefinitions || true)) {
+      final existingRuleIds = preserveLocalDefinitions
+          ? (await replaceRepo.listRules()).map((r) => r.id).toSet()
+          : const <String>{};
       for (final item in rawRules) {
         final map = _asMap(item);
         if (map != null) {
           final rule = _replaceRuleFromJson(map);
-          if (rule != null) {
+          if (rule != null &&
+              (!preserveLocalDefinitions ||
+                  !existingRuleIds.contains(rule.id))) {
             await replaceRepo.upsertRule(rule);
           }
         }
@@ -416,9 +478,21 @@ class WebDavSyncRepository implements SyncRepository {
           book_id, book_title, author, cover_url, read_time_ms, last_read_at
         ) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(book_id) DO UPDATE SET
-          book_title = excluded.book_title,
-          author = excluded.author,
-          cover_url = excluded.cover_url,
+          book_title = CASE
+            WHEN excluded.last_read_at >= read_records.last_read_at
+            THEN excluded.book_title
+            ELSE read_records.book_title
+          END,
+          author = CASE
+            WHEN excluded.last_read_at >= read_records.last_read_at
+            THEN excluded.author
+            ELSE read_records.author
+          END,
+          cover_url = CASE
+            WHEN excluded.last_read_at >= read_records.last_read_at
+            THEN COALESCE(NULLIF(excluded.cover_url, ''), read_records.cover_url)
+            ELSE COALESCE(NULLIF(read_records.cover_url, ''), excluded.cover_url)
+          END,
           read_time_ms = MAX(read_records.read_time_ms, excluded.read_time_ms),
           last_read_at = MAX(read_records.last_read_at, excluded.last_read_at);
       ''');
@@ -719,13 +793,19 @@ class WebDavSyncRepository implements SyncRepository {
         }
         if (key == 'readRecords' || key == 'readRecordDaily') {
           final time = key == 'readRecords' ? 'last_read_at' : 'updated_at';
-          if (_number(existing[time]) > _number(incoming[time])) {
-            incoming[time] = existing[time];
-          }
+          final existingNewer = _number(existing[time]) > _number(incoming[time]);
+          final merged = Map<String, Object?>.from(
+            existingNewer ? existing : incoming,
+          );
+          merged[time] = existingNewer ? existing[time] : incoming[time];
           if (_number(existing['read_time_ms']) >
               _number(incoming['read_time_ms'])) {
-            incoming['read_time_ms'] = existing['read_time_ms'];
+            merged['read_time_ms'] = existing['read_time_ms'];
+          } else {
+            merged['read_time_ms'] = incoming['read_time_ms'];
           }
+          saved[entry.key] = merged;
+          continue;
         }
       }
       saved[entry.key] = incoming;

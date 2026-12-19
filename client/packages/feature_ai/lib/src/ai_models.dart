@@ -50,12 +50,43 @@ class AiToolCall {
       };
 }
 
+class AiTextAttachment {
+  const AiTextAttachment({
+    required this.filename,
+    required this.content,
+    this.base64Data,
+  });
+
+  final String filename;
+  final String content;
+  final String? base64Data;
+
+  String toDataUrl() {
+    final encoded = base64Data ?? base64Encode(utf8.encode(content));
+    return 'data:text/plain;base64,$encoded';
+  }
+
+  Map<String, Object?> toOpenAiFilePart() => <String, Object?>{
+        'type': 'file',
+        'file': <String, Object?>{
+          'filename': filename,
+          'file_data': toDataUrl(),
+        },
+      };
+}
+
+enum AiAttachmentWireMode {
+  filePart,
+  inlineText,
+}
+
 class AiChatMessage {
   const AiChatMessage({
     required this.id,
     required this.role,
     required this.content,
     this.toolCalls = const <AiToolCall>[],
+    this.attachments = const <AiTextAttachment>[],
     this.toolCallId,
     this.toolName,
     this.createdAtMs = 0,
@@ -65,6 +96,7 @@ class AiChatMessage {
   final AiRole role;
   final String content;
   final List<AiToolCall> toolCalls;
+  final List<AiTextAttachment> attachments;
   final String? toolCallId;
   final String? toolName;
   final int createdAtMs;
@@ -72,19 +104,45 @@ class AiChatMessage {
   AiChatMessage copyWith({
     String? content,
     List<AiToolCall>? toolCalls,
+    List<AiTextAttachment>? attachments,
   }) {
     return AiChatMessage(
       id: id,
       role: role,
       content: content ?? this.content,
       toolCalls: toolCalls ?? this.toolCalls,
+      attachments: attachments ?? this.attachments,
       toolCallId: toolCallId,
       toolName: toolName,
       createdAtMs: createdAtMs,
     );
   }
 
-  Map<String, Object?> toOpenAiJson() {
+  AiChatMessage withInlineTextAttachments() {
+    if (attachments.isEmpty) {
+      return this;
+    }
+    final buffer = StringBuffer();
+    for (final file in attachments) {
+      buffer.writeln('[阅读文件 ${file.filename}]');
+      buffer.writeln(file.content);
+      buffer.writeln();
+    }
+    buffer.write(content);
+    return AiChatMessage(
+      id: id,
+      role: role,
+      content: buffer.toString(),
+      toolCalls: toolCalls,
+      toolCallId: toolCallId,
+      toolName: toolName,
+      createdAtMs: createdAtMs,
+    );
+  }
+
+  Map<String, Object?> toOpenAiJson({
+    AiAttachmentWireMode attachmentMode = AiAttachmentWireMode.filePart,
+  }) {
     switch (role) {
       case AiRole.system:
         return <String, Object?>{
@@ -92,9 +150,24 @@ class AiChatMessage {
           'content': content,
         };
       case AiRole.user:
+        if (attachments.isEmpty) {
+          return <String, Object?>{
+            'role': 'user',
+            'content': content,
+          };
+        }
+        if (attachmentMode == AiAttachmentWireMode.inlineText) {
+          return <String, Object?>{
+            'role': 'user',
+            'content': withInlineTextAttachments().content,
+          };
+        }
         return <String, Object?>{
           'role': 'user',
-          'content': content,
+          'content': <Object?>[
+            <String, Object?>{'type': 'text', 'text': content},
+            for (final attachment in attachments) attachment.toOpenAiFilePart(),
+          ],
         };
       case AiRole.assistant:
         final map = <String, Object?>{

@@ -83,6 +83,8 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
   late bool _enabled;
   late bool _enabledExplore;
   bool _saving = false;
+  bool _jsonTabDirty = false;
+  bool _suppressJsonDirty = false;
 
   @override
   void initState() {
@@ -142,6 +144,11 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
     _cReplaceRegexC = TextEditingController();
 
     _rawJsonC = TextEditingController();
+    _rawJsonC.addListener(() {
+      if (!_suppressJsonDirty && !_jsonTabDirty) {
+        _jsonTabDirty = true;
+      }
+    });
     _populateFromSource(s);
   }
 
@@ -230,9 +237,15 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
     _cNextContentUrlC.text = s.ruleContent?.nextContentUrl ?? '';
     _cReplaceRegexC.text = s.ruleContent?.replaceRegex ?? '';
 
-    _rawJsonC.text = s.isQysg && (s.qysgHtml?.isNotEmpty ?? false)
-        ? s.qysgHtml!
-        : const JsonEncoder.withIndent('  ').convert(s.toLegadoJson());
+    _suppressJsonDirty = true;
+    try {
+      _rawJsonC.text = s.isQysg && (s.qysgHtml?.isNotEmpty ?? false)
+          ? s.qysgHtml!
+          : const JsonEncoder.withIndent('  ').convert(s.toLegadoJson());
+    } finally {
+      _suppressJsonDirty = false;
+      _jsonTabDirty = false;
+    }
   }
 
   @override
@@ -293,11 +306,13 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
   }
 
   BookSearchRule? _buildSearchRule() {
+    final prev = widget.initialSource?.ruleSearch;
     final r = BookSearchRule(
       bookList: _opt(_sBookListC),
       name: _opt(_sNameC),
       author: _opt(_sAuthorC),
       kind: _opt(_sKindC),
+      wordCount: prev?.wordCount,
       intro: _opt(_sIntroC),
       lastChapter: _opt(_sLastChapterC),
       bookUrl: _opt(_sBookUrlC),
@@ -307,11 +322,14 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
   }
 
   BookSearchRule? _buildExploreRule() {
+    final prev = widget.initialSource?.ruleExplore;
     final r = BookSearchRule(
       bookList: _opt(_eBookListC),
       name: _opt(_eNameC),
       author: _opt(_eAuthorC),
       kind: _opt(_eKindC),
+      wordCount: prev?.wordCount,
+      intro: prev?.intro,
       lastChapter: _opt(_eLastChapterC),
       bookUrl: _opt(_eBookUrlC),
       coverUrl: _opt(_eCoverUrlC),
@@ -320,41 +338,76 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
   }
 
   BookInfoRule? _buildInfoRule() {
+    final prev = widget.initialSource?.ruleBookInfo;
     final r = BookInfoRule(
       init: _opt(_iInitC),
       name: _opt(_iNameC),
       author: _opt(_iAuthorC),
       intro: _opt(_iIntroC),
       kind: _opt(_iKindC),
+      wordCount: prev?.wordCount,
       lastChapter: _opt(_iLastChapterC),
       coverUrl: _opt(_iCoverUrlC),
       tocUrl: _opt(_iTocUrlC),
+      canReName: prev?.canReName,
     );
     return r.toJson().isEmpty ? null : r;
   }
 
   BookTocRule? _buildTocRule() {
+    final prev = widget.initialSource?.ruleToc;
     final r = BookTocRule(
+      preUpdateJs: prev?.preUpdateJs,
       chapterList: _opt(_tChapterListC),
       chapterName: _opt(_tChapterNameC),
       chapterUrl: _opt(_tChapterUrlC),
       isVolume: _opt(_tIsVolumeC),
+      formatJs: prev?.formatJs,
       nextTocUrl: _opt(_tNextTocUrlC),
     );
     return r.toJson().isEmpty ? null : r;
   }
 
   BookContentRule? _buildContentRule() {
+    final prev = widget.initialSource?.ruleContent;
     final r = BookContentRule(
       content: _opt(_cContentC),
       nextContentUrl: _opt(_cNextContentUrlC),
+      webJs: prev?.webJs,
+      sourceRegex: prev?.sourceRegex,
       replaceRegex: _opt(_cReplaceRegexC),
+      title: prev?.title,
     );
     return r.toJson().isEmpty ? null : r;
   }
 
+  String _mergeRawJson(BookSource base, String? previousRawJson) {
+    final updated = base.toLegadoJson();
+    if (previousRawJson != null && previousRawJson.trim().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(previousRawJson);
+        if (decoded is Map) {
+          final merged = <String, Object?>{
+            for (final entry in decoded.entries)
+              entry.key.toString(): entry.value,
+          };
+          merged.addAll(updated);
+          return jsonEncode(merged);
+        }
+      } catch (_) {}
+    }
+    return jsonEncode(updated);
+  }
+
   BookSource _collectSource() {
     final rawText = _rawJsonC.text.trim();
+    if (_jsonTabDirty && rawText.isNotEmpty && !BookSource.looksLikeQysgHtml(rawText)) {
+      final parsed = BookSource.parseSources(rawText);
+      if (parsed.isNotEmpty) {
+        return parsed.first;
+      }
+      throw const FormatException('JSON 源码页有未应用的无效内容，请修正或点击应用');
+    }
     if (BookSource.looksLikeQysgHtml(rawText)) {
       final parsedQysg = BookSource.fromQysgHtml(
         rawText,
@@ -383,7 +436,7 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
         ruleContent: _buildContentRule(),
         variable: widget.initialSource?.variable ?? '',
       );
-      return parsedQysg.copyWith(rawJson: jsonEncode(parsedQysg.toLegadoJson()));
+      return parsedQysg.copyWith(rawJson: _mergeRawJson(parsedQysg, widget.initialSource?.rawJson));
     }
 
     final initial = widget.initialSource;
@@ -393,6 +446,8 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
       group: _groupC.text.trim().isEmpty ? '默认' : _groupC.text.trim(),
       type: _type,
       format: initial?.format ?? BookSourceFormat.legado,
+      executionPolicy: initial?.executionPolicy ??
+          SourceExecutionPolicy.preferLocalFallbackRemote,
       qysgHtml: initial?.qysgHtml,
       enabled: _enabled,
       enabledExplore: _enabledExplore,
@@ -411,11 +466,22 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
       ruleToc: _buildTocRule(),
       ruleContent: _buildContentRule(),
     );
-    return base.copyWith(rawJson: jsonEncode(base.toLegadoJson()));
+    return base.copyWith(rawJson: _mergeRawJson(base, initial?.rawJson));
   }
 
   Future<void> _save() async {
-    final source = _collectSource();
+    final BookSource source;
+    try {
+      source = _collectSource();
+    } catch (error) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('保存失败：$error'),
+        ),
+      );
+      return;
+    }
     if (source.url.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -430,6 +496,15 @@ class _BookSourceEditScreenState extends State<BookSourceEditScreen> {
       await widget.onSave(source);
       if (mounted) {
         Navigator.of(context).pop();
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('保存书源失败：$error'),
+          ),
+        );
       }
     } finally {
       if (mounted) {

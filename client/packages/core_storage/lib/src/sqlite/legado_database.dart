@@ -13,6 +13,7 @@ class LegadoDatabase {
     final db = sqlite3.open(path);
     db.execute('PRAGMA foreign_keys = ON;');
     db.execute('PRAGMA journal_mode = WAL;');
+    db.execute('PRAGMA busy_timeout = 5000;');
     final instance = LegadoDatabase._(db);
     instance._migrate();
     return instance;
@@ -299,13 +300,34 @@ class LegadoDatabase {
     }
   }
 
+  int _savepointDepth = 0;
+
   void runInTransaction(void Function() action) {
+    if (!_db.autocommit) {
+      final sp = 'sp_${_savepointDepth++}';
+      _db.execute('SAVEPOINT $sp;');
+      try {
+        action();
+        _db.execute('RELEASE SAVEPOINT $sp;');
+      } catch (error) {
+        try {
+          _db.execute('ROLLBACK TO SAVEPOINT $sp;');
+          _db.execute('RELEASE SAVEPOINT $sp;');
+        } catch (_) {}
+        rethrow;
+      }
+      return;
+    }
     _db.execute('BEGIN TRANSACTION;');
     try {
       action();
       _db.execute('COMMIT;');
     } catch (error) {
-      _db.execute('ROLLBACK;');
+      if (!_db.autocommit) {
+        try {
+          _db.execute('ROLLBACK;');
+        } catch (_) {}
+      }
       rethrow;
     }
   }

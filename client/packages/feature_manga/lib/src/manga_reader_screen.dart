@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
@@ -50,7 +51,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
   int _loadGeneration = 0;
   int _currentPageIndex = 0;
   List<String> _imageUrls = const <String>[];
-  int _reloadSalt = 0;
+  final Map<int, int> _pageReloadSalts = <int, int>{};
+  final Map<String, Uint8List> _decodedDataUrls = <String, Uint8List>{};
 
   @override
   void initState() {
@@ -259,7 +261,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
     );
     final url = target.url;
     final headers = target.headers.isEmpty ? null : target.headers;
-    final key = ValueKey<String>('$url#$_reloadSalt');
+    final pageSalt = _pageReloadSalts[index] ?? 0;
+    final key = ValueKey<String>('$url#$pageSalt');
 
     Widget buildErrorCard(String reason) {
       return Padding(
@@ -281,7 +284,14 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
               const SizedBox(width: 8),
               MinimalPill(
                 label: '重试',
-                onTap: () => setState(() => _reloadSalt++),
+                onTap: () {
+                  if (url.startsWith('http://') || url.startsWith('https://')) {
+                    unawaited(NetworkImage(url, headers: headers).evict());
+                  }
+                  setState(() {
+                    _pageReloadSalts[index] = (_pageReloadSalts[index] ?? 0) + 1;
+                  });
+                },
               ),
             ],
           ),
@@ -293,8 +303,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       final commaIdx = url.indexOf(',');
       if (commaIdx > 0) {
         try {
-          final bytes = base64Decode(
-            base64.normalize(url.substring(commaIdx + 1).trim()),
+          final bytes = _decodedDataUrls.putIfAbsent(
+            url,
+            () => base64Decode(
+              base64.normalize(url.substring(commaIdx + 1).trim()),
+            ),
           );
           return Image.memory(
             bytes,

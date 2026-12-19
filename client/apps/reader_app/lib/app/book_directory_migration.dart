@@ -170,7 +170,13 @@ class BookDirectoryMigration {
       if (kind != FileSystemEntityType.notFound) continue;
       await target.create(exclusive: true);
       created.add(target);
-      await source.openRead().pipe(target.openWrite());
+      final sink = target.openWrite();
+      try {
+        await sink.addStream(source.openRead());
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
       if (await _digest(target) != digest) {
         throw BookDirectoryMigrationException('「$name」复制校验失败');
       }

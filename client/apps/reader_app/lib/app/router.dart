@@ -238,6 +238,10 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const _AiConfigRoute(),
       ),
       _appRoute(
+        path: '/settings/ai/agents',
+        builder: (context, state) => const _AgentManageRoute(),
+      ),
+      _appRoute(
         path: '/settings/tts',
         builder: (context, state) => const _TtsManageRoute(),
       ),
@@ -1292,8 +1296,6 @@ class _TxtTocRulesRoute extends ConsumerWidget {
   }
 }
 
-final _dictionaryLookup = DictionaryLookup(DioHttpClient());
-
 class _DictRulesRoute extends ConsumerWidget {
   const _DictRulesRoute();
 
@@ -1332,6 +1334,16 @@ class _DictRulesRoute extends ConsumerWidget {
   }
 }
 
+void _selectAiModel(WidgetRef ref, String nextModel) {
+  final current = ref.read(appSettingsProvider);
+  if (current.aiModel == nextModel) {
+    return;
+  }
+  ref
+      .read(appSettingsProvider.notifier)
+      .updateSettings(current.copyWith(aiModel: nextModel));
+}
+
 class _AiRoute extends ConsumerWidget {
   const _AiRoute();
 
@@ -1342,8 +1354,11 @@ class _AiRoute extends ConsumerWidget {
       modelName: settings.aiModel,
       settings: settings,
       chatService: ref.read(aiChatServiceProvider),
-      resolveTools: () => _resolveAppAiTools(ref, settings),
+      resolveTools: () =>
+          _resolveAppAiTools(ref, ref.read(appSettingsProvider)),
       history: ref.watch(aiConversationHistoryProvider),
+      onSelectModel: (nextModel) => _selectAiModel(ref, nextModel),
+      onOpenAgentManage: () => context.push('/settings/ai/agents'),
     );
   }
 }
@@ -1381,7 +1396,17 @@ class _AllBookmarksRoute extends ConsumerWidget {
       onOpenBookmark: (bm) {
         final book = map[bm.bookId];
         if (book != null) {
-          _openBookReaderRoute(context, book);
+          if (book.mediaType == BookMediaType.text ||
+              book.mediaType == BookMediaType.epub) {
+            unawaited(
+              context.push(
+                '/reader/${Uri.encodeComponent(bm.bookId)}',
+                extra: bm,
+              ),
+            );
+          } else {
+            _openBookReaderRoute(context, book);
+          }
         }
       },
       onDeleteBookmark: (bm) =>
@@ -1449,9 +1474,49 @@ class _AiConfigRoute extends ConsumerWidget {
       onFetchModels: (baseUrl, apiKey) => ref
           .read(aiChatServiceProvider)
           .fetchModels(baseUrl: baseUrl, apiKey: apiKey),
-      onTestMcpServer: (server) async {
-        final tools = await ref.read(aiMcpClientProvider).listTools(server);
-        return tools.length;
+      onOpenAgentManage: () => context.push('/settings/ai/agents'),
+    );
+  }
+}
+
+class _AgentManageRoute extends ConsumerWidget {
+  const _AgentManageRoute();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    return AgentManageScreen(
+      settings: settings,
+      onUpdateSettings: (next) =>
+          ref.read(appSettingsProvider.notifier).updateSettings(next),
+      onImportRemoteAgentMd: (url) async {
+        final response = await ref
+            .read(httpClientProvider)
+            .send(NetworkRequest(url: url, timeout: const Duration(seconds: 20)));
+        if (!response.isSuccessful) {
+          throw StateError('Agent.md 下载失败 (状态码 ${response.statusCode})');
+        }
+        return response.body;
+      },
+      onPickLocalAgentMd: () async {
+        final result = await FilePicker.platform.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const <String>['md', 'markdown', 'txt'],
+        );
+        if (result == null || result.files.isEmpty) {
+          return null;
+        }
+        final picked = result.files.first;
+        String? content;
+        if (picked.path != null && picked.path!.isNotEmpty) {
+          content = await File(picked.path!).readAsString();
+        } else if (picked.bytes != null) {
+          content = utf8.decode(picked.bytes!, allowMalformed: true);
+        }
+        if (content == null) {
+          return null;
+        }
+        return (name: picked.name, content: content);
       },
     );
   }
@@ -2117,7 +2182,8 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         );
       },
       dictRules: ref.watch(appSettingsProvider.select((s) => s.effectiveDictionaryRules)),
-      onLookupDictionary: _dictionaryLookup.lookup,
+      onLookupDictionary: (rule, word) =>
+          DictionaryLookup(ref.read(httpClientProvider)).lookup(rule, word),
       onManageDictionaries: () => unawaited(context.push('/dict-rules')),
       onProgressChanged: ({
         required int chapterIndex,
@@ -2140,17 +2206,22 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
           ref.read(appSettingsProvider.notifier).updateReaderSettings(next),
       onSelectThemePreset: (preset) =>
           ref.read(appSettingsProvider.notifier).setThemePreset(preset),
-      aiSheetBuilder: (_, aiCtx) => AiFloatingPanel(
-        modelName: settings.aiModel,
-        compact: true,
-        readerPresentation: true,
-        bookTitle: aiCtx.bookTitle,
-        chapterTitle: aiCtx.chapterTitle,
-        readingContext: aiCtx.chapterContent,
-        settings: settings,
-        chatService: ref.read(aiChatServiceProvider),
-        resolveTools: () => _resolveAppAiTools(ref, settings),
-      ),
+      aiSheetBuilder: (_, aiCtx) {
+        final latestSettings = ref.read(appSettingsProvider);
+        return AiFloatingPanel(
+          modelName: latestSettings.aiModel,
+          compact: true,
+          readerPresentation: true,
+          bookTitle: aiCtx.bookTitle,
+          chapterTitle: aiCtx.chapterTitle,
+          readingContext: aiCtx.chapterContent,
+          settings: latestSettings,
+          chatService: ref.read(aiChatServiceProvider),
+          resolveTools: () =>
+              _resolveAppAiTools(ref, ref.read(appSettingsProvider)),
+          onSelectModel: (nextModel) => _selectAiModel(ref, nextModel),
+        );
+      },
       ttsSettings: settings.tts,
       onUpdateTtsSettings: (nextTts) {
         final latest = ref.read(appSettingsProvider);
@@ -2253,6 +2324,7 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
   Book? _cachedBook;
   List<BookChapter> _chapters = const <BookChapter>[];
   bool _loaded = false;
+  String? _loadError;
 
   @override
   void initState() {
@@ -2265,20 +2337,40 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
     final book = _findBook(books, widget.bookId);
     if (book == null) {
       if (mounted) {
-        setState(() => _loaded = true);
+        setState(() {
+          _loaded = true;
+          _loadError = null;
+        });
       }
       return;
     }
     _cachedBook = book;
-    final chapters =
-        await ref.read(onlineBookServiceProvider).ensureChaptersLoaded(book);
-    if (!mounted) {
-      return;
+    if (mounted && _loadError != null) {
+      setState(() {
+        _loaded = false;
+        _loadError = null;
+      });
     }
-    setState(() {
-      _chapters = chapters;
-      _loaded = true;
-    });
+    try {
+      final chapters =
+          await ref.read(onlineBookServiceProvider).ensureChaptersLoaded(book);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _chapters = chapters;
+        _loaded = true;
+        _loadError = null;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loaded = true;
+        _loadError = '目录加载失败：$error';
+      });
+    }
   }
 
   @override
@@ -2302,6 +2394,33 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
         backgroundColor: context.tokens.canvasBg,
         appBar: AppBar(title: Text(book.title)),
         body: const CenteredLoading(),
+      );
+    }
+    if (_loadError != null) {
+      return Scaffold(
+        backgroundColor: context.tokens.canvasBg,
+        appBar: AppBar(title: Text(book.title)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  _loadError!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: context.tokens.inkSecondary),
+                ),
+                const SizedBox(height: 16),
+                MinimalPill(
+                  label: '重试',
+                  selected: true,
+                  onTap: () => unawaited(_load()),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
     final sources = ref.watch(sourcesProvider);

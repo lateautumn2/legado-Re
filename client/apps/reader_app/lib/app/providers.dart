@@ -100,10 +100,14 @@ final Provider<ReadingHighlightRepository> readingHighlightRepositoryProvider =
 );
 
 final Provider<HttpClientPort> httpClientProvider = Provider<HttpClientPort>(
-  (ref) => DioHttpClient(
-    cookieStore: ref.watch(cookieStoreProvider),
-    userAgentStore: ref.watch(hostUserAgentStoreProvider),
-  ),
+  (ref) {
+    final client = DioHttpClient(
+      cookieStore: ref.watch(cookieStoreProvider),
+      userAgentStore: ref.watch(hostUserAgentStoreProvider),
+    );
+    ref.onDispose(client.close);
+    return client;
+  },
 );
 
 final Provider<QysgSourceExecutorPort> qysgExecutorProvider =
@@ -474,10 +478,11 @@ final Provider<OnlineBookService> onlineBookServiceProvider =
 final Provider<AiChatService> aiChatServiceProvider = Provider<AiChatService>(
   (ref) {
     final client = ref.watch(httpClientProvider);
-    if (client is DioHttpClient) {
-      return AiChatService.streaming(httpClient: client);
-    }
-    return AiChatService(httpClient: client);
+    final service = client is DioHttpClient
+        ? AiChatService.streaming(httpClient: client)
+        : AiChatService(httpClient: client);
+    ref.onDispose(service.dispose);
+    return service;
   },
 );
 
@@ -502,21 +507,28 @@ final Provider<WebDavSyncRepository> webDavSyncRepositoryProvider =
   if (persistentDb == null) {
     ref.onDispose(db.dispose);
   }
+  final webDavClient = DioHttpClient();
+  ref.onDispose(webDavClient.close);
   return WebDavSyncRepository(
     database: db,
     // DAV credentials and responses should not share the book-source cookie jar.
-    httpClient: DioHttpClient(),
+    httpClient: webDavClient,
     readSettings: () => ref.read(appSettingsProvider),
     onSettingsRestored: (restored) async {
       ref.read(appSettingsProvider.notifier).applyRestoredSettings(restored);
     },
     onDataRestored: () async {
-      await ref.read(booksProvider.notifier).refresh();
-      await ref.read(sourcesProvider.notifier).refresh();
-      await ref.read(bookGroupsProvider.notifier).refresh();
-      await ref.read(replaceRulesProvider.notifier).refresh();
-      await ref.read(readRecordsProvider.notifier).refresh();
-      await ref.read(allBookmarksProvider.notifier).refresh();
+      await Future.wait(<Future<void>>[
+        ref.read(booksProvider.notifier).refresh(),
+        ref.read(sourcesProvider.notifier).refresh(),
+        ref.read(bookGroupsProvider.notifier).refresh(),
+        ref.read(replaceRulesProvider.notifier).refresh(),
+        ref.read(readRecordsProvider.notifier).refresh(),
+        ref.read(allBookmarksProvider.notifier).refresh(),
+        ref.read(searchKeywordsProvider.notifier).refresh(),
+      ]);
+      ref.invalidate(bookmarksMapProvider);
+      ref.invalidate(highlightsMapProvider);
     },
   );
 });
@@ -650,14 +662,22 @@ class BooksNotifier extends Notifier<List<Book>> {
     await ref.read(bookRepositoryProvider).removeBook(bookId);
 
     final filePath = target?.filePath;
-    if (filePath != null && filePath.isNotEmpty) {
-      try {
-        final file = File(filePath);
-        if (file.existsSync()) {
-          await file.delete();
+    if (target != null &&
+        target.isLocal &&
+        filePath != null &&
+        filePath.isNotEmpty) {
+      final stillReferenced = state.any(
+        (other) => other.filePath == filePath,
+      );
+      if (!stillReferenced) {
+        try {
+          final file = File(filePath);
+          if (await file.exists()) {
+            await file.delete();
+          }
+        } catch (_) {
+          // Ignore cleanup failure for local file cache.
         }
-      } catch (_) {
-        // Ignore cleanup failure for local file cache.
       }
     }
   }
@@ -736,6 +756,7 @@ class BookmarksMapNotifier extends Notifier<Map<String, List<Bookmark>>> {
 
   Future<void> loadForBook(String bookId) async {
     final items = await ref.read(bookmarkRepositoryProvider).listBookmarks(bookId);
+    if (!ref.mounted) return;
     state = <String, List<Bookmark>>{
       ...state,
       bookId: items,
@@ -846,16 +867,22 @@ class BookGroupsNotifier extends Notifier<List<BookGroup>> {
       order: state.length,
     );
     await ref.read(bookGroupRepositoryProvider).upsertGroup(group);
-    state = await ref.read(bookGroupRepositoryProvider).listGroups();
+    final groups = await ref.read(bookGroupRepositoryProvider).listGroups();
+    if (!ref.mounted) return;
+    state = groups;
   }
 
   Future<void> refresh() async {
-    state = await ref.read(bookGroupRepositoryProvider).listGroups();
+    final groups = await ref.read(bookGroupRepositoryProvider).listGroups();
+    if (!ref.mounted) return;
+    state = groups;
   }
 
   Future<void> removeGroup(String id) async {
     await ref.read(bookGroupRepositoryProvider).removeGroup(id);
-    state = await ref.read(bookGroupRepositoryProvider).listGroups();
+    final groups = await ref.read(bookGroupRepositoryProvider).listGroups();
+    if (!ref.mounted) return;
+    state = groups;
   }
 }
 
@@ -867,6 +894,12 @@ final NotifierProvider<BookGroupsNotifier, List<BookGroup>> bookGroupsProvider =
 class SearchKeywordsNotifier extends Notifier<List<SearchKeyword>> {
   @override
   List<SearchKeyword> build() => ref.watch(initialSearchKeywordsProvider);
+
+  Future<void> refresh() async {
+    final items = await ref.read(searchKeywordRepositoryProvider).listKeywords();
+    if (!ref.mounted) return;
+    state = items;
+  }
 
   Future<void> recordKeyword(String word) async {
     await ref.read(searchKeywordRepositoryProvider).recordKeyword(word);

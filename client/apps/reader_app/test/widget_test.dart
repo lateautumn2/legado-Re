@@ -742,7 +742,7 @@ void main() {
           )
           .first;
 
-      // 5. My -> AI 设置 (MCP server section) -> back -> 备份与恢复
+      // 5. My -> AI 设置 (Global Agent spec + Agent management link) -> back -> 备份与恢复
       await tester.scrollUntilVisible(
         find.text('AI 设置'),
         200,
@@ -751,8 +751,11 @@ void main() {
       await tester.tap(find.text('AI 设置'));
       await tester.pumpAndSettle();
       expect(find.byType(AiConfigScreen), findsOneWidget);
-      expect(find.text('MCP 工具服务器'), findsOneWidget);
-      expect(find.text('获取模型列表'), findsOneWidget);
+      expect(find.text('长按搜索打开'), findsOneWidget);
+      expect(find.text('Agent规范'), findsOneWidget);
+      expect(find.text('Agent 管理'), findsOneWidget);
+      expect(find.text('MCP 工具服务器'), findsNothing);
+      expect(find.textContaining('AI Provider 列表'), findsOneWidget);
       expect(find.textContaining('与阅读R原项目一致'), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

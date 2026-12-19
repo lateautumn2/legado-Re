@@ -242,4 +242,26 @@ class ReaderPageCurlTokens {
           Color.lerp(a.shadowInner, b.shadowInner, t) ?? a.shadowInner,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ReaderPageCurlTokens &&
+        other.pageBgOpaque == pageBgOpaque &&
+        other.backBase == backBase &&
+        other.backFold == backFold &&
+        other.creaseHighlight == creaseHighlight &&
+        other.shadowCast == shadowCast &&
+        other.shadowInner == shadowInner;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        pageBgOpaque,
+        backBase,
+        backFold,
+        creaseHighlight,
+        shadowCast,
+        shadowInner,
+      );
 }

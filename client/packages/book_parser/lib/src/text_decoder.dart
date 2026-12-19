@@ -27,7 +27,7 @@ class TextDecoder {
         bytes[1] == 0xBB &&
         bytes[2] == 0xBF) {
       return DecodedText(
-        text: utf8.decode(bytes.sublist(3), allowMalformed: true),
+        text: utf8.decode(Uint8List.sublistView(bytes, 3), allowMalformed: true),
         charsetName: 'utf-8',
       );
     }
@@ -35,7 +35,7 @@ class TextDecoder {
     // UTF-16 LE BOM
     if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
       return DecodedText(
-        text: _decodeUtf16(bytes.sublist(2), littleEndian: true),
+        text: _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: true),
         charsetName: 'utf-16le',
       );
     }
@@ -43,7 +43,7 @@ class TextDecoder {
     // UTF-16 BE BOM
     if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
       return DecodedText(
-        text: _decodeUtf16(bytes.sublist(2), littleEndian: false),
+        text: _decodeUtf16(Uint8List.sublistView(bytes, 2), littleEndian: false),
         charsetName: 'utf-16be',
       );
     }

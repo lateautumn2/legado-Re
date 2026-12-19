@@ -670,5 +670,92 @@ void main() {
       expect(reloaded.exploreUrl, 'qysg://explore');
       expect(reloaded.ruleSearch?.bookList, contains('function search'));
     });
+
+    test('AppSettings persists AiAgentProfile and resolves per-model Agent.md bindings', () {
+      const critic = AiAgentProfile(
+        id: 'agent-critic',
+        name: '文学评论.md',
+        content: '# 评论规范\n专注叙事与隐喻分析。',
+        sourceUrl: 'https://example.com/agents/critic.md',
+      );
+      const librarian = AiAgentProfile(
+        id: 'agent-lib',
+        name: '书架管家.md',
+        content: '# 书架管家\n优先结合阅读进度推荐。',
+      );
+      const original = AppSettings(
+        aiModel: 'gpt-4o',
+        aiAgents: <AiAgentProfile>[critic, librarian],
+        defaultAiAgentId: 'agent-lib',
+        modelAgentBindings: <String, String>{'gpt-4o': 'agent-critic'},
+      );
+
+      final roundTripped = AppSettings.fromJson(original.toJson());
+      expect(roundTripped, original);
+      expect(roundTripped.resolveAgentForModel('gpt-4o').id, 'agent-critic');
+      expect(
+        roundTripped.resolveAgentForModel('deepseek-chat').id,
+        'agent-lib',
+      );
+
+      final clearedDefault = roundTripped.copyWith(clearDefaultAiAgentId: true);
+      expect(clearedDefault.defaultAiAgentId, isNull);
+      expect(
+        clearedDefault.resolveAgentForModel('deepseek-chat').id,
+        AiAgentProfile.builtInDefaultId,
+      );
+      expect(
+        clearedDefault.resolveAgentForModel('deepseek-chat').builtIn,
+        isTrue,
+      );
+      expect(clearedDefault.resolveAgentForModel('gpt-4o').id, 'agent-critic');
+    });
+
+    test('AppSettings stores multiple AiProviderConfig profiles and switches/deletes cleanly', () {
+      const p1 = AiProviderConfig(
+        id: 'prov-openai',
+        name: 'OpenAI 主账号',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-openai',
+        model: 'gpt-4o',
+      );
+      const p2 = AiProviderConfig(
+        id: 'prov-deepseek',
+        name: 'DeepSeek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-ds',
+        model: 'deepseek-chat',
+      );
+
+      final seeded = const AppSettings()
+          .upsertAiProvider(p1, activate: true)
+          .upsertAiProvider(p2);
+      expect(seeded.activeAiProviderId, 'prov-openai');
+      expect(seeded.aiBaseUrl, p1.baseUrl);
+      expect(seeded.aiApiKey, p1.apiKey);
+      expect(seeded.aiModel, 'gpt-4o');
+
+      final roundTripped = AppSettings.fromJson(seeded.toJson());
+      expect(roundTripped, seeded);
+
+      final switched = roundTripped.selectAiProvider('prov-deepseek');
+      expect(switched.activeAiProviderId, 'prov-deepseek');
+      expect(switched.aiBaseUrl, p2.baseUrl);
+      expect(switched.aiApiKey, p2.apiKey);
+      expect(switched.aiModel, 'deepseek-chat');
+
+      final afterDelete = switched.deleteAiProvider('prov-deepseek');
+      expect(afterDelete.aiProviders, hasLength(1));
+      expect(afterDelete.activeAiProviderId, 'prov-openai');
+      expect(afterDelete.aiBaseUrl, p1.baseUrl);
+      expect(afterDelete.aiModel, 'gpt-4o');
+
+      final empty = afterDelete.deleteAiProvider('prov-openai');
+      expect(empty.aiProviders, isEmpty);
+      expect(empty.activeAiProviderId, isNull);
+      expect(empty.aiBaseUrl, isEmpty);
+      expect(empty.aiApiKey, isEmpty);
+      expect(empty.aiModel, 'gpt-4o-mini');
+    });
   });
 }

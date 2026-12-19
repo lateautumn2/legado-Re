@@ -25,19 +25,37 @@ class DictionaryLookup {
         (spec.method != 'GET' && spec.method != 'POST')) {
       throw const FormatException('只支持 HTTP(S) GET 或 POST 字典规则');
     }
-    final response = await _client
-        .send(
-          NetworkRequest(
-            url: spec.url,
-            method: spec.method,
-            body: spec.body,
-            headers: spec.headers,
-            charset: spec.charset,
-            followRedirects: false,
-            timeout: timeout,
-          ),
-        )
-        .timeout(timeout);
+    var currentUri = uri;
+    NetworkResponse? response;
+    for (var hops = 0; hops < 4; hops++) {
+      final res = await _client
+          .send(
+            NetworkRequest(
+              url: currentUri.toString(),
+              method: hops == 0 ? spec.method : 'GET',
+              body: hops == 0 ? spec.body : null,
+              headers: spec.headers,
+              charset: spec.charset,
+              followRedirects: false,
+              timeout: timeout,
+            ),
+          )
+          .timeout(timeout);
+      if (res.statusCode >= 300 && res.statusCode < 400) {
+        final location = res.headers['location']?.trim() ?? '';
+        final next = location.isEmpty ? null : currentUri.resolve(location);
+        if (next == null || !DictionaryRule.isWebUrl(next)) {
+          throw const FormatException('字典站点重定向地址无效');
+        }
+        currentUri = next;
+        continue;
+      }
+      response = res;
+      break;
+    }
+    if (response == null) {
+      throw const FormatException('字典站点重定向次数过多');
+    }
     if (response.statusCode == 404) return '';
     if (!response.isSuccessful) {
       throw const FormatException('字典站点未返回释义');

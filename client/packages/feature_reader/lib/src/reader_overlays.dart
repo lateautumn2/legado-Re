@@ -251,8 +251,8 @@ class _ReaderBottomDockState extends State<ReaderBottomDock> {
     final previewIdx = sliderVal.round().clamp(0, maxCount - 1);
 
     final statusLabel = isChapterMode
-        ? '第 ${widget.chapterIndex + 1} / ${widget.totalChapters} 章'
-        : '第 ${widget.pageIndex + 1} / ${widget.totalPages} 页 · ${(widget.progress * 100).toStringAsFixed(1)}%';
+        ? '第 ${rawCurrent + 1} / $maxCount 章'
+        : '第 ${rawCurrent + 1} / $maxCount 页 · ${(widget.progress * 100).toStringAsFixed(1)}%';
 
     final String previewLabel;
     if (isChapterMode) {

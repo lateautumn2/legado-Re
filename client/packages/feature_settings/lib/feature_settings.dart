@@ -1,4 +1,5 @@
 export 'src/about_screen.dart';
+export 'src/agent_manage_screen.dart';
 export 'src/all_bookmarks_screen.dart';
 export 'src/cache_manage_screen.dart';
 export 'src/dict_rules_screen.dart';

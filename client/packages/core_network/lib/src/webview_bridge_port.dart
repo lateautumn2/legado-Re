@@ -60,8 +60,69 @@ class HostUserAgentStore {
 
   static final RegExp _ipv4Pattern = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
 
+  static const Set<String> _multiLabelPublicSuffixes = <String>{
+    'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+    'com.hk', 'net.hk', 'org.hk', 'gov.hk', 'edu.hk',
+    'com.tw', 'net.tw', 'org.tw', 'gov.tw', 'edu.tw',
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+    'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp', 'gr.jp', 'ed.jp',
+    'co.kr', 'ne.kr', 'or.kr', 're.kr', 'pe.kr', 'go.kr',
+    'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+    'com.br', 'net.br', 'org.br', 'gov.br',
+    'com.sg', 'net.sg', 'org.sg', 'edu.sg', 'gov.sg',
+    'com.my', 'net.my', 'org.my', 'edu.my', 'gov.my',
+    'co.in', 'net.in', 'org.in', 'gov.in', 'ac.in',
+    'co.nz', 'net.nz', 'org.nz', 'govt.nz', 'ac.nz',
+    'co.id', 'or.id', 'web.id', 'my.id',
+    'co.th', 'in.th', 'ac.th', 'go.th', 'or.th',
+    'com.vn', 'net.vn', 'org.vn', 'edu.vn', 'gov.vn',
+    'com.ru', 'net.ru', 'org.ru',
+    'github.io', 'gitlab.io', 'pages.dev', 'vercel.app', 'netlify.app',
+    'cloudfront.net', 'amazonaws.com', 'azurewebsites.net', 'appspot.com',
+    'herokuapp.com', 'workers.dev', 'r2.dev', 'blogspot.com', 'wordpress.com',
+  };
+
   static String _normalizeHost(String raw) =>
       raw.trim().toLowerCase().replaceFirst(RegExp(r'^\.+'), '');
+
+  static bool isPublicSuffix(String rawHost) {
+    final host = _normalizeHost(rawHost);
+    if (host.isEmpty || isIpOrLocalhost(host)) {
+      return false;
+    }
+    final parts = host.split('.');
+    if (parts.length <= 1) {
+      return true;
+    }
+    if (parts.length == 2 && _multiLabelPublicSuffixes.contains(host)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Returns the registrable domain (eTLD+1) for common public suffixes,
+  /// or `null` if [rawHost] is empty, an IP/localhost, or itself a public suffix.
+  static String? registrableDomain(String rawHost) {
+    final host = _normalizeHost(rawHost);
+    if (host.isEmpty || isIpOrLocalhost(host)) {
+      return null;
+    }
+    final parts = host.split('.');
+    if (parts.length < 2) {
+      return null;
+    }
+    if (parts.length >= 2) {
+      final lastTwo = '${parts[parts.length - 2]}.${parts.last}';
+      if (_multiLabelPublicSuffixes.contains(lastTwo)) {
+        if (parts.length < 3) {
+          return null;
+        }
+        return '${parts[parts.length - 3]}.$lastTwo';
+      }
+      return lastTwo;
+    }
+    return null;
+  }
 
   static bool isIpOrLocalhost(String host) {
     final normalized = _normalizeHost(host);
@@ -80,12 +141,17 @@ class HostUserAgentStore {
     if (isIpOrLocalhost(normalizedHost)) {
       return <String>[normalizedHost];
     }
+    final reg = registrableDomain(normalizedHost);
+    if (reg == null) {
+      return <String>[normalizedHost];
+    }
     final parts = normalizedHost.split('.');
-    if (parts.length <= 2) {
+    final regLabelCount = reg.split('.').length;
+    if (parts.length <= regLabelCount) {
       return <String>[normalizedHost];
     }
     final hosts = <String>[normalizedHost];
-    for (var i = 1; i <= parts.length - 2; i++) {
+    for (var i = 1; i <= parts.length - regLabelCount; i++) {
       hosts.add(parts.sublist(i).join('.'));
     }
     return hosts;
@@ -116,11 +182,9 @@ class HostUserAgentStore {
     final changed = _writeUserAgent(uri, userAgent);
     final now = DateTime.now().millisecondsSinceEpoch;
     _verifiedAtMs[host] = now;
-    if (!isIpOrLocalhost(host)) {
-      final parts = host.split('.');
-      if (parts.length >= 3) {
-        _verifiedAtMs['${parts[parts.length - 2]}.${parts.last}'] = now;
-      }
+    final parent = registrableDomain(host);
+    if (parent != null && parent != host) {
+      _verifiedAtMs[parent] = now;
     }
     if (changed || _onChanged != null) {
       _onChanged?.call(toJson());
@@ -153,15 +217,12 @@ class HostUserAgentStore {
     }
     var changed = _byHost[host] != cleanUa;
     _byHost[host] = cleanUa;
-    if (!isIpOrLocalhost(host)) {
-      final parts = host.split('.');
-      if (parts.length >= 3) {
-        final parent = '${parts[parts.length - 2]}.${parts.last}';
-        if (_byHost[parent] != cleanUa) {
-          changed = true;
-        }
-        _byHost[parent] = cleanUa;
+    final parent = registrableDomain(host);
+    if (parent != null && parent != host) {
+      if (_byHost[parent] != cleanUa) {
+        changed = true;
       }
+      _byHost[parent] = cleanUa;
     }
     return changed;
   }

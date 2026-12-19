@@ -39,6 +39,10 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
   final CookieStorePort? _cookieStore;
   final HostUserAgentStore? _userAgentStore;
 
+  void close({bool force = false}) {
+    _dio.close(force: force);
+  }
+
   static String normalizeUrlScheme(String rawUrl) {
     final trimmed = rawUrl.trim();
     if (trimmed.startsWith('http2://')) {
@@ -85,15 +89,15 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     if (cookieStore != null) {
       final stored = await cookieStore.loadCookies(uri);
       if (stored.isNotEmpty) {
-        final combined = <String, String>{};
+        final explicit = <String, String>{};
         final existingCookieKeys = mergedHeaders.keys
             .where((k) => k.toLowerCase() == 'cookie')
             .toList(growable: false);
         for (final key in existingCookieKeys) {
-          combined.addAll(_parseCookieHeader(mergedHeaders[key] ?? ''));
+          explicit.addAll(_parseCookieHeader(mergedHeaders[key] ?? ''));
           mergedHeaders.remove(key);
         }
-        combined.addAll(stored);
+        final combined = <String, String>{...explicit, ...stored};
         mergedHeaders['Cookie'] = combined.entries
             .map((entry) => '${entry.key}=${entry.value}')
             .join('; ');
@@ -235,9 +239,11 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
     final headerCharset = _extractCharsetFromContentType(
       responseHeaders['content-type'],
     );
+    final normalizedReqCharset = request.charset.trim().toLowerCase();
     final preferredCharset =
-        request.charset.trim().isNotEmpty &&
-            request.charset.toLowerCase() != 'utf-8'
+        normalizedReqCharset.isNotEmpty &&
+            normalizedReqCharset != 'utf-8' &&
+            normalizedReqCharset != 'utf8'
         ? request.charset
         : headerCharset;
 
@@ -360,23 +366,25 @@ class DioHttpClient implements HttpClientPort, CharsetDecoderPort {
       final isExpired = (maxAge != null && maxAge <= 0) ||
           (maxAge == null && expiresAt != null && !expiresAt.isAfter(currentUtc));
 
-      final hosts = <String>[
-        targetHost,
-        if (cookieDomain != null &&
-            cookieDomain != targetHost &&
-            (targetHost == cookieDomain ||
-                targetHost.endsWith('.$cookieDomain')))
-          cookieDomain,
-      ];
+      final isDomainCookie =
+          cookieDomain != null &&
+          cookieDomain != targetHost &&
+          !HostUserAgentStore.isPublicSuffix(cookieDomain) &&
+          targetHost.endsWith('.$cookieDomain');
+      final targetCookieHost = isDomainCookie ? cookieDomain : targetHost;
 
-      for (final host in hosts) {
-        if (isExpired) {
-          byHost[host]?.remove(name);
-          deleteByHost.putIfAbsent(host, () => <String>{}).add(name);
-        } else {
-          deleteByHost[host]?.remove(name);
-          byHost.putIfAbsent(host, () => <String, String>{})[name] = value;
+      if (isExpired) {
+        byHost[targetCookieHost]?.remove(name);
+        deleteByHost.putIfAbsent(targetCookieHost, () => <String>{}).add(name);
+        if (isDomainCookie) {
+          // Clear any legacy host-only copy shadowed under targetHost.
+          byHost[targetHost]?.remove(name);
+          deleteByHost.putIfAbsent(targetHost, () => <String>{}).add(name);
         }
+      } else {
+        deleteByHost[targetCookieHost]?.remove(name);
+        byHost.putIfAbsent(targetCookieHost, () => <String, String>{})[name] =
+            value;
       }
     }
 

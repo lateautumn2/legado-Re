@@ -29,6 +29,7 @@ class _TestAiService extends AiChatService {
     String? systemPrompt,
     List<AiToolDefinition> tools = const <AiToolDefinition>[],
     int maxToolRounds = 5,
+    void Function(void Function())? onAbortReady,
   }) async* {
     requests.add(history.map((message) => message.content).toList());
     yield const AiStreamEvent(deltaText: '本地测试回复');

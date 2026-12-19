@@ -71,6 +71,9 @@ class _SourceVariableSheetBodyState extends State<_SourceVariableSheetBody> {
   late List<RowUiItem> _items;
   bool _loadingSnapshot = false;
   bool _saving = false;
+  bool _rawEditedManually = false;
+  bool _userEditedAnyField = false;
+  bool _suppressRawDirty = false;
   String? _statusText;
 
   @override
@@ -83,6 +86,12 @@ class _SourceVariableSheetBodyState extends State<_SourceVariableSheetBody> {
       cacheEntries: const <String, String>{},
     );
     _rawController.text = initialMerged;
+    _rawController.addListener(() {
+      if (!_suppressRawDirty) {
+        _rawEditedManually = true;
+        _userEditedAnyField = true;
+      }
+    });
     _syncFieldsFromState(_items, _decodeMap(_rawController.text));
     if (widget.onLoadSnapshot != null) {
       unawaited(_loadRemoteSnapshot());
@@ -234,8 +243,16 @@ class _SourceVariableSheetBodyState extends State<_SourceVariableSheetBody> {
       );
       setState(() {
         _items = items;
-        _rawController.text = mergedText;
-        _syncFieldsFromState(_items, _decodeMap(mergedText));
+        if (!_userEditedAnyField) {
+          _suppressRawDirty = true;
+          try {
+            _rawController.text = mergedText;
+          } finally {
+            _suppressRawDirty = false;
+          }
+          _rawEditedManually = false;
+          _syncFieldsFromState(_items, _decodeMap(mergedText));
+        }
         _loadingSnapshot = false;
       });
     } catch (error) {
@@ -268,19 +285,30 @@ class _SourceVariableSheetBodyState extends State<_SourceVariableSheetBody> {
   }
 
   void _syncRawJsonFromFields() {
-    final map = <String, String>{};
+    _userEditedAnyField = true;
+    _rawEditedManually = false;
+    final map = _decodeMap(_rawController.text);
     for (final entry in _fieldControllers.entries) {
-      if (entry.value.text.isNotEmpty) {
+      if (entry.value.text.isEmpty) {
+        map.remove(entry.key);
+      } else {
         map[entry.key] = entry.value.text;
       }
     }
     for (final entry in _selectedChoices.entries) {
-      if (entry.value.isNotEmpty) {
+      if (entry.value.isEmpty) {
+        map.remove(entry.key);
+      } else {
         map[entry.key] = entry.value;
       }
     }
-    _rawController.text =
-        map.isEmpty ? '' : const JsonEncoder.withIndent('  ').convert(map);
+    _suppressRawDirty = true;
+    try {
+      _rawController.text =
+          map.isEmpty ? '' : const JsonEncoder.withIndent('  ').convert(map);
+    } finally {
+      _suppressRawDirty = false;
+    }
   }
 
   Future<void> _save({bool clear = false}) async {
@@ -292,7 +320,34 @@ class _SourceVariableSheetBodyState extends State<_SourceVariableSheetBody> {
       String nextVariable = '';
       Map<String, String>? nextCache;
       if (!clear) {
-        if (_fieldControllers.isNotEmpty || _selectedChoices.isNotEmpty) {
+        final rawTrimmed = _rawController.text.trim();
+        if (_rawEditedManually) {
+          if (rawTrimmed.startsWith('{')) {
+            final decoded = jsonDecode(rawTrimmed);
+            if (decoded is! Map) {
+              throw const FormatException('变量 JSON 必须是对象格式');
+            }
+            final merged = <String, String>{
+              for (final entry in decoded.entries)
+                entry.key.toString(): entry.value?.toString() ?? '',
+            };
+            if (_cacheKeys.isNotEmpty) {
+              nextCache = <String, String>{};
+              for (final key in _cacheKeys) {
+                if (merged.containsKey(key)) {
+                  nextCache[key] = merged[key]!;
+                }
+              }
+            }
+            final variableMap = <String, String>{
+              for (final entry in merged.entries)
+                if (!_cacheKeys.contains(entry.key)) entry.key: entry.value,
+            };
+            nextVariable = variableMap.isEmpty ? '' : jsonEncode(variableMap);
+          } else {
+            nextVariable = rawTrimmed;
+          }
+        } else if (_fieldControllers.isNotEmpty || _selectedChoices.isNotEmpty) {
           final merged = _decodeMap(_rawController.text);
           for (final entry in _fieldControllers.entries) {
             if (entry.value.text.isEmpty) {
@@ -322,7 +377,7 @@ class _SourceVariableSheetBodyState extends State<_SourceVariableSheetBody> {
           };
           nextVariable = variableMap.isEmpty ? '' : jsonEncode(variableMap);
         } else {
-          nextVariable = _rawController.text.trim();
+          nextVariable = rawTrimmed;
         }
       } else if (_cacheKeys.isNotEmpty) {
         nextCache = const <String, String>{};

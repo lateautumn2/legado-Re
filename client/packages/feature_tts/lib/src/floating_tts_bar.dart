@@ -74,6 +74,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
   late double _rate;
   String? _errorMessage;
   int _prefetchGeneration = 0;
+  int _speakRequestToken = 0;
   int _consecutiveEmptySkips = 0;
 
   @override
@@ -118,8 +119,21 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
 
   void _initEngine() {
     if (widget.engine != null) {
+      final oldOwned = _ownedEngine;
+      if (oldOwned != null && !identical(oldOwned, widget.engine)) {
+        oldOwned.setCompletionHandler(null);
+        oldOwned.setErrorHandler(null);
+        unawaited(oldOwned.dispose());
+        _ownedEngine = null;
+      }
       _activeEngine = widget.engine!;
     } else {
+      final oldOwned = _ownedEngine;
+      if (oldOwned != null) {
+        oldOwned.setCompletionHandler(null);
+        oldOwned.setErrorHandler(null);
+        unawaited(oldOwned.dispose());
+      }
       _ownedEngine = SystemTtsEngine();
       _activeEngine = _ownedEngine!;
     }
@@ -336,7 +350,13 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
         }
       });
       if (_playing && _segments.isNotEmpty) {
-        unawaited(_activeEngine.stop().then((_) => _speakCurrentSegment()));
+        final playGen = ++_speakRequestToken;
+        unawaited(
+          _activeEngine.stop().then((_) async {
+            if (!mounted || !_playing || playGen != _speakRequestToken) return;
+            await _speakCurrentSegment();
+          }),
+        );
       }
     }
   }
@@ -441,7 +461,13 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     setState(() => _rate = nextRate);
     widget.onRateChanged?.call(nextRate);
     if (_playing) {
-      unawaited(_activeEngine.stop().then((_) => _speakCurrentSegment()));
+      final playGen = ++_speakRequestToken;
+      unawaited(
+        _activeEngine.stop().then((_) async {
+          if (!mounted || !_playing || playGen != _speakRequestToken) return;
+          await _speakCurrentSegment();
+        }),
+      );
     }
   }
 

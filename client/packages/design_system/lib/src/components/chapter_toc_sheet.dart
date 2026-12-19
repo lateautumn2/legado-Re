@@ -170,6 +170,16 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
         oldWidget.currentChapterIndex != widget.currentChapterIndex) {
       _updateCurrentListIndex();
     }
+    if (!identical(oldWidget.bookmarks, widget.bookmarks)) {
+      _localBookmarks
+        ..clear()
+        ..addAll(widget.bookmarks);
+    }
+    if (!identical(oldWidget.highlights, widget.highlights)) {
+      _localHighlights
+        ..clear()
+        ..addAll(widget.highlights);
+    }
   }
 
   @override
@@ -244,9 +254,9 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
     };
     final summaryText = switch (_activeTab) {
       0 =>
-        widget.chapters.isEmpty || widget.currentChapterIndex == null
+        widget.chapters.isEmpty || _currentListIndex < 0
             ? '共 ${widget.chapters.length} 章'
-            : '共 ${widget.chapters.length} 章 · 当前第 ${(widget.currentChapterIndex! + 1).clamp(1, widget.chapters.length)} 章',
+            : '共 ${widget.chapters.length} 章 · 当前第 ${_currentListIndex + 1} 章',
       1 => '共 ${_localBookmarks.length} 条书签',
       _ => '共 ${_localHighlights.length} 条划线与笔记',
     };

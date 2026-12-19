@@ -142,17 +142,24 @@ Future<List<AiToolDefinition>> buildAppAiTools({
     ),
   ];
 
-  for (final server in settings.mcpServers) {
-    if (!server.enabled || server.endpoint.trim().isEmpty) {
-      continue;
-    }
-    try {
-      final remoteTools = await mcpClient
-          .listTools(server)
-          .timeout(const Duration(seconds: 6));
+  final activeServers = settings.mcpServers
+      .where((s) => s.enabled && s.endpoint.trim().isNotEmpty)
+      .toList(growable: false);
+  if (activeServers.isNotEmpty) {
+    final results = await Future.wait(
+      activeServers.map((server) async {
+        try {
+          return await mcpClient
+              .listTools(server)
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {
+          // Skip unreachable MCP servers without failing AI chat.
+          return const <AiToolDefinition>[];
+        }
+      }),
+    );
+    for (final remoteTools in results) {
       tools.addAll(remoteTools);
-    } catch (_) {
-      // Skip unreachable MCP servers without failing AI chat.
     }
   }
 

@@ -3,6 +3,23 @@ import 'package:core_domain/core_domain.dart';
 class ReplaceRuleEngine {
   const ReplaceRuleEngine();
 
+  static final Map<String, RegExp> _regexCache = <String, RegExp>{};
+  static const int _maxCachedRegexes = 128;
+
+  static RegExp _compileCached(String pattern) {
+    final existing = _regexCache.remove(pattern);
+    if (existing != null) {
+      _regexCache[pattern] = existing;
+      return existing;
+    }
+    final compiled = RegExp(pattern, multiLine: true);
+    if (_regexCache.length >= _maxCachedRegexes) {
+      _regexCache.remove(_regexCache.keys.first);
+    }
+    _regexCache[pattern] = compiled;
+    return compiled;
+  }
+
   String apply(
     String content,
     List<ReplaceRule> rules, {
@@ -23,8 +40,7 @@ class ReplaceRuleEngine {
       }
       if (rule.isRegex) {
         try {
-          final regex = RegExp(rule.pattern, multiLine: true);
-          result = result.replaceAll(regex, rule.replacement);
+          result = result.replaceAll(_compileCached(rule.pattern), rule.replacement);
         } catch (_) {
           // Skip invalid regex rules without interrupting reading.
         }

@@ -90,11 +90,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       out.add(normalized);
       out.add('${parsed.scheme}://${parsed.host}');
       final host = parsed.host.toLowerCase();
-      if (!HostUserAgentStore.isIpOrLocalhost(host)) {
-        final parts = host.split('.');
-        if (parts.length >= 3) {
-          out.add('${parsed.scheme}://${parts[parts.length - 2]}.${parts.last}');
-        }
+      final reg = HostUserAgentStore.registrableDomain(host);
+      if (reg != null && reg != host) {
+        out.add('${parsed.scheme}://$reg');
       }
     }
     return out.toList(growable: false);
@@ -113,7 +111,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     } catch (_) {}
 
     final byHost = <String, Map<String, String>>{};
-    String? scheme;
+    final schemeByHost = <String, String>{};
     final expanded = _expandUrlsForCookies(urls);
 
     for (final normalized in expanded) {
@@ -121,8 +119,8 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
         continue;
       }
-      scheme ??= parsed.scheme;
       final hostLower = parsed.host.toLowerCase();
+      schemeByHost[hostLower] ??= parsed.scheme;
       try {
         final cookies = await manager.getCookies(url: WebUri(normalized));
         final hostMap = byHost.putIfAbsent(hostLower, () => <String, String>{});
@@ -137,7 +135,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
                 .replaceFirst(RegExp(r'^\.+'), '');
             if (cDomain.isNotEmpty &&
                 cDomain != hostLower &&
-                (hostLower == cDomain || hostLower.endsWith('.$cDomain'))) {
+                !HostUserAgentStore.isPublicSuffix(cDomain) &&
+                hostLower.endsWith('.$cDomain')) {
+              schemeByHost[cDomain] ??= parsed.scheme;
               byHost.putIfAbsent(cDomain, () => <String, String>{})[c.name] = val;
             }
           }
@@ -149,7 +149,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     for (final entry in byHost.entries) {
       if (entry.value.isNotEmpty) {
         await cookieStore?.saveCookies(
-          Uri(scheme: scheme ?? 'https', host: entry.key),
+          Uri(scheme: schemeByHost[entry.key] ?? 'https', host: entry.key),
           entry.value,
         );
       }

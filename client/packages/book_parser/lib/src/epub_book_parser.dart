@@ -137,7 +137,7 @@ class EpubBookParser implements BookParser {
               ? fallbackTitle
               : '第 ${chapters.length + 1} 章';
 
-      totalWords += extracted.replaceAll(RegExp(r'\s+'), '').length;
+      totalWords += _countNonWhitespaceChars(extracted);
       chapters.add(
         ParsedChapter(
           index: chapters.length,
@@ -192,6 +192,9 @@ class EpubBookParser implements BookParser {
         continue;
       }
       final normalized = _normalizeZipPath(file.name);
+      if (normalized.isEmpty) {
+        continue;
+      }
       map[normalized] = file;
     }
     return map;
@@ -204,6 +207,9 @@ class EpubBookParser implements BookParser {
     } catch (_) {
       // Keep raw string if percent-encoding is malformed.
     }
+    if (clean.contains('\u0000')) {
+      return '';
+    }
     clean = p.posix.normalize(clean);
     while (clean.startsWith('./') || clean.startsWith('/')) {
       if (clean.startsWith('./')) {
@@ -212,11 +218,23 @@ class EpubBookParser implements BookParser {
         clean = clean.substring(1);
       }
     }
+    if (clean.isEmpty ||
+        clean == '.' ||
+        clean == '..' ||
+        clean.startsWith('../') ||
+        clean.contains('/../') ||
+        p.posix.isAbsolute(clean) ||
+        RegExp(r'^[A-Za-z]:').hasMatch(clean)) {
+      return '';
+    }
     return clean;
   }
 
   ArchiveFile? _lookupEntry(Map<String, ArchiveFile> map, String path) {
     final normalized = _normalizeZipPath(path);
+    if (normalized.isEmpty) {
+      return null;
+    }
     final exact = map[normalized];
     if (exact != null) {
       return exact;
@@ -228,6 +246,24 @@ class EpubBookParser implements BookParser {
       }
     }
     return null;
+  }
+
+  static int _countNonWhitespaceChars(String text) {
+    var count = 0;
+    for (var i = 0; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      if (code != 0x20 &&
+          code != 0x09 &&
+          code != 0x0A &&
+          code != 0x0D &&
+          code != 0x0B &&
+          code != 0x0C &&
+          code != 0xA0 &&
+          code != 0x3000) {
+        count++;
+      }
+    }
+    return count;
   }
 
   String? _findOpfPath(Map<String, ArchiveFile> map) {
@@ -483,16 +519,23 @@ class EpubBookParser implements BookParser {
           final resolvedZipPath = chapterDir == '.' || chapterDir.isEmpty
               ? _normalizeZipPath(cleanSrc)
               : _normalizeZipPath(p.posix.join(chapterDir, cleanSrc));
+          if (resolvedZipPath.isEmpty) {
+            return '';
+          }
           if (imageOutputDir != null && imageOutputDir.trim().isNotEmpty) {
             final imgEntry = _lookupEntry(entryMap, resolvedZipPath);
             if (imgEntry != null) {
               try {
-                final outFile = File(
-                  p.joinAll(<String>[
-                    imageOutputDir,
-                    ...resolvedZipPath.split('/').where((s) => s.isNotEmpty),
-                  ]),
-                );
+                final canonicalRoot = p.canonicalize(imageOutputDir);
+                final candidatePath = p.joinAll(<String>[
+                  imageOutputDir,
+                  ...resolvedZipPath.split('/').where((s) => s.isNotEmpty),
+                ]);
+                final canonicalOut = p.canonicalize(candidatePath);
+                if (!p.isWithin(canonicalRoot, canonicalOut)) {
+                  return '';
+                }
+                final outFile = File(candidatePath);
                 outFile.parent.createSync(recursive: true);
                 outFile.writeAsBytesSync(imgEntry.readBytes() ?? const <int>[]);
                 return '\n\n[IMG:${outFile.path}]\n\n';

@@ -151,9 +151,10 @@ class SimulationCurlGeometry {
 
   Path buildBackFlapPath() {
     final h = size.height;
-    final topBackX = topX - flapWidth;
-    final botBackX = botX - flapWidth;
-    final midBackX = (topBackX + botBackX) * 0.5 - flapWidth * 0.08;
+    final sign = direction >= 0 ? -1.0 : 1.0;
+    final topBackX = topX + sign * flapWidth;
+    final botBackX = botX + sign * flapWidth;
+    final midBackX = (topBackX + botBackX) * 0.5 + sign * flapWidth * 0.08;
     return Path()
       ..moveTo(topBackX, 0)
       ..lineTo(topX, 0)
@@ -248,26 +249,30 @@ class SimulationCurlPainter extends CustomPainter {
       alpha: curlTokens.shadowInner.a * shadowStrength,
     );
 
-    // 1. Cast shadow onto the underlying target page (Layer 1) to the right of crease.
+    final forward = direction >= 0;
+    final castSign = forward ? 1.0 : -1.0;
+    final flapSign = forward ? -1.0 : 1.0;
+
+    // 1. Cast shadow onto the underlying target page (Layer 1) away from flap.
     final castPath = Path()
       ..moveTo(geom.topX, 0)
-      ..lineTo((geom.topX + geom.shadowWidth).clamp(0.0, size.width), 0)
-      ..lineTo((geom.botX + geom.shadowWidth).clamp(0.0, size.width), h)
+      ..lineTo((geom.topX + castSign * geom.shadowWidth).clamp(0.0, size.width), 0)
+      ..lineTo((geom.botX + castSign * geom.shadowWidth).clamp(0.0, size.width), h)
       ..lineTo(geom.botX, h)
       ..close();
-    final castRect = Rect.fromLTRB(
-      math.min(geom.topX, geom.botX),
-      0,
-      math.min(size.width, math.max(geom.topX, geom.botX) + geom.shadowWidth),
-      h,
-    );
+    final castLeft = forward
+        ? math.min(geom.topX, geom.botX)
+        : math.max(0.0, math.min(geom.topX, geom.botX) - geom.shadowWidth);
+    final castRight = forward
+        ? math.min(size.width, math.max(geom.topX, geom.botX) + geom.shadowWidth)
+        : math.max(geom.topX, geom.botX);
+    final castRect = Rect.fromLTRB(castLeft, 0, castRight, h);
     if (castRect.width > 0.5) {
       final castPaint = Paint()
         ..shader = LinearGradient(
-          colors: <Color>[
-            castColor,
-            castColor.withValues(alpha: 0.0),
-          ],
+          colors: forward
+              ? <Color>[castColor, castColor.withValues(alpha: 0.0)]
+              : <Color>[castColor.withValues(alpha: 0.0), castColor],
         ).createShader(castRect);
       canvas.drawPath(castPath, castPaint);
     }
@@ -275,22 +280,27 @@ class SimulationCurlPainter extends CustomPainter {
     // 2. Inner soft shadow falling from curled flap edge onto Layer 2.
     if (geom.flapWidth > 2.0) {
       final innerWidth = math.min(16.0, geom.flapWidth * 0.45);
-      final innerLeft = math.min(geom.topX, geom.botX) - geom.flapWidth - innerWidth;
-      final innerRight = math.max(geom.topX, geom.botX) - geom.flapWidth;
+      final topFlapEdge = geom.topX + flapSign * geom.flapWidth;
+      final botFlapEdge = geom.botX + flapSign * geom.flapWidth;
+      final innerLeft = forward
+          ? math.min(topFlapEdge, botFlapEdge) - innerWidth
+          : math.min(topFlapEdge, botFlapEdge);
+      final innerRight = forward
+          ? math.max(topFlapEdge, botFlapEdge)
+          : math.max(topFlapEdge, botFlapEdge) + innerWidth;
       final innerPath = Path()
-        ..moveTo(geom.topX - geom.flapWidth - innerWidth, 0)
-        ..lineTo(geom.topX - geom.flapWidth, 0)
-        ..lineTo(geom.botX - geom.flapWidth, h)
-        ..lineTo(geom.botX - geom.flapWidth - innerWidth, h)
+        ..moveTo(topFlapEdge + flapSign * innerWidth, 0)
+        ..lineTo(topFlapEdge, 0)
+        ..lineTo(botFlapEdge, h)
+        ..lineTo(botFlapEdge + flapSign * innerWidth, h)
         ..close();
       final innerRect = Rect.fromLTRB(innerLeft, 0, innerRight, h);
       if (innerRect.width > 0.5) {
         final innerPaint = Paint()
           ..shader = LinearGradient(
-            colors: <Color>[
-              innerColor.withValues(alpha: 0.0),
-              innerColor,
-            ],
+            colors: forward
+                ? <Color>[innerColor.withValues(alpha: 0.0), innerColor]
+                : <Color>[innerColor, innerColor.withValues(alpha: 0.0)],
           ).createShader(innerRect);
         canvas.drawPath(innerPath, innerPaint);
       }
@@ -331,7 +341,8 @@ class SimulationCurlPainter extends CustomPainter {
     final (a, b) = geometry.visibleCrease;
     final length = (b - a).distance;
     if (length <= 0.5) return;
-    final normal = Offset((b - a).dy, -(b - a).dx) / length;
+    final baseNormal = Offset((b - a).dy, -(b - a).dx) / length;
+    final normal = direction >= 0 ? baseNormal : -baseNormal;
     final shadow = normal * math.min(geometry.shadowWidth, length * 0.35);
     final outerA = a + shadow;
     final outerB = b + shadow;
@@ -345,7 +356,7 @@ class SimulationCurlPainter extends CustomPainter {
       alpha: curlTokens.shadowCast.a * strength,
     );
     final (flap, width) = geometry.cornerFlap();
-    final paperNormal = direction >= 0 ? -normal : normal;
+    final paperNormal = -normal;
     final flapBounds = flap.getBounds();
     canvas.save();
     canvas.clipRect(Offset.zero & geometry.size);

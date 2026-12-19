@@ -112,7 +112,7 @@ class ReaderPlatformController with WidgetsBindingObserver {
         return;
       }
       await _ignorePlatformErrors(() => _toggleWakeLock(enabled));
-    });
+    }).catchError((Object _) {});
   }
 
   Future<void> setVolumeKeyIntercept(bool enabled) {
@@ -146,7 +146,7 @@ class ReaderPlatformController with WidgetsBindingObserver {
         ),
       );
       if (!started) await _stopVolumeKeys();
-    });
+    }).catchError((Object _) {});
   }
 
   void _onVolumeEvent(ButtonEvent event) {

@@ -160,7 +160,10 @@ class LegadoRuleAnalyzer {
           if (rawHeaders is Map) {
             for (final entry in rawHeaders.entries) {
               if (entry.key is String && entry.value != null) {
-                headers[entry.key as String] = entry.value.toString();
+                final k = entry.key as String;
+                final kLower = k.toLowerCase();
+                headers.removeWhere((ek, _) => ek.toLowerCase() == kLower);
+                headers[k] = entry.value.toString();
               }
             }
           }
@@ -1238,9 +1241,7 @@ class LegadoRuleAnalyzer {
         indices.add(start);
         continue;
       }
-      final step = stepX > 0
-          ? stepX
-          : (-stepX < len ? stepX + len : 1);
+      final step = stepX == 0 ? 1 : stepX.abs();
       if (end > start) {
         for (var i = start; i <= end; i += step) {
           indices.add(i);

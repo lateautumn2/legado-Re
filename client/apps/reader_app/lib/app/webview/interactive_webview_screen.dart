@@ -153,11 +153,18 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       if (!mounted) {
         return;
       }
+      final parsedBase = Uri.tryParse(DioHttpClient.normalizeUrlScheme(widget.url));
+      final inlineBase =
+          parsedBase != null &&
+                  (parsedBase.scheme == 'http' || parsedBase.scheme == 'https') &&
+                  parsedBase.host.isNotEmpty
+              ? WebUri(parsedBase.toString())
+              : WebUri('https://localhost/');
       await controller.loadData(
         data: inline,
         mimeType: 'text/html',
         encoding: 'utf-8',
-        baseUrl: WebUri('https://localhost/'),
+        baseUrl: inlineBase,
       );
       return;
     }
@@ -204,11 +211,13 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
           if (existing[entry.key] == entry.value) {
             continue;
           }
-          await cookieManager.setCookie(
-            url: webUri,
-            name: entry.key,
-            value: entry.value,
-          );
+          try {
+            await cookieManager.setCookie(
+              url: webUri,
+              name: entry.key,
+              value: entry.value,
+            );
+          } catch (_) {}
         }
       }
     }
@@ -238,12 +247,9 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       out.add(normalized);
       out.add('${parsed.scheme}://${parsed.host}');
       final host = parsed.host.toLowerCase();
-      if (!HostUserAgentStore.isIpOrLocalhost(host)) {
-        final parts = host.split('.');
-        if (parts.length >= 3) {
-          final parent = '${parts[parts.length - 2]}.${parts.last}';
-          out.add('${parsed.scheme}://$parent');
-        }
+      final reg = HostUserAgentStore.registrableDomain(host);
+      if (reg != null && reg != host) {
+        out.add('${parsed.scheme}://$reg');
       }
     }
     return out.toList(growable: false);
@@ -341,6 +347,7 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
 
     final urlsToSync = _syncUrlCandidates(<String>[_currentUrl, finalUrl, widget.url]);
     final byHostToSave = <String, Map<String, String>>{};
+    final schemeByHost = <String, String>{};
     String? primaryScheme;
 
     for (final normalized in urlsToSync) {
@@ -350,6 +357,7 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       }
       primaryScheme ??= parsed.scheme;
       final hostLower = parsed.host.toLowerCase();
+      schemeByHost[hostLower] ??= parsed.scheme;
       try {
         final cookies = await cookieManager.getCookies(url: WebUri(normalized));
         final hostMap = byHostToSave.putIfAbsent(
@@ -369,7 +377,9 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
               .replaceFirst(RegExp(r'^\.+'), '');
           if (cDomain.isNotEmpty &&
               cDomain != hostLower &&
-              (hostLower == cDomain || hostLower.endsWith('.$cDomain'))) {
+              !HostUserAgentStore.isPublicSuffix(cDomain) &&
+              hostLower.endsWith('.$cDomain')) {
+            schemeByHost[cDomain] ??= parsed.scheme;
             byHostToSave.putIfAbsent(
               cDomain,
               () => <String, String>{},
@@ -396,7 +406,10 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
     for (final entry in byHostToSave.entries) {
       if (entry.value.isNotEmpty) {
         await widget.cookieStore?.saveCookies(
-          Uri(scheme: primaryScheme ?? 'https', host: entry.key),
+          Uri(
+            scheme: schemeByHost[entry.key] ?? primaryScheme ?? 'https',
+            host: entry.key,
+          ),
           entry.value,
         );
       }
@@ -564,7 +577,7 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
             controller.addJavaScriptHandler(
               handlerName: 'back',
               callback: (_) {
-                unawaited(_finish(markCompleted: true));
+                unawaited(_finish(markCompleted: _inlineHtml != null));
                 return true;
               },
             );

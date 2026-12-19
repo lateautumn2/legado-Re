@@ -398,6 +398,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       _dragDirection = 0;
       _dragProgress = 0.0;
     }
+    final wasWaitingPlaceholder = _waitingCrossChapterPlaceholder;
     if (placeholderInvalidated && _waitingCrossChapterPlaceholder) {
       _waitingCrossChapterPlaceholder = false;
       _isDraggingTurn = false;
@@ -408,12 +409,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
 
     if (pageIdentityChanged) {
       _paragraphKeyPool.clear();
-      if (_waitingCrossChapterPlaceholder) {
-        _waitingCrossChapterPlaceholder = false;
-        _isDraggingTurn = false;
-        _dragDirection = 0;
-        _dragProgress = 0.0;
-        _dragSettling = false;
+      if (wasWaitingPlaceholder) {
         _outgoingSnapshot = null;
         return;
       }

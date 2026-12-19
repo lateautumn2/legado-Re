@@ -59,11 +59,14 @@ class TocRuleWorker {
           );
           pending.add(task);
           unawaited(task.whenComplete(() => pending.remove(task)));
-        } else if (event is List && event.length == 2) {
+        } else if (event == null && !done.isCompleted) {
+          done.completeError(
+            StateError('TOC rule worker exited unexpectedly'),
+          );
+        } else if (event is List && event.length == 2 && !done.isCompleted) {
           done.completeError(
             StateError('TOC rule worker stopped unexpectedly'),
           );
-
         }
       });
       process = await Isolate.spawn(
@@ -79,11 +82,12 @@ class TocRuleWorker {
           userAgent?.toJson(),
         ),
         onError: events.sendPort,
+        onExit: events.sendPort,
         debugName: 'legado-toc-rule',
       );
       // An interpreter executing a tight loop cannot run a Dart timer; this
       // watchdog deliberately runs on the host and can terminate the worker.
-      watchdog = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      watchdog = Timer.periodic(const Duration(milliseconds: 200), (_) {
         if (done.isCompleted) return;
         try {
           remaining();
@@ -287,7 +291,7 @@ class _WorkerBridge
 
   final SendPort _host;
   final HostUserAgentStore? _userAgent;
-  final _cookieCache = <Uri, Future<Map<String, String>>>{};
+  final _cookieCache = <String, Future<Map<String, String>>>{};
   Future<String>? _defaultUserAgent;
 
   Future<T> _call<T>(_Rpc method, [Object? data]) async {
@@ -312,8 +316,20 @@ class _WorkerBridge
   }
 
   @override
-  Future<Map<String, String>> loadCookies(Uri uri) =>
-      _cookieCache.putIfAbsent(uri, () => _call(_Rpc.cookies, uri));
+  Future<Map<String, String>> loadCookies(Uri uri) {
+    final key = uri.host.toLowerCase();
+    final existing = _cookieCache[key];
+    if (existing != null) return existing;
+    final future = _call<Map<String, String>>(_Rpc.cookies, uri);
+    _cookieCache[key] = future;
+    future.catchError((_) {
+      if (identical(_cookieCache[key], future)) {
+        _cookieCache.remove(key);
+      }
+      return const <String, String>{};
+    });
+    return future;
+  }
 
   @override
   Future<void> saveCookies(Uri uri, Map<String, String> cookies) async {
@@ -340,8 +356,19 @@ class _WorkerBridge
   }
 
   @override
-  Future<String> getDefaultUserAgent() =>
-      _defaultUserAgent ??= _call(_Rpc.userAgent);
+  Future<String> getDefaultUserAgent() {
+    final existing = _defaultUserAgent;
+    if (existing != null) return existing;
+    final future = _call<String>(_Rpc.userAgent);
+    _defaultUserAgent = future;
+    future.catchError((_) {
+      if (identical(_defaultUserAgent, future)) {
+        _defaultUserAgent = null;
+      }
+      return '';
+    });
+    return future;
+  }
 
   @override
   Future<WebViewFetchResult> fetchWithHeadlessWebView({

@@ -2136,6 +2136,7 @@ class _ReaderSearchSheetBodyState extends State<_ReaderSearchSheetBody> {
   late final TextEditingController _controller;
   bool _searching = false;
   bool _searched = false;
+  int _searchGeneration = 0;
   List<ReaderSearchMatch> _matches = const <ReaderSearchMatch>[];
 
   @override
@@ -2162,18 +2163,29 @@ class _ReaderSearchSheetBodyState extends State<_ReaderSearchSheetBody> {
     if (q.isEmpty) {
       return;
     }
+    final generation = ++_searchGeneration;
     setState(() {
       _searching = true;
       _searched = true;
     });
-    final res = await widget.onSearch(q);
-    if (!mounted) {
-      return;
+    try {
+      final res = await widget.onSearch(q);
+      if (!mounted || generation != _searchGeneration) {
+        return;
+      }
+      setState(() {
+        _searching = false;
+        _matches = res;
+      });
+    } catch (_) {
+      if (!mounted || generation != _searchGeneration) {
+        return;
+      }
+      setState(() {
+        _searching = false;
+        _matches = const <ReaderSearchMatch>[];
+      });
     }
-    setState(() {
-      _searching = false;
-      _matches = res;
-    });
   }
 
   @override

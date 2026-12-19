@@ -197,6 +197,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       }
       setState(() => _loadingStream = false);
     } on AntiBotChallengeException catch (error) {
+      final failed = _controller;
+      _controller = null;
+      if (failed != null) unawaited(failed.dispose());
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
@@ -205,6 +208,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         });
       }
     } on MissingPluginException {
+      final failed = _controller;
+      _controller = null;
+      if (failed != null) unawaited(failed.dispose());
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
@@ -212,6 +218,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         });
       }
     } catch (error) {
+      final failed = _controller;
+      _controller = null;
+      if (failed != null) unawaited(failed.dispose());
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
@@ -523,9 +532,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final tokens = context.tokens;
 
     if (_fullscreen) {
-      return Scaffold(
-        backgroundColor: Colors.black,
-        body: SafeArea(child: SizedBox.expand(child: _buildViewport())),
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _fullscreen) {
+            unawaited(_toggleFullscreen());
+          }
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: SafeArea(child: SizedBox.expand(child: _buildViewport())),
+        ),
       );
     }
 

@@ -15,31 +15,26 @@ class SqliteCookieStore implements CookieStorePort {
     if (normalizedHost.isEmpty) {
       return const <String>[];
     }
-    if (normalizedHost == 'localhost' ||
-        normalizedHost.contains(':') ||
-        RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(normalizedHost)) {
+    if (HostUserAgentStore.isIpOrLocalhost(normalizedHost)) {
+      return <String>[normalizedHost];
+    }
+    final reg = HostUserAgentStore.registrableDomain(normalizedHost);
+    if (reg == null) {
       return <String>[normalizedHost];
     }
     final parts = normalizedHost.split('.');
-    if (parts.length <= 2) {
+    final regLabelCount = reg.split('.').length;
+    if (parts.length <= regLabelCount) {
       return <String>[normalizedHost];
     }
     final chain = <String>[];
-    for (var i = parts.length - 2; i >= 0; i--) {
+    for (var i = parts.length - regLabelCount; i >= 0; i--) {
       chain.add(parts.sublist(i).join('.'));
     }
     return chain;
   }
 
-  Map<String, String> _loadExactHostCookies(String hostKey) {
-    final rows = _database.raw.select(
-      'SELECT cookie FROM cookies WHERE host = ? LIMIT 1;',
-      <Object?>[hostKey],
-    );
-    if (rows.isEmpty) {
-      return const <String, String>{};
-    }
-    final raw = rows.first['cookie'] as String?;
+  Map<String, String> _decodeCookieJson(String? raw) {
     if (raw == null || raw.isEmpty) {
       return const <String, String>{};
     }
@@ -60,15 +55,48 @@ class SqliteCookieStore implements CookieStorePort {
     return const <String, String>{};
   }
 
+  Map<String, String> _loadExactHostCookies(String hostKey) {
+    final rows = _database.raw.select(
+      'SELECT cookie FROM cookies WHERE host = ? LIMIT 1;',
+      <Object?>[hostKey],
+    );
+    if (rows.isEmpty) {
+      return const <String, String>{};
+    }
+    return _decodeCookieJson(rows.first['cookie'] as String?);
+  }
+
   @override
   Future<Map<String, String>> loadCookies(Uri uri) async {
     final host = _normalizeHost(uri.host);
     if (host.isEmpty) {
       return const <String, String>{};
     }
+    final chain = _domainChain(host);
+    if (chain.isEmpty) {
+      return const <String, String>{};
+    }
+    final placeholders = List<String>.filled(chain.length, '?').join(', ');
+    final rows = _database.raw.select(
+      'SELECT host, cookie FROM cookies WHERE host IN ($placeholders);',
+      chain,
+    );
+    if (rows.isEmpty) {
+      return const <String, String>{};
+    }
+    final byHost = <String, Map<String, String>>{};
+    for (final row in rows) {
+      final rowHost = row['host'] as String?;
+      if (rowHost != null && rowHost.isNotEmpty) {
+        byHost[rowHost] = _decodeCookieJson(row['cookie'] as String?);
+      }
+    }
     final merged = <String, String>{};
-    for (final domain in _domainChain(host)) {
-      merged.addAll(_loadExactHostCookies(domain));
+    for (final domain in chain) {
+      final entry = byHost[domain];
+      if (entry != null) {
+        merged.addAll(entry);
+      }
     }
     return Map<String, String>.unmodifiable(merged);
   }

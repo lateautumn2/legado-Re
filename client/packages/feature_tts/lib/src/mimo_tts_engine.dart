@@ -113,6 +113,8 @@ class MimoTtsEngine
     return base64Decode(data.trim());
   }
 
+  DioHttpClient? _ownedHttpClient;
+
   Future<Uint8List> synthesize(String text) async {
     final normalized = normalizeTtsText(text);
     if (!hasSpeakableTtsText(normalized)) {
@@ -121,9 +123,9 @@ class MimoTtsEngine
     if (apiKey.trim().isEmpty) {
       throw StateError('请先在 TTS 管理中配置 Mimo API Key');
     }
-    final key = '$model|$voice|$stylePrompt|$audioFormat|$normalized';
+    final key = '$baseUrl|$model|$voice|$stylePrompt|$audioFormat|$normalized';
     return _byteCache.getOrLoad(key, () async {
-      final client = httpClient ?? DioHttpClient();
+      final client = httpClient ?? (_ownedHttpClient ??= DioHttpClient());
       final response = await client.send(buildRequest(normalized));
       if (!response.isSuccessful) {
         var detail = '状态码 ${response.statusCode}';
@@ -270,5 +272,8 @@ class MimoTtsEngine
     } on MissingPluginException {
       // Ignore missing audio plugin in tests.
     } catch (_) {}
+    _ownedPlayer = null;
+    _ownedHttpClient?.close(force: true);
+    _ownedHttpClient = null;
   }
 }

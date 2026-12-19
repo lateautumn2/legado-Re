@@ -35,13 +35,19 @@ bool hasSpeakableTtsText(String raw) {
 /// Shared bounded FIFO cache + in-flight deduplication for synthesized TTS
 /// audio segments across HTTP, Edge, and MiMo engines.
 class TtsAudioByteCache {
-  TtsAudioByteCache({this.maxEntries = 60});
+  TtsAudioByteCache({
+    this.maxEntries = 60,
+    this.maxTotalBytes = 16 * 1024 * 1024,
+  });
 
   final int maxEntries;
+  final int maxTotalBytes;
   final LinkedHashMap<String, Uint8List> _entries =
       LinkedHashMap<String, Uint8List>();
   final Map<String, Future<Uint8List>> _inflight =
       <String, Future<Uint8List>>{};
+  int _totalBytes = 0;
+  int _epoch = 0;
 
   Future<Uint8List> getOrLoad(
     String key,
@@ -56,19 +62,30 @@ class TtsAudioByteCache {
     if (pending != null) {
       return pending;
     }
+    final epoch = _epoch;
     final future = () async {
       try {
         final bytes = await loader();
-        if (bytes.isNotEmpty) {
-          _entries.remove(key);
+        if (bytes.isNotEmpty && epoch == _epoch && bytes.length <= maxTotalBytes) {
+          final prev = _entries.remove(key);
+          if (prev != null) {
+            _totalBytes -= prev.length;
+          }
           _entries[key] = bytes;
-          while (_entries.length > maxEntries) {
-            _entries.remove(_entries.keys.first);
+          _totalBytes += bytes.length;
+          while (_entries.length > maxEntries || _totalBytes > maxTotalBytes) {
+            final evictedKey = _entries.keys.first;
+            final evicted = _entries.remove(evictedKey);
+            if (evicted != null) {
+              _totalBytes -= evicted.length;
+            }
           }
         }
         return bytes;
       } finally {
-        unawaitedRemove(key);
+        if (epoch == _epoch) {
+          unawaitedRemove(key);
+        }
       }
     }();
     _inflight[key] = future;
@@ -80,8 +97,10 @@ class TtsAudioByteCache {
   }
 
   void clear() {
+    _epoch++;
     _entries.clear();
     _inflight.clear();
+    _totalBytes = 0;
   }
 }
 

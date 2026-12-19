@@ -142,7 +142,7 @@ class TextPaginator implements PageLayoutEngine {
     return null;
   }
 
-  /// Finds the page index containing [charOffset], falling back safely to 0.
+  /// Finds the page index containing [charOffset], clamping safely to bounds.
   static int findPageIndexForOffset(List<TextPageData> pages, int charOffset) {
     if (pages.isEmpty || charOffset < 0) {
       return 0;
@@ -162,7 +162,7 @@ class TextPaginator implements PageLayoutEngine {
         return i;
       }
     }
-    return 0;
+    return pages.length - 1;
   }
 
   @override
@@ -322,7 +322,15 @@ class TextPaginator implements PageLayoutEngine {
         final lineBoundary = painter.getLineBoundary(pos);
         var splitIndex = lineBoundary.end;
         if (splitIndex <= 0) {
-          splitIndex = 1;
+          splitIndex = remainingText.length >= 2 &&
+                  (remainingText.codeUnitAt(0) & 0xFC00) == 0xD800 &&
+                  (remainingText.codeUnitAt(1) & 0xFC00) == 0xDC00
+              ? 2
+              : 1;
+        } else if (splitIndex < remainingText.length &&
+            (remainingText.codeUnitAt(splitIndex - 1) & 0xFC00) == 0xD800 &&
+            (remainingText.codeUnitAt(splitIndex) & 0xFC00) == 0xDC00) {
+          splitIndex += 1;
         }
         if (splitIndex >= remainingText.length) {
           final sliceStart = cursorOffset >= 0 ? cursorOffset : -1;

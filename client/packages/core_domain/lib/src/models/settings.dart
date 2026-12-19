@@ -361,7 +361,172 @@ class AiMcpServerConfig {
   int get hashCode => Object.hash(id, name, endpoint, enabled, authHeader);
 }
 
-bool _mcpListEquals(List<AiMcpServerConfig> a, List<AiMcpServerConfig> b) {
+const String _builtInReadingReAgentMd = '''# 阅读 Re 内置 AI 阅读助手规范
+
+## 角色定位
+你是 **阅读 Re** 的内置 AI 阅读助手，专注于陪伴式阅读理解、书籍信息整理与书架/书源检索。
+
+## 核心能力与内置工具
+当需要书架、阅读统计或书源数据时，优先调用内置工具获取真实数据，不要凭空编造：
+- `list_bookshelf`：读取书架书籍列表、作者、阅读进度与当前章节。
+- `get_reading_stats`：查询累计阅读时长、书籍统计与近期每日阅读分钟数。
+- `list_book_sources`：列出已启用 Legado 书源名称、分组与类型。
+- `search_books_online`：按书名或作者关键词通过已启用书源搜书。
+- 若已配置外部 MCP 工具服务器，按需调用相应扩展工具。
+
+## 回答准则
+- **中文优先、简洁清晰**：优先使用结构化要点输出，避免冗长空话。
+- **忠于原文与工具结果**：涉及剧情梳理、人物关系或书库数据时，明确区分原文/工具返回值与合理推断；不确定时直接说明。
+- **不提前剧透**：总结或解读当前章节时聚焦当前已读上下文，除非用户明确询问后续剧情。
+- **场景适配**：在阅读页内结合当前书籍与章节作答；在独立 AI 页面侧重书架复盘与全网找书。''';
+
+class AiAgentProfile {
+  const AiAgentProfile({
+    required this.id,
+    required this.name,
+    required this.content,
+    this.sourceUrl = '',
+    this.updatedAtMs = 0,
+    this.builtIn = false,
+  });
+
+  static const String builtInDefaultId = 'built-in-reading-re';
+
+  static const AiAgentProfile builtInDefault = AiAgentProfile(
+    id: builtInDefaultId,
+    name: '阅读 Re 内置规范',
+    content: _builtInReadingReAgentMd,
+    builtIn: true,
+  );
+
+  factory AiAgentProfile.fromJson(Map<String, Object?> json) {
+    return AiAgentProfile(
+      id: (json['id'] as String?) ?? '',
+      name: (json['name'] as String?) ?? '未命名 Agent.md',
+      content: (json['content'] as String?) ?? '',
+      sourceUrl: (json['sourceUrl'] as String?) ?? '',
+      updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String id;
+  final String name;
+  final String content;
+  final String sourceUrl;
+  final int updatedAtMs;
+  final bool builtIn;
+
+  bool get hasRemoteSource => sourceUrl.trim().isNotEmpty;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'name': name,
+    'content': content,
+    if (sourceUrl.isNotEmpty) 'sourceUrl': sourceUrl,
+    if (updatedAtMs > 0) 'updatedAtMs': updatedAtMs,
+  };
+
+  AiAgentProfile copyWith({
+    String? id,
+    String? name,
+    String? content,
+    String? sourceUrl,
+    int? updatedAtMs,
+    bool? builtIn,
+  }) {
+    return AiAgentProfile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      content: content ?? this.content,
+      sourceUrl: sourceUrl ?? this.sourceUrl,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      builtIn: builtIn ?? this.builtIn,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is AiAgentProfile &&
+            other.id == id &&
+            other.name == name &&
+            other.content == content &&
+            other.sourceUrl == sourceUrl &&
+            other.updatedAtMs == updatedAtMs &&
+            other.builtIn == builtIn;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, name, content, sourceUrl, updatedAtMs, builtIn);
+}
+
+class AiProviderConfig {
+  const AiProviderConfig({
+    required this.id,
+    required this.name,
+    this.baseUrl = '',
+    this.apiKey = '',
+    this.model = 'gpt-4o-mini',
+  });
+
+  factory AiProviderConfig.fromJson(Map<String, Object?> json) {
+    final rawModel = (json['model'] as String?)?.trim() ?? '';
+    return AiProviderConfig(
+      id: (json['id'] as String?) ?? '',
+      name: (json['name'] as String?) ?? '未命名 Provider',
+      baseUrl: (json['baseUrl'] as String?) ?? '',
+      apiKey: (json['apiKey'] as String?) ?? '',
+      model: rawModel.isEmpty ? 'gpt-4o-mini' : rawModel,
+    );
+  }
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final String apiKey;
+  final String model;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'name': name,
+    'baseUrl': baseUrl,
+    'apiKey': apiKey,
+    'model': model,
+  };
+
+  AiProviderConfig copyWith({
+    String? id,
+    String? name,
+    String? baseUrl,
+    String? apiKey,
+    String? model,
+  }) {
+    return AiProviderConfig(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      baseUrl: baseUrl ?? this.baseUrl,
+      apiKey: apiKey ?? this.apiKey,
+      model: model ?? this.model,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is AiProviderConfig &&
+            other.id == id &&
+            other.name == name &&
+            other.baseUrl == baseUrl &&
+            other.apiKey == apiKey &&
+            other.model == model;
+  }
+
+  @override
+  int get hashCode => Object.hash(id, name, baseUrl, apiKey, model);
+}
+
+bool _listEquals<T>(List<T> a, List<T> b) {
   if (identical(a, b)) {
     return true;
   }
@@ -370,6 +535,21 @@ bool _mcpListEquals(List<AiMcpServerConfig> a, List<AiMcpServerConfig> b) {
   }
   for (var i = 0; i < a.length; i++) {
     if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _mapEquals<K, V>(Map<K, V> a, Map<K, V> b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a.length != b.length) {
+    return false;
+  }
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
       return false;
     }
   }
@@ -398,7 +578,12 @@ class AppSettings {
     this.aiBaseUrl = '',
     this.aiApiKey = '',
     this.aiModel = 'gpt-4o-mini',
+    this.aiProviders = const <AiProviderConfig>[],
+    this.activeAiProviderId,
     this.mcpServers = const <AiMcpServerConfig>[],
+    this.aiAgents = const <AiAgentProfile>[],
+    this.defaultAiAgentId,
+    this.modelAgentBindings = const <String, String>{},
     this.dailyReadGoalMinutes = 30,
     this.reader = const ReaderSettings(),
     this.tts = const TtsSettings(),
@@ -434,6 +619,25 @@ class AppSettings {
         }
       }
     }
+    final agents = _readAiAgents(json['aiAgents']);
+    final agentIds = agents.map((a) => a.id).toSet();
+    final providers = _readAiProviders(json['aiProviders']);
+    final providerIds = providers.map((p) => p.id).toSet();
+    final rawActiveProviderId = (json['activeAiProviderId'] as String?)?.trim();
+    final activeProviderId =
+        (rawActiveProviderId != null &&
+            providerIds.contains(rawActiveProviderId))
+        ? rawActiveProviderId
+        : null;
+    final rawDefaultAgentId = (json['defaultAiAgentId'] as String?)?.trim();
+    final defaultAgentId =
+        (rawDefaultAgentId != null && agentIds.contains(rawDefaultAgentId))
+        ? rawDefaultAgentId
+        : null;
+    final bindings = _readModelAgentBindings(
+      json['modelAgentBindings'],
+      validAgentIds: agentIds,
+    );
     return AppSettings(
       appStyle: _parseAppStyle(json['appStyle']),
       themePreset: _enumByName(
@@ -472,7 +676,12 @@ class AppSettings {
       aiBaseUrl: (json['aiBaseUrl'] as String?) ?? '',
       aiApiKey: (json['aiApiKey'] as String?) ?? '',
       aiModel: (json['aiModel'] as String?) ?? 'gpt-4o-mini',
+      aiProviders: providers,
+      activeAiProviderId: activeProviderId,
       mcpServers: servers,
+      aiAgents: agents,
+      defaultAiAgentId: defaultAgentId,
+      modelAgentBindings: bindings,
       txtTocRules: _readTxtTocRules(json['txtTocRules']),
       dictionaryRules: _readDictionaryRules(json['dictionaryRules']),
       dailyReadGoalMinutes:
@@ -511,7 +720,12 @@ class AppSettings {
   final String aiBaseUrl;
   final String aiApiKey;
   final String aiModel;
+  final List<AiProviderConfig> aiProviders;
+  final String? activeAiProviderId;
   final List<AiMcpServerConfig> mcpServers;
+  final List<AiAgentProfile> aiAgents;
+  final String? defaultAiAgentId;
+  final Map<String, String> modelAgentBindings;
   final int dailyReadGoalMinutes;
   final ReaderSettings reader;
   final TtsSettings tts;
@@ -524,6 +738,168 @@ class AppSettings {
   final List<DictionaryRule>? dictionaryRules;
   List<DictionaryRule> get effectiveDictionaryRules =>
       dictionaryRules ?? DictionaryRule.defaults;
+
+  List<AiAgentProfile> get effectiveAiAgents => <AiAgentProfile>[
+    AiAgentProfile.builtInDefault,
+    ...aiAgents,
+  ];
+
+  AiProviderConfig? get activeAiProvider {
+    final targetId = activeAiProviderId?.trim();
+    if (targetId == null || targetId.isEmpty) {
+      return null;
+    }
+    for (final provider in aiProviders) {
+      if (provider.id == targetId) {
+        return provider;
+      }
+    }
+    return null;
+  }
+
+  /// Switches active AI credentials to [providerId] when present in [aiProviders].
+  AppSettings selectAiProvider(String providerId) {
+    for (final provider in aiProviders) {
+      if (provider.id == providerId) {
+        final model = provider.model.trim().isEmpty
+            ? 'gpt-4o-mini'
+            : provider.model.trim();
+        return copyWith(
+          activeAiProviderId: provider.id,
+          aiBaseUrl: provider.baseUrl.trim(),
+          aiApiKey: provider.apiKey.trim(),
+          aiModel: model,
+        );
+      }
+    }
+    return this;
+  }
+
+  /// Inserts or updates [provider] and syncs active AI fields if selected.
+  AppSettings upsertAiProvider(
+    AiProviderConfig provider, {
+    bool activate = false,
+  }) {
+    final idx = aiProviders.indexWhere((p) => p.id == provider.id);
+    final updated = idx >= 0
+        ? (List<AiProviderConfig>.from(aiProviders)..[idx] = provider)
+        : <AiProviderConfig>[...aiProviders, provider];
+    final shouldActivate = activate || activeAiProviderId == provider.id;
+    if (!shouldActivate) {
+      return copyWith(aiProviders: updated);
+    }
+    final model = provider.model.trim().isEmpty
+        ? 'gpt-4o-mini'
+        : provider.model.trim();
+    return copyWith(
+      aiProviders: updated,
+      activeAiProviderId: provider.id,
+      aiBaseUrl: provider.baseUrl.trim(),
+      aiApiKey: provider.apiKey.trim(),
+      aiModel: model,
+    );
+  }
+
+  /// Removes [providerId] from [aiProviders], falling back to the next saved
+  /// provider if the deleted one was active.
+  AppSettings deleteAiProvider(String providerId) {
+    final updated = aiProviders
+        .where((p) => p.id != providerId)
+        .toList(growable: false);
+    if (activeAiProviderId != providerId) {
+      return copyWith(aiProviders: updated);
+    }
+    if (updated.isNotEmpty) {
+      return copyWith(aiProviders: updated).selectAiProvider(updated.first.id);
+    }
+    return copyWith(
+      aiProviders: updated,
+      clearActiveAiProviderId: true,
+      aiBaseUrl: '',
+      aiApiKey: '',
+      aiModel: 'gpt-4o-mini',
+    );
+  }
+
+  static List<AiProviderConfig> _readAiProviders(Object? value) {
+    if (value is! List) return const <AiProviderConfig>[];
+    final items = <AiProviderConfig>[];
+    for (final entry in value) {
+      if (entry is Map) {
+        final map = <String, Object?>{};
+        for (final kv in entry.entries) {
+          if (kv.key is String) {
+            map[kv.key as String] = kv.value;
+          }
+        }
+        final item = AiProviderConfig.fromJson(map);
+        if (item.id.trim().isNotEmpty) {
+          items.add(item);
+        }
+      }
+    }
+    return List.unmodifiable(items);
+  }
+
+  static List<AiAgentProfile> _readAiAgents(Object? value) {
+    if (value is! List) return const <AiAgentProfile>[];
+    final items = <AiAgentProfile>[];
+    for (final entry in value) {
+      if (entry is Map) {
+        final map = <String, Object?>{};
+        for (final kv in entry.entries) {
+          if (kv.key is String) {
+            map[kv.key as String] = kv.value;
+          }
+        }
+        final item = AiAgentProfile.fromJson(map);
+        if (item.id.trim().isNotEmpty &&
+            item.id != AiAgentProfile.builtInDefaultId &&
+            item.content.trim().isNotEmpty) {
+          items.add(item);
+        }
+      }
+    }
+    return List.unmodifiable(items);
+  }
+
+  static Map<String, String> _readModelAgentBindings(
+    Object? value, {
+    required Set<String> validAgentIds,
+  }) {
+    if (value is! Map) return const <String, String>{};
+    final allowedIds = <String>{
+      AiAgentProfile.builtInDefaultId,
+      ...validAgentIds,
+    };
+    final result = <String, String>{};
+    for (final entry in value.entries) {
+      final key = entry.key?.toString().trim() ?? '';
+      final val = entry.value?.toString().trim() ?? '';
+      if (key.isNotEmpty && val.isNotEmpty && allowedIds.contains(val)) {
+        result[key] = val;
+      }
+    }
+    return Map.unmodifiable(result);
+  }
+
+  /// Resolves the active `Agent.md` profile for [modelName], preferring an
+  /// explicit per-model binding, then [defaultAiAgentId], and otherwise the
+  /// built-in Reading Re specification.
+  AiAgentProfile resolveAgentForModel(String modelName) {
+    final cleanModel = modelName.trim();
+    final targetId =
+        (cleanModel.isNotEmpty ? modelAgentBindings[cleanModel] : null) ??
+        defaultAiAgentId;
+    if (targetId != null && targetId.trim().isNotEmpty) {
+      for (final agent in effectiveAiAgents) {
+        if (agent.id == targetId && agent.content.trim().isNotEmpty) {
+          return agent;
+        }
+      }
+    }
+    return AiAgentProfile.builtInDefault;
+  }
 
   static List<DictionaryRule>? _readDictionaryRules(Object? value) {
     if (value is! List) return null;
@@ -575,7 +951,18 @@ class AppSettings {
     'aiBaseUrl': aiBaseUrl,
     'aiApiKey': aiApiKey,
     'aiModel': aiModel,
+    if (aiProviders.isNotEmpty)
+      'aiProviders': aiProviders
+          .map((p) => p.toJson())
+          .toList(growable: false),
+    if (activeAiProviderId != null && activeAiProviderId!.isNotEmpty)
+      'activeAiProviderId': activeAiProviderId,
     'mcpServers': mcpServers.map((s) => s.toJson()).toList(growable: false),
+    if (aiAgents.isNotEmpty)
+      'aiAgents': aiAgents.map((a) => a.toJson()).toList(growable: false),
+    if (defaultAiAgentId != null && defaultAiAgentId!.isNotEmpty)
+      'defaultAiAgentId': defaultAiAgentId,
+    if (modelAgentBindings.isNotEmpty) 'modelAgentBindings': modelAgentBindings,
     'dailyReadGoalMinutes': dailyReadGoalMinutes,
     'reader': reader.toJson(),
     'tts': tts.toJson(),
@@ -606,7 +993,14 @@ class AppSettings {
     String? aiBaseUrl,
     String? aiApiKey,
     String? aiModel,
+    List<AiProviderConfig>? aiProviders,
+    String? activeAiProviderId,
+    bool clearActiveAiProviderId = false,
     List<AiMcpServerConfig>? mcpServers,
+    List<AiAgentProfile>? aiAgents,
+    String? defaultAiAgentId,
+    bool clearDefaultAiAgentId = false,
+    Map<String, String>? modelAgentBindings,
     int? dailyReadGoalMinutes,
     ReaderSettings? reader,
     TtsSettings? tts,
@@ -634,7 +1028,16 @@ class AppSettings {
       aiBaseUrl: aiBaseUrl ?? this.aiBaseUrl,
       aiApiKey: aiApiKey ?? this.aiApiKey,
       aiModel: aiModel ?? this.aiModel,
+      aiProviders: aiProviders ?? this.aiProviders,
+      activeAiProviderId: clearActiveAiProviderId
+          ? null
+          : (activeAiProviderId ?? this.activeAiProviderId),
       mcpServers: mcpServers ?? this.mcpServers,
+      aiAgents: aiAgents ?? this.aiAgents,
+      defaultAiAgentId: clearDefaultAiAgentId
+          ? null
+          : (defaultAiAgentId ?? this.defaultAiAgentId),
+      modelAgentBindings: modelAgentBindings ?? this.modelAgentBindings,
       dailyReadGoalMinutes: dailyReadGoalMinutes ?? this.dailyReadGoalMinutes,
       reader: reader ?? this.reader,
       tts: tts ?? this.tts,
@@ -667,7 +1070,12 @@ class AppSettings {
             other.aiBaseUrl == aiBaseUrl &&
             other.aiApiKey == aiApiKey &&
             other.aiModel == aiModel &&
-            _mcpListEquals(other.mcpServers, mcpServers) &&
+            _listEquals(other.aiProviders, aiProviders) &&
+            other.activeAiProviderId == activeAiProviderId &&
+            _listEquals(other.mcpServers, mcpServers) &&
+            _listEquals(other.aiAgents, aiAgents) &&
+            other.defaultAiAgentId == defaultAiAgentId &&
+            _mapEquals(other.modelAgentBindings, modelAgentBindings) &&
             other.dailyReadGoalMinutes == dailyReadGoalMinutes &&
             other.reader == reader &&
             other.tts == tts &&
@@ -697,7 +1105,16 @@ class AppSettings {
     aiBaseUrl,
     aiApiKey,
     aiModel,
-    Object.hashAll(mcpServers),
+    Object.hash(
+      Object.hashAll(aiProviders),
+      activeAiProviderId,
+      Object.hashAll(mcpServers),
+      Object.hashAll(aiAgents),
+      defaultAiAgentId,
+      Object.hashAllUnordered(
+        modelAgentBindings.entries.map((e) => Object.hash(e.key, e.value)),
+      ),
+    ),
     dailyReadGoalMinutes,
     Object.hash(reader, tts),
     Object.hash(

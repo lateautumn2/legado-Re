@@ -137,7 +137,12 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   @override
   void didUpdateWidget(covariant BookshelfScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_showsFilter(_activeFilterId)) _activeFilterId = BookGroup.secondaryAll;
+    final isBuiltin = _builtinFilterOptions.any((o) => o.id == _activeFilterId);
+    final isValidUserGroup =
+        widget.userGroups.any((g) => g.id == _activeFilterId);
+    if (!_showsFilter(_activeFilterId) || (!isBuiltin && !isValidUserGroup)) {
+      _activeFilterId = BookGroup.secondaryAll;
+    }
   }
 
   String get _activeFilterLabel {
