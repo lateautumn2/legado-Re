@@ -49,6 +49,7 @@ class AiConfigScreen extends StatefulWidget {
     required this.onUpdateSettings,
     this.onFetchModels,
     this.onOpenAgentManage,
+    this.onOpenMcpManage,
   });
 
   final AppSettings settings;
@@ -56,6 +57,7 @@ class AiConfigScreen extends StatefulWidget {
   final Future<List<String>> Function(String baseUrl, String apiKey)?
       onFetchModels;
   final VoidCallback? onOpenAgentManage;
+  final VoidCallback? onOpenMcpManage;
 
   @override
   State<AiConfigScreen> createState() => _AiConfigScreenState();
@@ -379,6 +381,12 @@ class _AiConfigScreenState extends State<AiConfigScreen> {
       appBar: AppBar(
         title: const Text('AI 设置'),
         actions: <Widget>[
+          if (widget.onOpenMcpManage != null)
+            IconButton(
+              tooltip: 'MCP 管理',
+              onPressed: widget.onOpenMcpManage,
+              icon: const Icon(Icons.extension_outlined, size: 20),
+            ),
           if (widget.onOpenAgentManage != null)
             Padding(
               padding: const EdgeInsets.only(right: 12),

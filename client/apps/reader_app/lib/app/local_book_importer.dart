@@ -37,7 +37,34 @@ class LocalBookImporter {
 
     final picked = result.files.first;
     await onSelected?.call();
+    return _importPickedFile(picked);
+  }
 
+  Future<({List<Book> imported, List<String> errors})> pickAndImportMultiple({
+    Future<void> Function(int count)? onSelected,
+  }) async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowMultiple: true,
+      allowedExtensions: const <String>['txt', 'epub'],
+    );
+    if (result == null || result.files.isEmpty) {
+      return (imported: const <Book>[], errors: const <String>[]);
+    }
+    await onSelected?.call(result.files.length);
+    final imported = <Book>[];
+    final errors = <String>[];
+    for (final picked in result.files) {
+      try {
+        imported.add(await _importPickedFile(picked));
+      } catch (error) {
+        errors.add('${picked.name}: $error');
+      }
+    }
+    return (imported: imported, errors: errors);
+  }
+
+  Future<Book> _importPickedFile(PlatformFile picked) async {
     final Uint8List bytes;
     if (picked.path != null && picked.path!.isNotEmpty) {
       bytes = await File(picked.path!).readAsBytes();

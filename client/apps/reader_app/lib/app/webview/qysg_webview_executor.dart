@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
+import 'package:crypto/crypto.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_reader/feature_reader.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -152,8 +153,13 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     return oldestKey;
   }
 
-  String _sessionKey(BookSource source) =>
-      '${source.url}|${(source.qysgHtml ?? '').hashCode}';
+  String _sessionKey(BookSource source) {
+    final digest = sha256
+        .convert(utf8.encode(source.qysgHtml ?? ''))
+        .toString()
+        .substring(0, 16);
+    return '${source.url}|$digest';
+  }
 
   String _devicePlatformName() {
     if (Platform.isAndroid) {
@@ -191,7 +197,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         const Duration(seconds: 20),
         onTimeout: () {},
       );
-      return existing;
+      if (!existing.disposed) {
+        return existing;
+      }
     }
 
     if (_sessions.length >= maxCachedSessions) {

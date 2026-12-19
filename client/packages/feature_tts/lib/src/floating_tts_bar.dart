@@ -63,7 +63,7 @@ class FloatingTtsBar extends StatefulWidget {
 
 class _FloatingTtsBarState extends State<FloatingTtsBar>
     with WidgetsBindingObserver {
-  static const List<double> _rates = <double>[0.8, 1.0, 1.2, 1.5, 1.8, 2.0];
+  static const List<double> _rates = <double>[0.8, 1.0, 1.2, 1.5, 1.8, 2.0, 2.5];
   static const int _maxConsecutiveEmptySkips = 5;
 
   TtsEnginePort? _ownedEngine;
@@ -76,6 +76,10 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
   int _prefetchGeneration = 0;
   int _speakRequestToken = 0;
   int _consecutiveEmptySkips = 0;
+  Timer? _sleepTimer;
+  int _sleepPresetIndex = 0; // 0=off, 1=15m, 2=30m, 3=60m, 4=end-of-chapter
+  int _sleepRemainingSeconds = 0;
+  bool _stopAfterChapter = false;
 
   @override
   void initState() {
@@ -375,12 +379,78 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       unawaited(_speakCurrentSegment());
       return;
     }
+    if (_stopAfterChapter) {
+      setState(() {
+        _sleepPresetIndex = 0;
+        _stopAfterChapter = false;
+        _playing = false;
+      });
+      unawaited(_activeEngine.stop());
+      _notifyPlaying(false);
+      return;
+    }
     if (widget.onChapterFinished != null) {
       widget.onChapterFinished!();
     } else {
       setState(() => _playing = false);
       _notifyPlaying(false);
     }
+  }
+
+  void _cycleSleepTimer() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepPresetIndex = (_sleepPresetIndex + 1) % 5;
+    switch (_sleepPresetIndex) {
+      case 1:
+        _startSleepCountdown(15 * 60);
+      case 2:
+        _startSleepCountdown(30 * 60);
+      case 3:
+        _startSleepCountdown(60 * 60);
+      case 4:
+        setState(() {
+          _sleepRemainingSeconds = 0;
+          _stopAfterChapter = true;
+        });
+      default:
+        setState(() {
+          _sleepRemainingSeconds = 0;
+          _stopAfterChapter = false;
+        });
+    }
+  }
+
+  void _startSleepCountdown(int seconds) {
+    setState(() {
+      _stopAfterChapter = false;
+      _sleepRemainingSeconds = seconds;
+    });
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_sleepRemainingSeconds <= 1) {
+        timer.cancel();
+        _sleepTimer = null;
+        setState(() {
+          _sleepRemainingSeconds = 0;
+          _playing = false;
+        });
+        unawaited(_activeEngine.stop());
+        _notifyPlaying(false);
+        return;
+      }
+      setState(() => _sleepRemainingSeconds--);
+    });
+  }
+
+  String _formatSleepLabel() {
+    if (_stopAfterChapter) return '章末';
+    if (_sleepRemainingSeconds <= 0) return '定时';
+    final m = (_sleepRemainingSeconds / 60).ceil();
+    return '${m}m';
   }
 
   Future<void> _speakCurrentSegment() async {
@@ -482,6 +552,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _prefetchGeneration++;
     WidgetsBinding.instance.removeObserver(this);
     _activeEngine.setCompletionHandler(null);
@@ -571,6 +642,13 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
               ],
             ),
           ),
+          MinimalPill(
+            label: _formatSleepLabel(),
+            selected: _stopAfterChapter || _sleepRemainingSeconds > 0,
+            onTap: _cycleSleepTimer,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          ),
+          const SizedBox(width: 4),
           MinimalPill(
             label: '${_rate}x',
             onTap: _cycleRate,

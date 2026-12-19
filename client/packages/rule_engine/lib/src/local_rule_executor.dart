@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:html/parser.dart' as html_parser;
+import 'package:rule_engine/src/cached_source_js.dart';
 import 'package:rule_engine/src/legado_js_runtime.dart';
 import 'package:rule_engine/src/qysg_executor_port.dart';
 import 'package:rule_engine/src/rule_analyzer.dart';
@@ -29,6 +30,7 @@ class LocalRuleExecutor implements SourceExecutor {
               httpClient: httpClient,
               cookieStore: cookieStore,
               webViewBridge: webViewBridge,
+              compilationCache: SourceJsCompilationCache(),
             );
 
   final HttpClientPort? _httpClient;

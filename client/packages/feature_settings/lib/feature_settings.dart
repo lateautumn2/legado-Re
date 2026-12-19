@@ -4,6 +4,7 @@ export 'src/all_bookmarks_screen.dart';
 export 'src/cache_manage_screen.dart';
 export 'src/dict_rules_screen.dart';
 export 'src/library_reading_settings_screen.dart';
+export 'src/mcp_servers_screen.dart';
 export 'src/my_screen.dart';
 export 'src/read_record_screen.dart';
 export 'src/reading_re_logo.dart';

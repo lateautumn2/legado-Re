@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rule_engine/rule_engine.dart';
 
@@ -24,9 +25,13 @@ class BookSourceDebugScreen extends StatefulWidget {
 }
 
 class _BookSourceDebugScreenState extends State<BookSourceDebugScreen> {
+  static const int _maxEvents = 500;
+
   late final TextEditingController _inputController;
+  final ScrollController _scrollController = ScrollController();
   final List<SourceDebugEvent> _events = <SourceDebugEvent>[];
   bool _running = false;
+  int _runGeneration = 0;
 
   @override
   void initState() {
@@ -53,29 +58,86 @@ class _BookSourceDebugScreenState extends State<BookSourceDebugScreen> {
 
   @override
   void dispose() {
+    _runGeneration++;
     _inputController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _appendEvent(SourceDebugEvent evt) {
+    setState(() {
+      if (_events.length >= _maxEvents) {
+        _events.removeAt(0);
+      }
+      _events.add(evt);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollController.hasClients) {
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      }
+    });
   }
 
   Future<void> _startDebug() async {
     if (_running) {
       return;
     }
+    final generation = ++_runGeneration;
     setState(() {
       _running = true;
       _events.clear();
     });
     try {
       await widget.onDebug(widget.source, _inputController.text.trim(), (evt) {
-        if (!mounted) {
+        if (!mounted || generation != _runGeneration) {
           return;
         }
-        setState(() => _events.add(evt));
+        _appendEvent(evt);
       });
+    } catch (error) {
+      if (mounted && generation == _runGeneration) {
+        _appendEvent(
+          SourceDebugEvent(
+            stepIndex: _events.length + 1,
+            message: '调试异常: $error',
+            isError: true,
+          ),
+        );
+      }
     } finally {
-      if (mounted) {
+      if (mounted && generation == _runGeneration) {
         setState(() => _running = false);
       }
+    }
+  }
+
+  void _stopDebug() {
+    if (!_running) return;
+    _runGeneration++;
+    setState(() => _running = false);
+    _appendEvent(
+      SourceDebugEvent(
+        stepIndex: _events.length + 1,
+        message: '已停止接收后续调试日志',
+      ),
+    );
+  }
+
+  Future<void> _copyLogs() async {
+    if (_events.isEmpty) return;
+    final text = _events
+        .map((e) => '[${e.stepIndex}]${e.isError ? ' [ERROR]' : ''} ${e.message}')
+        .join('\n');
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('已复制调试日志到剪贴板'),
+          ),
+        );
     }
   }
 
@@ -85,7 +147,16 @@ class _BookSourceDebugScreenState extends State<BookSourceDebugScreen> {
 
     return Scaffold(
       backgroundColor: tokens.canvasBg,
-      appBar: AppBar(title: Text('调试: ${widget.source.name}')),
+      appBar: AppBar(
+        title: Text('调试: ${widget.source.name}'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: '复制日志',
+            onPressed: _events.isEmpty ? null : () => unawaited(_copyLogs()),
+            icon: const Icon(Icons.copy_rounded, size: 19),
+          ),
+        ],
+      ),
       body: Column(
         children: <Widget>[
           Padding(
@@ -113,9 +184,9 @@ class _BookSourceDebugScreenState extends State<BookSourceDebugScreen> {
                   ),
                   const SizedBox(width: 8),
                   MinimalPill(
-                    label: _running ? '调试中...' : '开始调试',
+                    label: _running ? '停止' : '开始调试',
                     selected: true,
-                    onTap: _running ? null : _startDebug,
+                    onTap: _running ? _stopDebug : _startDebug,
                   ),
                 ],
               ),
@@ -134,6 +205,7 @@ class _BookSourceDebugScreenState extends State<BookSourceDebugScreen> {
                     ),
                   )
                 : ListView.separated(
+                    controller: _scrollController,
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                     itemCount: _events.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -143,7 +215,7 @@ class _BookSourceDebugScreenState extends State<BookSourceDebugScreen> {
                         elevated: false,
                         padding: const EdgeInsets.all(12),
                         borderRadius: 12,
-                        child: Text(
+                        child: SelectableText(
                           '[${evt.stepIndex}] ${evt.message}',
                           style: TextStyle(
                             color: evt.isError

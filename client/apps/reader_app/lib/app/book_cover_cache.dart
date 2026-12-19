@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -360,18 +359,9 @@ class BookCoverCache extends BookCoverImages {
     try {
       final descriptor = await ui.ImageDescriptor.encoded(buffer);
       try {
-        if (descriptor.width * descriptor.height > 24 * 1024 * 1024) {
-          return false;
-        }
-        final codec = await descriptor.instantiateCodec(
-          targetWidth: math.min(descriptor.width, 720),
-        );
-        try {
-          (await codec.getNextFrame()).image.dispose();
-          return true;
-        } finally {
-          codec.dispose();
-        }
+        final w = descriptor.width;
+        final h = descriptor.height;
+        return w > 0 && h > 0 && w * h <= 24 * 1024 * 1024 && h <= 8192;
       } finally {
         descriptor.dispose();
       }

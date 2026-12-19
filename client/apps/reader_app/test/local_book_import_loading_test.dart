@@ -22,12 +22,17 @@ class _ControlledImporter extends LocalBookImporter {
   bool processing = false;
 
   @override
-  Future<Book?> pickAndImport({Future<void> Function()? onSelected}) async {
+  Future<({List<Book> imported, List<String> errors})> pickAndImportMultiple({
+    Future<void> Function(int count)? onSelected,
+  }) async {
     calls++;
-    if (!await selected.future) return null;
-    await onSelected?.call();
+    if (!await selected.future) {
+      return (imported: const <Book>[], errors: const <String>[]);
+    }
+    await onSelected?.call(1);
     processing = true;
-    return finished.future;
+    final book = await finished.future;
+    return (imported: <Book>[book], errors: const <String>[]);
   }
 }
 

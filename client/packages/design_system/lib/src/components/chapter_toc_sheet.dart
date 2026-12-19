@@ -9,6 +9,7 @@ import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 String _formatShortTime(int epochMs) {
@@ -378,6 +379,45 @@ class _TocSheetBodyState extends State<_TocSheetBody> {
                           icon: Icons.my_location_rounded,
                           label: '定位',
                           onTap: () => _locateCurrentChapter(chapterExtent),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: SizedBox(
+                            width: tokens.hairlineWidth,
+                            height: 12,
+                            child: ColoredBox(color: tokens.hairlineBorder),
+                          ),
+                        ),
+                      ],
+                      if (_activeTab == 2 && _localHighlights.isNotEmpty) ...<Widget>[
+                        _TocSubbarAction(
+                          icon: Icons.copy_all_rounded,
+                          label: '导出',
+                          onTap: () async {
+                            final buf = StringBuffer('# 划线与笔记\n\n');
+                            for (final hl in orderedHighlights) {
+                              buf.writeln('## ${hl.chapterTitle}');
+                              buf.writeln('> ${hl.selectedText}');
+                              if (hl.note.trim().isNotEmpty) {
+                                buf.writeln();
+                                buf.writeln(hl.note.trim());
+                              }
+                              buf.writeln();
+                            }
+                            await Clipboard.setData(
+                              ClipboardData(text: buf.toString()),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    behavior: SnackBarBehavior.floating,
+                                    content: Text('已复制 Markdown 划线与笔记到剪贴板'),
+                                  ),
+                                );
+                            }
+                          },
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10),

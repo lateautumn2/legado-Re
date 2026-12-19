@@ -56,6 +56,7 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
 
   static const int _maxReadingContextChars = 16000;
 
+  int _contextScope = 0; // 0=full chapter, 1=head 3000 chars, 2=no context
   StreamSubscription<AiStreamEvent>? _streamSub;
   void Function()? _abortActiveRequest;
   Timer? _streamFlushTimer;
@@ -132,6 +133,9 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
   }
 
   String? _buildReadingTxtContent() {
+    if (_contextScope == 2) {
+      return null;
+    }
     final parts = <String>[];
     if (widget.bookTitle != null && widget.bookTitle!.trim().isNotEmpty) {
       parts.add('书名：《${widget.bookTitle!.trim()}》');
@@ -142,8 +146,9 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
     if (widget.readingContext != null &&
         widget.readingContext!.trim().isNotEmpty) {
       final raw = widget.readingContext!.trim();
-      final clipped = raw.length > _maxReadingContextChars
-          ? '${raw.substring(0, _maxReadingContextChars)}\n\n...(章节正文过长，已截取前 $_maxReadingContextChars 字)'
+      final cap = _contextScope == 1 ? 3000 : _maxReadingContextChars;
+      final clipped = raw.length > cap
+          ? '${raw.substring(0, cap)}\n\n...(章节正文过长，已截取前 $cap 字)'
           : raw;
       parts.add('');
       parts.add(clipped);
@@ -153,6 +158,12 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
     }
     return parts.join('\n');
   }
+
+  String get _contextScopeLabel => switch (_contextScope) {
+    1 => '前3千字',
+    2 => '无正文',
+    _ => '本章',
+  };
 
   String _buildReadingTxtFilename() {
     final rawBook = widget.bookTitle?.trim() ?? '';
@@ -782,6 +793,18 @@ class AiFloatingPanelState extends State<AiFloatingPanel> {
                 onPressed: _clearConversation,
                 icon: const Icon(Icons.delete_sweep_outlined),
               ),
+            if (widget.readingContext != null &&
+                widget.readingContext!.trim().isNotEmpty &&
+                !_streaming) ...<Widget>[
+              MinimalPill(
+                label: _contextScopeLabel,
+                selected: _contextScope != 2,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                onTap: () =>
+                    setState(() => _contextScope = (_contextScope + 1) % 3),
+              ),
+              const SizedBox(width: 6),
+            ],
             MinimalPill(
               label: _streaming ? '停止' : '发送',
               icon: _streaming ? Icons.stop_rounded : Icons.send_rounded,

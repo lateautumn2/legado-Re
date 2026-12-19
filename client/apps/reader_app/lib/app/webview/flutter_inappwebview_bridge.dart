@@ -344,16 +344,28 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
             },
     );
 
+    final deadline = DateTime.now().add(timeout);
+    Duration remaining(Duration cap) {
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) return const Duration(milliseconds: 200);
+      return left < cap ? left : cap;
+    }
+
     try {
-      await headless.run();
-      await loadCompleter.future.timeout(timeout, onTimeout: () {});
+      await headless.run().timeout(remaining(const Duration(seconds: 8)));
+      await loadCompleter.future.timeout(
+        remaining(timeout),
+        onTimeout: () {},
+      );
 
       final controller = headless.webViewController;
       var resultHtml = '';
       var finalUrl = normalizedUrl;
       if (controller != null) {
         try {
-          final u = await controller.getUrl();
+          final u = await controller.getUrl().timeout(
+            remaining(const Duration(seconds: 3)),
+          );
           if (u != null && u.toString().isNotEmpty) {
             finalUrl = u.toString();
           }
@@ -364,15 +376,27 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           resultHtml = matchedResource!;
         } else if (cleanJs.isNotEmpty) {
           try {
-            final evaluated = await controller.evaluateJavascript(
-              source: cleanJs,
-            );
+            final evaluated = await controller
+                .evaluateJavascript(source: cleanJs)
+                .timeout(remaining(const Duration(seconds: 6)));
             resultHtml = evaluated?.toString() ?? '';
           } catch (_) {
-            resultHtml = (await controller.getHtml()) ?? '';
+            try {
+              resultHtml =
+                  (await controller.getHtml().timeout(
+                    remaining(const Duration(seconds: 4)),
+                  )) ??
+                  '';
+            } catch (_) {}
           }
         } else {
-          resultHtml = (await controller.getHtml()) ?? '';
+          try {
+            resultHtml =
+                (await controller.getHtml().timeout(
+                  remaining(const Duration(seconds: 5)),
+                )) ??
+                '';
+          } catch (_) {}
         }
       }
 
@@ -388,7 +412,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         userAgent: requestUa,
       );
     } finally {
-      await headless.dispose();
+      try {
+        await headless.dispose().timeout(const Duration(seconds: 4));
+      } catch (_) {}
     }
   }
 

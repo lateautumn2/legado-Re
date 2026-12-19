@@ -1899,19 +1899,21 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                     touchYRatio: touchYRatio,
                     corner: corner,
                   ),
-                  child: topView,
+                  child: RepaintBoundary(child: topView),
                 ),
               ),
               Positioned.fill(
                 child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: SimulationCurlPainter(
-                      progress: p,
-                      direction: direction,
-                      touchYRatio: touchYRatio,
-                      corner: corner,
-                      curlTokens: tokens.pageCurl,
-                      hairlineBorder: tokens.hairlineBorder,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: SimulationCurlPainter(
+                        progress: p,
+                        direction: direction,
+                        touchYRatio: touchYRatio,
+                        corner: corner,
+                        curlTokens: tokens.pageCurl,
+                        hairlineBorder: tokens.hairlineBorder,
+                      ),
                     ),
                   ),
                 ),
@@ -2346,37 +2348,46 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     AppTokens tokens,
     List<_ResolvedHighlightSpan> resolvedHighlights,
   ) {
+    final hasPrev = widget.onPreviousChapter != null;
+    final hasNext = widget.onNextChapter != null;
+    final totalItems =
+        (hasPrev ? 1 : 0) + widget.scrollParagraphs.length + (hasNext ? 1 : 0);
     return ColoredBox(
       color: tokens.canvasBg,
       child: NotificationListener<ScrollNotification>(
         onNotification: _handleScrollNotification,
-        child: ListView(
-        physics: _isDraggingHandle
-            ? const NeverScrollableScrollPhysics()
-            : const BouncingScrollPhysics(),
-        children: <Widget>[
-          if (widget.onPreviousChapter != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: MinimalPill(
-                  label: '上一章',
-                  icon: Icons.arrow_upward_rounded,
-                  onTap: widget.onPreviousChapter,
-                ),
-              ),
-            ),
-          ...widget.scrollParagraphs.map(
-            (paragraph) => _buildParagraphItem(
-              tokens,
-              paragraph,
-              highlights: resolvedHighlights,
-              registerKey: true,
-            ),
-          ),
-          if (widget.onNextChapter != null)
-            Padding(
+        child: ListView.builder(
+          physics: _isDraggingHandle
+              ? const NeverScrollableScrollPhysics()
+              : const BouncingScrollPhysics(),
+          itemCount: totalItems,
+          itemBuilder: (context, rawIndex) {
+            var index = rawIndex;
+            if (hasPrev) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: MinimalPill(
+                      label: '上一章',
+                      icon: Icons.arrow_upward_rounded,
+                      onTap: widget.onPreviousChapter,
+                    ),
+                  ),
+                );
+              }
+              index--;
+            }
+            if (index < widget.scrollParagraphs.length) {
+              return _buildParagraphItem(
+                tokens,
+                widget.scrollParagraphs[index],
+                highlights: resolvedHighlights,
+                registerKey: true,
+              );
+            }
+            return Padding(
               padding: const EdgeInsets.only(top: 12, bottom: 20),
               child: Center(
                 child: MinimalPill(
@@ -2386,9 +2397,9 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                   onTap: widget.onNextChapter,
                 ),
               ),
-            ),
-        ],
-      ),
+            );
+          },
+        ),
       ),
     );
   }

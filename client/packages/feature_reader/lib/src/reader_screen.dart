@@ -1876,7 +1876,45 @@ class _ReaderScreenState extends State<ReaderScreen> {
           final hasNextPage = (_pages.isNotEmpty && _pageIndex + step < _pages.length) ||
               (_chapterIndex + 1 < widget.chapters.length);
 
-          return Stack(
+          return Focus(
+            autofocus: true,
+            onKeyEvent: (_, event) {
+              if (event is! KeyDownEvent || _isScreenLocked) {
+                return KeyEventResult.ignored;
+              }
+              final key = event.logicalKey;
+              final isCtrlOrMeta = HardwareKeyboard.instance.isControlPressed ||
+                  HardwareKeyboard.instance.isMetaPressed;
+              if (isCtrlOrMeta && key == LogicalKeyboardKey.keyF) {
+                _openSearchSheet();
+                return KeyEventResult.handled;
+              }
+              if (key == LogicalKeyboardKey.escape) {
+                if (_showOverlay) {
+                  setState(() => _showOverlay = false);
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              }
+              if (_showOverlay || _loadingChapter || _loadError != null) {
+                return KeyEventResult.ignored;
+              }
+              if (key == LogicalKeyboardKey.arrowLeft ||
+                  key == LogicalKeyboardKey.arrowUp ||
+                  key == LogicalKeyboardKey.pageUp) {
+                _previousPage(paginationSize.width);
+                return KeyEventResult.handled;
+              }
+              if (key == LogicalKeyboardKey.arrowRight ||
+                  key == LogicalKeyboardKey.arrowDown ||
+                  key == LogicalKeyboardKey.pageDown ||
+                  key == LogicalKeyboardKey.space) {
+                _nextPage(paginationSize.width);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: Stack(
             children: <Widget>[
               if (_loadError == null)
               MinimalReaderCanvas(
@@ -2265,6 +2303,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   onLockedTapHint: () => _showToast('屏幕已锁定，点击右下角按钮解锁'),
                 ),
             ],
+            ),
           );
         },
       )),

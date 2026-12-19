@@ -384,7 +384,12 @@ class WebDavSyncRepository implements SyncRepository {
       if (book.isLocal &&
           chapters != null &&
           chapters.isNotEmpty &&
-          (await chapterRepo.listChapters(book.id)).isEmpty) {
+          _db.raw
+              .select(
+                'SELECT 1 FROM book_chapters WHERE book_id = ? LIMIT 1;',
+                <Object?>[book.id],
+              )
+              .isEmpty) {
         await chapterRepo.replaceChapters(book.id, chapters);
       }
     }

@@ -242,6 +242,10 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const _AgentManageRoute(),
       ),
       _appRoute(
+        path: '/settings/ai/mcp',
+        builder: (context, state) => const _McpManageRoute(),
+      ),
+      _appRoute(
         path: '/settings/tts',
         builder: (context, state) => const _TtsManageRoute(),
       ),
@@ -424,7 +428,9 @@ class _AdaptiveNavHostState extends ConsumerState<_AdaptiveNavHost> {
   @override
   Widget build(BuildContext context) {
     final navigationShell = widget.navigationShell;
-    final settings = ref.watch(appSettingsProvider);
+    final aiAssistantEnabled = ref.watch(
+      appSettingsProvider.select((s) => s.aiAssistantEnabled),
+    );
     final tokens = context.tokens;
 
     return AdaptiveShell(
@@ -438,7 +444,7 @@ class _AdaptiveNavHostState extends ConsumerState<_AdaptiveNavHost> {
       },
       onSearchTap: () => unawaited(context.push('/search')),
       onSearchLongPress: () {
-        if (settings.aiAssistantEnabled) {
+        if (aiAssistantEnabled) {
           unawaited(context.push('/ai'));
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -585,9 +591,9 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
     if (_importing) return;
     _importing = true;
     try {
-      final imported = await ref.read(bookDirectoryMigrationProvider).withFiles(
-        () => ref.read(localBookImporterProvider).pickAndImport(
-          onSelected: () async {
+      final result = await ref.read(bookDirectoryMigrationProvider).withFiles(
+        () => ref.read(localBookImporterProvider).pickAndImportMultiple(
+          onSelected: (_) async {
             if (!context.mounted) return;
             setState(() => _showImportLoading = true);
             // Paint the feedback before a large book starts decoding.
@@ -595,19 +601,29 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           },
         ),
       );
-      if (imported == null || !context.mounted) {
+      if ((result.imported.isEmpty && result.errors.isEmpty) ||
+          !context.mounted) {
         return;
       }
-      ref.read(booksProvider.notifier).addImportedBook(imported);
+      for (final book in result.imported) {
+        ref.read(booksProvider.notifier).addImportedBook(book);
+      }
+      final message = result.imported.length == 1 && result.errors.isEmpty
+          ? '已导入《${result.imported.first.title}》 (${result.imported.first.totalChapters} 章)'
+          : result.errors.isEmpty
+              ? '已批量导入 ${result.imported.length} 本书籍'
+              : '已导入 ${result.imported.length} 本，失败 ${result.errors.length} 本';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('已导入《${imported.title}》 (${imported.totalChapters} 章)'),
+          content: Text(message),
         ),
       );
-      if (ref.read(goRouterProvider).routeInformationProvider.value.uri.path ==
-          '/bookshelf') {
-        unawaited(context.push('/reader/${imported.id}'));
+      if (result.imported.length == 1 &&
+          result.errors.isEmpty &&
+          ref.read(goRouterProvider).routeInformationProvider.value.uri.path ==
+              '/bookshelf') {
+        unawaited(context.push('/reader/${result.imported.first.id}'));
       }
     } catch (error) {
       if (!context.mounted) {
@@ -1475,6 +1491,25 @@ class _AiConfigRoute extends ConsumerWidget {
           .read(aiChatServiceProvider)
           .fetchModels(baseUrl: baseUrl, apiKey: apiKey),
       onOpenAgentManage: () => context.push('/settings/ai/agents'),
+      onOpenMcpManage: () => context.push('/settings/ai/mcp'),
+    );
+  }
+}
+
+class _McpManageRoute extends ConsumerWidget {
+  const _McpManageRoute();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    return McpServersScreen(
+      settings: settings,
+      onUpdateSettings: (next) =>
+          ref.read(appSettingsProvider.notifier).updateSettings(next),
+      onTestMcpServer: (server) async {
+        final tools = await ref.read(aiMcpClientProvider).listTools(server);
+        return tools.length;
+      },
     );
   }
 }

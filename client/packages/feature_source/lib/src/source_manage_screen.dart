@@ -40,7 +40,7 @@ class SourceManageScreen extends StatefulWidget {
 
 enum _SourceQuickFilter { all, searchable, enabled }
 
-enum _SourceMenuAction { create, validate }
+enum _SourceMenuAction { create, validate, batch }
 
 enum _SourceRowAction { login, search, debug, variable, delete }
 
@@ -49,17 +49,51 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
     horizontal: 7,
     vertical: 2.5,
   );
+  static final RegExp _groupSplitRegex = RegExp(r'[,;，；]');
   final _moreMenuAnchor = GlobalKey();
+  final _groupMenuAnchor = GlobalKey();
   final Map<String, GlobalKey> _rowMenuAnchors = <String, GlobalKey>{};
+  final Map<String, ({bool ok, int elapsedMs})> _validationResults =
+      <String, ({bool ok, int elapsedMs})>{};
+  final Set<String> _selectedUrls = <String>{};
   final TextEditingController _filterController = TextEditingController();
   String _filter = '';
+  String? _groupFilter;
   _SourceQuickFilter _quickFilter = _SourceQuickFilter.all;
+  bool _batchMode = false;
   bool _validating = false;
+  bool _cancelValidation = false;
   int _validatedDone = 0;
   int _validatedTotal = 0;
 
   @override
+  void didUpdateWidget(covariant SourceManageScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.sources, widget.sources)) {
+      final validUrls = widget.sources.map((s) => s.url).toSet();
+      _rowMenuAnchors.removeWhere((url, _) => !validUrls.contains(url));
+      _validationResults.removeWhere((url, _) => !validUrls.contains(url));
+      _selectedUrls.retainAll(validUrls);
+      if (_groupFilter != null && !_availableGroups.contains(_groupFilter)) {
+        _groupFilter = null;
+      }
+    }
+  }
+
+  List<String> get _availableGroups {
+    final groups = <String>{};
+    for (final source in widget.sources) {
+      for (final part in source.group.split(_groupSplitRegex)) {
+        final trimmed = part.trim();
+        if (trimmed.isNotEmpty) groups.add(trimmed);
+      }
+    }
+    return groups.toList()..sort();
+  }
+
+  @override
   void dispose() {
+    _cancelValidation = true;
     _filterController.dispose();
     super.dispose();
   }
@@ -75,6 +109,14 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
         );
       case _SourceQuickFilter.enabled:
         current = current.where((source) => source.enabled);
+    }
+    final activeGroup = _groupFilter;
+    if (activeGroup != null) {
+      current = current.where(
+        (source) => source.group
+            .split(_groupSplitRegex)
+            .any((g) => g.trim() == activeGroup),
+      );
     }
     if (_filter.isEmpty) {
       return current.toList(growable: false);
@@ -107,6 +149,11 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
             label: '校验当前书源',
             icon: Icons.fact_check_outlined,
           ),
+        FloatingMenuItem(
+          value: _SourceMenuAction.batch,
+          label: _batchMode ? '退出批量管理' : '批量管理',
+          icon: Icons.checklist_rounded,
+        ),
       ],
     );
     if (!mounted) return;
@@ -115,9 +162,38 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
         widget.onCreateSource?.call();
       case _SourceMenuAction.validate:
         await _validateVisibleSources();
+      case _SourceMenuAction.batch:
+        setState(() {
+          _batchMode = !_batchMode;
+          if (!_batchMode) _selectedUrls.clear();
+        });
       case null:
         break;
     }
+  }
+
+  Future<void> _openGroupFilterMenu() async {
+    final groups = _availableGroups;
+    if (groups.isEmpty) return;
+    final chosen = await showFloatingMenu<String>(
+      context: context,
+      anchorKey: _groupMenuAnchor,
+      items: <FloatingMenuItem<String>>[
+        FloatingMenuItem<String>(
+          value: '',
+          label: '全部分组',
+          selected: _groupFilter == null,
+        ),
+        for (final group in groups)
+          FloatingMenuItem<String>(
+            value: group,
+            label: group,
+            selected: _groupFilter == group,
+          ),
+      ],
+    );
+    if (!mounted || chosen == null) return;
+    setState(() => _groupFilter = chosen.isEmpty ? null : chosen);
   }
 
   Future<void> _openRowMenu(BookSource source) async {
@@ -186,32 +262,90 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
     }
     setState(() {
       _validating = true;
+      _cancelValidation = false;
       _validatedDone = 0;
       _validatedTotal = visible.length;
     });
     var passCount = 0;
     for (final source in visible) {
+      if (_cancelValidation || !mounted) {
+        break;
+      }
+      final sw = Stopwatch()..start();
       bool ok = false;
       try {
         ok = await validator(source);
       } catch (_) {
         ok = false;
       }
+      sw.stop();
       if (!mounted) {
         return;
       }
       if (ok) passCount++;
-      setState(() => _validatedDone++);
+      setState(() {
+        _validationResults[source.url] = (
+          ok: ok,
+          elapsedMs: sw.elapsedMilliseconds,
+        );
+        _validatedDone++;
+      });
     }
     if (mounted) {
-      setState(() => _validating = false);
+      final stopped = _cancelValidation;
+      final done = _validatedDone;
+      setState(() {
+        _validating = false;
+        _cancelValidation = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('校验完成: $passCount / ${visible.length} 个书源有效'),
+          content: Text(
+            stopped
+                ? '已中止校验：已完成 $done / ${visible.length}（$passCount 个有效）'
+                : '校验完成: $passCount / ${visible.length} 个书源有效',
+          ),
         ),
       );
     }
+  }
+
+  void _batchSetEnabled(bool enabled) {
+    for (final url in _selectedUrls.toList(growable: false)) {
+      widget.onToggleSource(url, enabled);
+    }
+  }
+
+  Future<void> _batchDelete() async {
+    final deleter = widget.onDeleteSource;
+    if (deleter == null || _selectedUrls.isEmpty) return;
+    final count = _selectedUrls.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量删除书源'),
+        content: Text('确定删除所选 $count 个书源吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    for (final url in _selectedUrls.toList(growable: false)) {
+      deleter(url);
+    }
+    setState(() {
+      _selectedUrls.clear();
+      _batchMode = false;
+    });
   }
 
   @override
@@ -250,10 +384,22 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
               color: tokens.accent,
             ),
             Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                '正在校验书源 $_validatedDone / $_validatedTotal ...',
-                style: Theme.of(context).textTheme.bodySmall,
+              padding: const EdgeInsets.fromLTRB(20, 6, 12, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '正在校验书源 $_validatedDone / $_validatedTotal ...',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _cancelValidation
+                        ? null
+                        : () => setState(() => _cancelValidation = true),
+                    child: const Text('停止'),
+                  ),
+                ],
               ),
             ),
           ],
@@ -284,6 +430,20 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                       style: TextStyle(color: tokens.inkPrimary, fontSize: 13),
                     ),
                   ),
+                  if (_filter.isNotEmpty)
+                    IconButton(
+                      tooltip: '清除筛选',
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: tokens.inkMuted,
+                      ),
+                      onPressed: () {
+                        _filterController.clear();
+                        setState(() => _filter = '');
+                      },
+                    ),
                 ],
               ),
             ),
@@ -318,6 +478,14 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                       () => _quickFilter = _SourceQuickFilter.enabled,
                     ),
                   ),
+                  if (_availableGroups.isNotEmpty)
+                    MinimalPill(
+                      key: _groupMenuAnchor,
+                      label: _groupFilter ?? '分组筛选',
+                      icon: Icons.filter_list_rounded,
+                      selected: _groupFilter != null,
+                      onTap: () => unawaited(_openGroupFilterMenu()),
+                    ),
                 ],
               ),
             ),
@@ -345,6 +513,21 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                         ),
                         child: Row(
                           children: <Widget>[
+                            if (_batchMode) ...<Widget>[
+                              Checkbox(
+                                value: _selectedUrls.contains(source.url),
+                                onChanged: (checked) {
+                                  setState(() {
+                                    if (checked == true) {
+                                      _selectedUrls.add(source.url);
+                                    } else {
+                                      _selectedUrls.remove(source.url);
+                                    }
+                                  });
+                                },
+                              ),
+                              const SizedBox(width: 2),
+                            ],
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -370,6 +553,15 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                                         const MinimalPill(
                                           label: '发现',
                                           selected: true,
+                                          padding: _sourceTagPadding,
+                                        ),
+                                      if (_validationResults[source.url]
+                                          case final res?)
+                                        MinimalPill(
+                                          label: res.ok
+                                              ? '${res.elapsedMs}ms'
+                                              : '失效',
+                                          selected: res.ok,
                                           padding: _sourceTagPadding,
                                         ),
                                     ],
@@ -418,6 +610,63 @@ class _SourceManageScreenState extends State<SourceManageScreen> {
                     },
                   ),
           ),
+          if (_batchMode)
+            SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                decoration: BoxDecoration(
+                  color: tokens.cardSurface,
+                  border: Border(
+                    top: BorderSide(
+                      color: tokens.hairlineBorder,
+                      width: tokens.hairlineWidth,
+                    ),
+                  ),
+                ),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('已选 ${_selectedUrls.length}'),
+                    MinimalPill(
+                      label: '全选',
+                      onTap: () => setState(() {
+                        _selectedUrls.addAll(visible.map((s) => s.url));
+                      }),
+                    ),
+                    MinimalPill(
+                      label: '启用',
+                      onTap: _selectedUrls.isEmpty
+                          ? null
+                          : () => _batchSetEnabled(true),
+                    ),
+                    MinimalPill(
+                      label: '禁用',
+                      onTap: _selectedUrls.isEmpty
+                          ? null
+                          : () => _batchSetEnabled(false),
+                    ),
+                    if (widget.onDeleteSource != null)
+                      MinimalPill(
+                        label: '删除',
+                        onTap: _selectedUrls.isEmpty
+                            ? null
+                            : () => unawaited(_batchDelete()),
+                      ),
+                    MinimalPill(
+                      label: '完成',
+                      selected: true,
+                      onTap: () => setState(() {
+                        _batchMode = false;
+                        _selectedUrls.clear();
+                      }),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );

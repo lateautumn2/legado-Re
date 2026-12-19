@@ -53,19 +53,61 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
   List<String> _imageUrls = const <String>[];
   final Map<int, int> _pageReloadSalts = <int, int>{};
   final Map<String, Uint8List> _decodedDataUrls = <String, Uint8List>{};
+  final TransformationController _pageZoomController = TransformationController();
+  bool _pageZoomed = false;
 
   @override
   void initState() {
     super.initState();
+    _pageZoomController.addListener(() {
+      final scale = _pageZoomController.value.getMaxScaleOnAxis();
+      final zoomed = scale > 1.05;
+      if (zoomed != _pageZoomed && mounted) {
+        setState(() => _pageZoomed = zoomed);
+      }
+    });
     _chapterIndex = widget.chapters.isEmpty
         ? 0
         : widget.initialChapterIndex.clamp(0, widget.chapters.length - 1);
     unawaited(_loadChapter(_chapterIndex, notifyChapterChange: false));
   }
 
+  void _precacheNearby(int currentIndex) {
+    if (!mounted) return;
+    for (var offset = 1; offset <= 2; offset++) {
+      final idx = currentIndex + offset;
+      if (idx < 0 || idx >= _imageUrls.length) continue;
+      final target = MediaStreamTarget.parse(
+        _imageUrls[idx],
+        baseHeaders: widget.imageHeaders,
+      );
+      if (target.url.startsWith('http://') ||
+          target.url.startsWith('https://')) {
+        unawaited(
+          precacheImage(
+            NetworkImage(
+              target.url,
+              headers: target.headers.isEmpty ? null : target.headers,
+            ),
+            context,
+          ).catchError((_) {}),
+        );
+      }
+    }
+  }
+
+  void _toggleDoubleTapZoom() {
+    if (_pageZoomController.value.getMaxScaleOnAxis() > 1.05) {
+      _pageZoomController.value = Matrix4.identity();
+    } else {
+      _pageZoomController.value = Matrix4.diagonal3Values(2.2, 2.2, 1.0);
+    }
+  }
+
   @override
   void dispose() {
     _loadGeneration++;
+    _pageZoomController.dispose();
     _pageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -473,17 +515,30 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
                           )
                         : PageView.builder(
                             controller: _pageController,
+                            physics: _pageZoomed
+                                ? const NeverScrollableScrollPhysics()
+                                : null,
                             itemCount: _imageUrls.length,
-                            onPageChanged: (idx) =>
-                                setState(() => _currentPageIndex = idx),
-                            itemBuilder: (context, index) => InteractiveViewer(
-                              minScale: 1.0,
-                              maxScale: 3.5,
-                              child: Center(
-                                child: _buildImageItem(
-                                  tokens,
-                                  _imageUrls[index],
-                                  index,
+                            onPageChanged: (idx) {
+                              _pageZoomController.value = Matrix4.identity();
+                              setState(() => _currentPageIndex = idx);
+                              _precacheNearby(idx);
+                            },
+                            itemBuilder: (context, index) => GestureDetector(
+                              onDoubleTap: _toggleDoubleTapZoom,
+                              child: InteractiveViewer(
+                                transformationController:
+                                    index == _currentPageIndex
+                                        ? _pageZoomController
+                                        : null,
+                                minScale: 1.0,
+                                maxScale: 3.5,
+                                child: Center(
+                                  child: _buildImageItem(
+                                    tokens,
+                                    _imageUrls[index],
+                                    index,
+                                  ),
                                 ),
                               ),
                             ),

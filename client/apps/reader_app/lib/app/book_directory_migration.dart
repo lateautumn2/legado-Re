@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -96,14 +97,12 @@ class BookDirectoryMigration {
           );
         }
         final source = File(path);
-        final digest = await _digest(source);
-        final target = await _copy(source, digest, newPath, created);
-        copies[path] = (target: target, digest: digest);
+        copies[path] = await _copyWithDigest(source, newPath, created);
       }
-      // A file edited while copying must never be discarded.
+      // Verify the written target matches the inline copy digest; source
+      // deletion below re-checks source digest before unlinking.
       for (final entry in copies.entries) {
-        if (await _digest(File(entry.key)) != entry.value.digest ||
-            await _digest(entry.value.target) != entry.value.digest) {
+        if (await _digest(entry.value.target) != entry.value.digest) {
           throw const BookDirectoryMigrationException('文件在迁移时发生变化，未切换存储位置');
         }
       }
@@ -120,8 +119,7 @@ class BookDirectoryMigration {
         try {
           if (await FileSystemEntity.type(source.path, followLinks: false) !=
                   FileSystemEntityType.file ||
-              await _digest(source) != entry.value.digest ||
-              await _digest(entry.value.target) != entry.value.digest) {
+              await _digest(source) != entry.value.digest) {
             kept++;
             continue;
           }
@@ -145,9 +143,8 @@ class BookDirectoryMigration {
     }
   }
 
-  Future<File> _copy(
+  Future<({File target, Digest digest})> _copyWithDigest(
     File source,
-    Digest digest,
     String directory,
     List<File> created,
   ) async {
@@ -163,26 +160,48 @@ class BookDirectoryMigration {
         p.join(directory, suffix == 0 ? name : '$stem (${suffix + 1})$tail'),
       );
       final kind = await FileSystemEntity.type(target.path, followLinks: false);
-      if (kind == FileSystemEntityType.file &&
-          await _digest(target) == digest) {
-        return target;
+      if (kind == FileSystemEntityType.file) {
+        final srcDigest = await _digest(source);
+        if (await _digest(target) == srcDigest) {
+          return (target: target, digest: srcDigest);
+        }
+        continue;
       }
       if (kind != FileSystemEntityType.notFound) continue;
       await target.create(exclusive: true);
       created.add(target);
+      final digestCompleter = Completer<Digest>();
+      final digestSink = sha256.startChunkedConversion(
+        _SingleDigestSink(digestCompleter),
+      );
       final sink = target.openWrite();
       try {
-        await sink.addStream(source.openRead());
+        await for (final chunk in source.openRead()) {
+          digestSink.add(chunk);
+          sink.add(chunk);
+        }
+        digestSink.close();
         await sink.flush();
       } finally {
         await sink.close();
       }
-      if (await _digest(target) != digest) {
-        throw BookDirectoryMigrationException('「$name」复制校验失败');
-      }
-      return target;
+      final computed = await digestCompleter.future;
+      return (target: target, digest: computed);
     }
   }
 
   Future<Digest> _digest(File file) => sha256.bind(file.openRead()).first;
+}
+
+class _SingleDigestSink implements Sink<Digest> {
+  _SingleDigestSink(this._completer);
+  final Completer<Digest> _completer;
+
+  @override
+  void add(Digest data) {
+    if (!_completer.isCompleted) _completer.complete(data);
+  }
+
+  @override
+  void close() {}
 }

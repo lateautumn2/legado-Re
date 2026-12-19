@@ -257,5 +257,34 @@ void main() {
         }
       }
     });
+
+    test('EpubExporter produces valid EPUB readable by EpubBookParser', () async {
+      const book = Book(
+        id: 'export-1',
+        title: '导出测试《书名》',
+        author: '作者 A & B',
+        mediaType: BookMediaType.epub,
+        originUrl: 'local://export-1',
+        intro: '简介 <测试>',
+      );
+      final bytes = const EpubExporter().export(
+        book: book,
+        chapters: const [
+          (title: '第一章 启程', content: '第一段正文。\n第二段 & 特殊字符 <ok>。'),
+          (title: '第二章 归途', content: '尾声内容。'),
+        ],
+      );
+      final parsed = await const EpubBookParser().parseBytes(
+        bytes,
+        fileName: 'export.epub',
+      );
+      expect(parsed.book.title, '导出测试《书名》');
+      expect(parsed.book.author, '作者 A & B');
+      expect(parsed.chapters, hasLength(2));
+      expect(parsed.chapters[0].title, '第一章 启程');
+      expect(parsed.chapters[0].content, contains('第一段正文。'));
+      expect(parsed.chapters[0].content, contains('<ok>'));
+      expect(parsed.chapters[1].title, '第二章 归途');
+    });
   });
 }

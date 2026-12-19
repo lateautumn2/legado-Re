@@ -77,6 +77,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   bool _searchingShelf = false;
   String _searchQuery = '';
   bool _refreshingAll = false;
+  bool _batchMode = false;
+  final Set<String> _selectedBookIds = <String>{};
   String? _refreshingBookId;
   final Set<String> _refreshingCovers = <String>{};
 
@@ -459,6 +461,12 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         label: '书架布局',
         icon: Icons.tune_rounded,
       ),
+      if (widget.books.isNotEmpty)
+        FloatingMenuItem<String>(
+          value: 'batch',
+          label: _batchMode ? '退出批量管理' : '批量管理',
+          icon: Icons.checklist_rounded,
+        ),
     ];
 
     final chosen = await showFloatingMenu<String>(
@@ -478,7 +486,92 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         _showGroupManageSheet();
       case 'layout':
         _showLayoutAndSortSheet();
+      case 'batch':
+        setState(() {
+          _batchMode = !_batchMode;
+          if (!_batchMode) _selectedBookIds.clear();
+        });
     }
+  }
+
+  void _toggleSelectBook(String bookId) {
+    setState(() {
+      if (!_selectedBookIds.remove(bookId)) {
+        _selectedBookIds.add(bookId);
+      }
+    });
+  }
+
+  Future<void> _batchMoveGroup() async {
+    final updater = widget.onUpdateBook;
+    if (_selectedBookIds.isEmpty || updater == null) return;
+    final pickedGroup = await showFloatingSheet<String>(
+      context: context,
+      title: '移至分组',
+      builder: (sheetContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          MinimalSettingRow(
+            title: '未分组',
+            onTap: () => Navigator.of(sheetContext).pop(''),
+          ),
+          for (final g in widget.userGroups) ...[
+            const HairlineDivider(),
+            MinimalSettingRow(
+              title: g.name,
+              onTap: () => Navigator.of(sheetContext).pop(g.id),
+            ),
+          ],
+        ],
+      ),
+    );
+    if (pickedGroup == null || !mounted) return;
+    final targets = widget.books
+        .where((b) => _selectedBookIds.contains(b.id))
+        .toList(growable: false);
+    for (final book in targets) {
+      await updater(book.copyWith(groupId: pickedGroup));
+    }
+    if (mounted) {
+      setState(() {
+        _selectedBookIds.clear();
+        _batchMode = false;
+      });
+    }
+  }
+
+  Future<void> _batchDeleteBooks() async {
+    final deleter = widget.onDeleteBook;
+    if (_selectedBookIds.isEmpty || deleter == null) return;
+    final targets = widget.books
+        .where((b) => _selectedBookIds.contains(b.id))
+        .toList(growable: false);
+    final count = targets.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量移出书架'),
+        content: Text('确定移出所选 $count 本书籍吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('移出'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    for (final book in targets) {
+      deleter(book);
+    }
+    setState(() {
+      _selectedBookIds.clear();
+      _batchMode = false;
+    });
   }
 
   void _showLayoutAndSortSheet() {
@@ -1303,12 +1396,69 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             ),
           ),
         ),
+        if (_batchMode)
+          Container(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              MediaQuery.paddingOf(context).bottom +
+                  AdaptiveShell.floatingDockReserveHeight +
+                  8,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.cardSurface,
+              border: Border(
+                top: BorderSide(
+                  color: tokens.hairlineBorder,
+                  width: tokens.hairlineWidth,
+                ),
+              ),
+            ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('已选 ${_selectedBookIds.length}'),
+                MinimalPill(
+                  label: '全选',
+                  onTap: () => setState(() {
+                    _selectedBookIds.addAll(visibleBooks.map((b) => b.id));
+                  }),
+                ),
+                if (widget.onUpdateBook != null)
+                  MinimalPill(
+                    label: '分组',
+                    onTap: _selectedBookIds.isEmpty
+                        ? null
+                        : () => unawaited(_batchMoveGroup()),
+                  ),
+                if (widget.onDeleteBook != null)
+                  MinimalPill(
+                    label: '删除',
+                    onTap: _selectedBookIds.isEmpty
+                        ? null
+                        : () => unawaited(_batchDeleteBooks()),
+                  ),
+                MinimalPill(
+                  label: '完成',
+                  selected: true,
+                  onTap: () => setState(() {
+                    _batchMode = false;
+                    _selectedBookIds.clear();
+                  }),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }
 
   Widget _buildGridCard(Book book) {
     final tokens = context.tokens;
+    final selected = _batchMode && _selectedBookIds.contains(book.id);
     final unreadCount = (book.totalChapters - 1 - book.currentChapterIndex)
         .clamp(0, 9999);
     final badgeBg = unreadCount > 20
@@ -1318,7 +1468,9 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     return FloatingCard(
       padding: EdgeInsets.zero,
       borderRadius: 12,
-      onTap: () => widget.onOpenBook(book),
+      onTap: () => _batchMode
+          ? _toggleSelectBook(book.id)
+          : widget.onOpenBook(book),
       onLongPress: () => _showBookActions(book),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1337,6 +1489,18 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                   borderRadius: 0,
                   showMediaBadge: false,
                 ),
+                if (_batchMode)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Icon(
+                      selected
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 20,
+                      color: selected ? tokens.accent : Colors.white,
+                    ),
+                  ),
                 Positioned(
                   top: 5,
                   left: 5,
@@ -1416,11 +1580,25 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
 
     return FloatingCard(
       padding: const EdgeInsets.all(10),
-      onTap: () => widget.onOpenBook(book),
+      onTap: () => _batchMode
+          ? _toggleSelectBook(book.id)
+          : widget.onOpenBook(book),
       onLongPress: () => _showBookActions(book),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
+          if (_batchMode) ...<Widget>[
+            Icon(
+              _selectedBookIds.contains(book.id)
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 20,
+              color: _selectedBookIds.contains(book.id)
+                  ? tokens.accent
+                  : tokens.inkMuted,
+            ),
+            const SizedBox(width: 8),
+          ],
           SizedBox(
             width: 66,
             height: 92,
