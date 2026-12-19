@@ -172,7 +172,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('电纸书'), findsOneWidget);
-      expect(find.text('古典'), findsNothing);
+      expect(find.text('古典'), findsOneWidget);
       expect(find.text('水墨屏'), findsNothing);
       for (final style in ReaderStyle.values) {
         final swatch = find.byKey(ValueKey('reader-style-${style.name}'));
@@ -220,7 +220,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(readerTheme().brightness, Brightness.dark);
       final darkSettings = await settingsRepository.load();
-      expect(darkSettings.reader.style, ReaderStyle.ebook);
+      expect(darkSettings.reader.style, ReaderStyle.classical);
       expect(darkSettings.themePreset, ThemePreset.inkDark);
       expect(
         tester.widget<MinimalReaderCanvas>(canvasFinder).pages,
@@ -235,7 +235,7 @@ void main() {
         active.scaffoldBackgroundColor,
       );
       expect(tester.state(reader), same(originalReaderState));
-      expect((await settingsRepository.load()).reader.style, ReaderStyle.ebook);
+      expect((await settingsRepository.load()).reader.style, ReaderStyle.classical);
       final framelessOption = find.byKey(const ValueKey('reader-style-paper'));
       await tester.ensureVisible(framelessOption);
       await tester.tap(framelessOption);

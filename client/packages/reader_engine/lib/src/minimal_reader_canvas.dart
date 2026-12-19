@@ -199,12 +199,40 @@ class MinimalReaderCanvas extends StatefulWidget {
   final VoidCallback? onNextChapter;
 
   @override
-  State<MinimalReaderCanvas> createState() => _MinimalReaderCanvasState();
+  State<MinimalReaderCanvas> createState() => MinimalReaderCanvasState();
 }
 
-class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
+class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     with TickerProviderStateMixin {
   final GlobalKey _canvasStackKey = GlobalKey();
+  final GlobalKey _scrollViewportKey = GlobalKey();
+
+  /// Resolve only when reading starts, not on every scroll notification.
+  int? firstVisibleBodyOffset() {
+    if (widget.settings.pageTurnMode != PageTurnMode.scroll) {
+      for (final page in widget.pages.skip(widget.currentPageIndex)) {
+        if (page.firstBodyOffset >= 0) return page.firstBodyOffset;
+      }
+      return null;
+    }
+    final viewport = _scrollViewportKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || !viewport.hasSize) return null;
+    final top = viewport.localToGlobal(Offset.zero).dy;
+    final bottom = top + viewport.size.height;
+    int? first;
+    for (final entry in _activeParagraphs.values) {
+      final box = _findRenderParagraph(entry.key);
+      if (box == null || !box.attached || !box.hasSize) continue;
+      final y = box.localToGlobal(Offset.zero).dy;
+      if (y >= bottom || y + box.size.height <= top) continue;
+      final offset =
+          entry.paragraph.startOffset +
+          box.getPositionForOffset(Offset(0, math.max(0.0, top - y))).offset;
+      if (first == null || offset < first) first = offset;
+    }
+    return first;
+  }
+
   final GlobalKey _paginatedAreaKey = GlobalKey();
   final Map<int, _RenderedParagraphEntry> _activeParagraphs =
       <int, _RenderedParagraphEntry>{};
@@ -1469,6 +1497,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       ReaderStyle.paper => null,
       ReaderStyle.realistic => Icons.auto_stories_outlined,
       ReaderStyle.ebook => Icons.book_outlined,
+      ReaderStyle.classical => Icons.history_edu_outlined,
     };
     Widget header = Row(
       children: <Widget>[
@@ -2364,6 +2393,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         (hasPrev ? 1 : 0) + widget.scrollParagraphs.length + (hasNext ? 1 : 0);
     return ColoredBox(
       color: tokens.canvasBg,
+      key: _scrollViewportKey,
       child: NotificationListener<ScrollNotification>(
         onNotification: _handleScrollNotification,
         child: ListView.builder(

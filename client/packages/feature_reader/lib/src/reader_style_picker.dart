@@ -20,16 +20,16 @@ class ReaderStylePicker extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('阅读框架', style: text.titleSmall),
+        Text('阅读背景', style: text.titleSmall),
         const SizedBox(height: 4),
-        Text('只换边框和装饰，纸张颜色不变。', style: text.bodySmall),
+        Text('背景装饰跟随纸张配色，不改变正文排版。', style: text.bodySmall),
         const SizedBox(height: 10),
         LayoutBuilder(
           builder: (context, constraints) {
             const gap = 8.0;
             final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-            final columns = constraints.maxWidth >= 280 * scale
-                ? 3
+            final columns = constraints.maxWidth >= 416 * scale
+                ? 4
                 : constraints.maxWidth >= 200 * scale
                 ? 2
                 : 1;
@@ -78,7 +78,8 @@ class _StylePreview extends StatelessWidget {
     final (label, detail, icon) = switch (choice) {
       ReaderStyle.paper => ('无框', '纯净原纸', Icons.layers_outlined),
       ReaderStyle.realistic => ('仿真', '书脊叠页', Icons.auto_stories_outlined),
-      ReaderStyle.ebook => ('电纸书', '墨水视框', Icons.book_outlined),
+      ReaderStyle.ebook => ('电纸书', '墨屏窄边', Icons.book_outlined),
+      ReaderStyle.classical => ('古典', '双线回纹', Icons.history_edu_outlined),
     };
     final reduceMotion = AppMotion.reduced(context);
     final fill = selected

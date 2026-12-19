@@ -23,13 +23,13 @@ void main() {
         final chosen = original.copyWith(style: style);
         expect(ReaderSettings.fromJson(chosen.toJson()), chosen);
       }
-      for (final removedStyle in ['classical', 'eink', 'unknown']) {
+      for (final removedStyle in ['eink', 'unknown']) {
         final restored = ReaderSettings.fromJson({
           'style': removedStyle,
           'followAppStyle': false,
           'fontSize': 21,
         });
-        expect(restored.style, ReaderStyle.paper);
+        expect(restored.style, ReaderStyle.realistic);
         expect(restored.followAppStyle, isFalse);
         expect(restored.fontSize, 21);
       }

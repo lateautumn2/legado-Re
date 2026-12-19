@@ -149,6 +149,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   late final ReaderPlatformController _platformController;
 
   bool _showOverlay = false;
+  final _canvasKey = GlobalKey<MinimalReaderCanvasState>();
   bool _showTtsBar = false;
   bool _ttsPlaying = false;
   String? _ttsInitialStartText;
@@ -656,8 +657,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _loadingChapter = true;
       _activeSelection = null;
       _clearSelectionNonce++;
-      _ttsInitialStartText = null;
-      _ttsInitialCharOffset = null;
     });
 
     void fail(String message) {
@@ -734,6 +733,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _chapterIndex = safeIndex;
       _chapterTitle = chapter.title;
       _chapterContent = content;
+      _ttsInitialStartText = null;
+      _ttsInitialCharOffset = null;
       _contentVersion++;
       _pageRevision++;
       _hasPaginatedCurrentChapter = false;
@@ -1646,6 +1647,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _showToast('已复制');
   }
 
+  void _toggleTtsFromDock() {
+    final opening = !_showTtsBar;
+    final offset = opening
+        ? _canvasKey.currentState?.firstVisibleBodyOffset()
+        : null;
+    if (opening && (_loadingChapter || offset == null)) {
+      _showToast(_loadingChapter ? '章节加载中' : '当前页没有可朗读的正文');
+      return;
+    }
+    setState(() {
+      _showTtsBar = opening;
+      if (!opening) _ttsPlaying = false;
+      _ttsInitialStartText = null;
+      _ttsInitialCharOffset = offset;
+    });
+    _syncPlatformCapabilities();
+  }
+
   void _handleSelectionReadAloud(ReaderSelectionInfo sel) {
     final clean = _cleanSelectionText(sel.selectedText);
     _clearSelection();
@@ -1923,6 +1942,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
             children: <Widget>[
               if (_loadError == null)
               MinimalReaderCanvas(
+                key: _canvasKey,
                 pages: _pages,
                 currentPageIndex: _pageIndex,
                 chapterIndex: _chapterIndex,
@@ -2065,20 +2085,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 isAutoTurnActive: _isAutoTurnActive,
                                 autoTurnSeconds: _autoTurnSeconds,
                                 isDarkTheme: isDarkTheme,
-                                onToggleTts: () {
-                                  setState(() {
-                                    _showTtsBar = !_showTtsBar;
-                                    if (!_showTtsBar) {
-                                      _ttsPlaying = false;
-                                      _ttsInitialStartText = null;
-                                      _ttsInitialCharOffset = null;
-                                    } else {
-                                      _ttsInitialStartText = null;
-                                      _ttsInitialCharOffset = null;
-                                    }
-                                  });
-                                  _syncPlatformCapabilities();
-                                },
+                                onToggleTts: _toggleTtsFromDock,
                                 onToggleAutoTurn: _toggleAutoTurnFromDock,
                                 onToggleDayNight: _toggleDayNightTheme,
                               )
@@ -2118,7 +2125,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       _syncPlatformCapabilities();
                                     },
                                     _displayChapterTitle,
-                                    _displayChapterContent,
+                                    _normalizedChapterBody,
                                     _chapterIndex + 1 <
                                             widget.chapters.length
                                         ? () => unawaited(

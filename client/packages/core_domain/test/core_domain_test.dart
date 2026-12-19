@@ -15,7 +15,21 @@ void main() {
       expect(settings.autoChangeSource, isTrue);
       expect(settings.remoteParserEndpoint, isEmpty);
       expect(settings.reader.fontSize, 18.0);
-      expect(settings.reader.pageTurnMode, PageTurnMode.cover);
+      expect(settings.reader.pageTurnMode, PageTurnMode.simulation);
+      expect(settings.reader.style, ReaderStyle.realistic);
+      expect(settings.reader.showPageDividers, isFalse);
+      expect(ReaderSettings.fromJson(const {}), settings.reader);
+    });
+
+    test('saved reader preferences override new layout defaults', () {
+      final saved = ReaderSettings.fromJson(const {
+        'pageTurnMode': 'cover',
+        'style': 'paper',
+        'showPageDividers': true,
+      });
+      expect(saved.pageTurnMode, PageTurnMode.cover);
+      expect(saved.style, ReaderStyle.paper);
+      expect(saved.showPageDividers, isTrue);
     });
 
     test('ReaderSettings copyWith updates targeted fields only', () {
@@ -107,7 +121,7 @@ void main() {
       });
       expect(fallback.themePreset, ThemePreset.paperLight);
       expect(fallback.reader.fontSize, 19.0);
-      expect(fallback.reader.pageTurnMode, PageTurnMode.cover);
+      expect(fallback.reader.pageTurnMode, PageTurnMode.simulation);
       expect(fallback.reader.hideStatusBar, isFalse);
       expect(fallback.reader.keepScreenOn, isFalse);
       expect(fallback.reader.showProgress, isTrue);

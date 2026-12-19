@@ -65,6 +65,27 @@ Widget _wrapBar(Widget child) {
 }
 
 void main() {
+  testWidgets('从跨页长句的当前页起读并继续下一句', (tester) async {
+    final engine = _FakeTtsEngine();
+    const text = '　　开头。\n　　[IMG:test]上一页的内容这一页的内容。下一句。';
+    await tester.pumpWidget(
+      _wrapBar(
+        FloatingTtsBar(
+          bookTitle: '测试',
+          chapterText: text,
+          initialCharOffset: text.indexOf('这一页'),
+          engine: engine,
+          onClose: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(engine.spokenTexts, ['这一页的内容']);
+    engine.completeCurrent();
+    await tester.pump();
+    expect(engine.spokenTexts, ['这一页的内容', '下一句']);
+  });
+
   testWidgets(
     'FloatingTtsBar strips trailing blanks and skips blank/invisible/punctuation lines',
     (tester) async {

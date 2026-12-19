@@ -194,9 +194,13 @@ void main() {
     });
   }
 
-  for (final dividers in [true, false]) {
+  for (final (dividers, style) in [
+    (true, ReaderStyle.paper),
+    (false, ReaderStyle.paper),
+    (false, ReaderStyle.realistic),
+  ]) {
     for (final direction in [1, -1]) {
-      testWidgets('footer curl paints the lower corner: dividers=$dividers direction=$direction',
+      testWidgets('footer curl paints the lower corner: $style dividers=$dividers direction=$direction',
           (tester) async {
         tester.view.physicalSize = const Size(420, 844);
         tester.view.devicePixelRatio = 1;
@@ -219,6 +223,7 @@ void main() {
                   chapterTitle: 'Synthetic chapter',
                   scrollParagraphs: const [],
                   settings: ReaderSettings(
+                    style: style,
                     pageTurnMode: PageTurnMode.simulation,
                     showPageDividers: dividers,
                   ),
@@ -268,7 +273,12 @@ void main() {
               if (y >= footer.top.floor()) changedFooter++;
             }
           }
-          expect(changedTop, 0);
+          // Clipping can re-rasterize a few antialiased pixels on the book edge.
+          if (style == ReaderStyle.realistic) {
+            expect(changedTop, lessThanOrEqualTo(4));
+          } else {
+            expect(changedTop, 0);
+          }
           expect(changedLower, greaterThan(400));
           if (dividers) {
             expect(changedFooter, 0, reason: 'split footer must stay in place');
@@ -585,8 +595,11 @@ void main() {
       );
       expect(headingFinder, findsOneWidget);
 
-      final hiddenFooter = find.byWidgetPredicate(
-        (w) => w is Opacity && w.opacity == 0.0,
+      final hiddenFooter = find.ancestor(
+        of: find.text('33.3%'),
+        matching: find.byWidgetPredicate(
+          (w) => w is Opacity && w.opacity == 0.0,
+        ),
       );
       expect(hiddenFooter, findsOneWidget);
     });

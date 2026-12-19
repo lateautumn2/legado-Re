@@ -195,54 +195,53 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
   }
 
   void _rebuildSegments() {
-    final cleaned = widget.chapterText
-        .replaceAll(RegExp(r'\[IMG:[^\]]+\]'), ' ')
-        .trim();
-    if (!hasSpeakableTtsText(cleaned)) {
-      final title = normalizeTtsText(widget.chapterTitle);
-      _segments = hasSpeakableTtsText(title)
-          ? <_TtsSegment>[
-              _TtsSegment(text: title, startOffset: 0, endOffset: title.length),
-            ]
-          : const <_TtsSegment>[];
-      _segmentIndex = 0;
-      return;
+    // Preserve the paginator's UTF-16 offsets through indentation and images.
+    final cleaned = widget.chapterText.replaceAllMapped(
+      RegExp(r'\[IMG:[^\]]+\]'),
+      (match) => ' ' * (match.end - match.start),
+    );
+    final anchor = widget.initialStartText == null
+        ? widget.initialCharOffset
+        : null;
+    final list = <_TtsSegment>[];
+    void addSegment(int start, int end) {
+      if (start >= end) return;
+      final text = normalizeTtsText(cleaned.substring(start, end));
+      if (hasSpeakableTtsText(text)) {
+        list.add(_TtsSegment(text: text, startOffset: start, endOffset: end));
+      }
     }
 
-    final splitter = RegExp(r'[\r\n。！？；;]+');
-    final list = <_TtsSegment>[];
     var cursor = 0;
-    for (final match in splitter.allMatches(cleaned)) {
-      if (match.start > cursor) {
-        final raw = cleaned.substring(cursor, match.start);
-        final t = normalizeTtsText(raw);
-        if (hasSpeakableTtsText(t)) {
-          list.add(
-            _TtsSegment(
-              text: t,
-              startOffset: cursor,
-              endOffset: match.start,
-            ),
-          );
-        }
+    void finish(int end) {
+      // Keep the preceding part available to the previous-segment button.
+      if (anchor != null && cursor < anchor && anchor < end) {
+        addSegment(cursor, anchor);
+        cursor = anchor;
       }
+      addSegment(cursor, end);
+    }
+
+    for (final match in RegExp(r'[\r\n。！？；;]+').allMatches(cleaned)) {
+      finish(match.start);
       cursor = match.end;
     }
-    if (cursor < cleaned.length) {
-      final t = normalizeTtsText(cleaned.substring(cursor));
-      if (hasSpeakableTtsText(t)) {
+    finish(cleaned.length);
+    if (list.isEmpty) {
+      final title = normalizeTtsText(widget.chapterTitle);
+      if (hasSpeakableTtsText(title)) {
         list.add(
-          _TtsSegment(
-            text: t,
-            startOffset: cursor,
-            endOffset: cleaned.length,
-          ),
+          _TtsSegment(text: title, startOffset: 0, endOffset: title.length),
         );
       }
     }
-
     _segments = list;
-    _segmentIndex = _resolveInitialSegmentIndex();
+    if (anchor != null && list.isNotEmpty) {
+      final next = list.indexWhere((segment) => segment.startOffset >= anchor);
+      _segmentIndex = next < 0 ? list.length - 1 : next;
+    } else {
+      _segmentIndex = _resolveInitialSegmentIndex();
+    }
   }
 
   int _resolveInitialSegmentIndex() {

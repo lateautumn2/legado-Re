@@ -7,6 +7,7 @@ import 'package:feature_reader/feature_reader.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_engine/reader_engine.dart';
 
 void main() {
   const sampleChapters = <BookChapter>[
@@ -49,6 +50,57 @@ void main() {
     totalChapters: 2,
     isLocal: true,
   );
+
+  for (final mode in [PageTurnMode.simulation, PageTurnMode.scroll]) {
+    testWidgets('听书使用当前可见正文起点 $mode', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final content = List.generate(100, (i) => '段落$i，山色有无中。').join('\r\n\r\n');
+      int? offset;
+      String? body;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReaderScreen(
+            book: onlineBook,
+            chapters: sampleChapters,
+            readerSettings: ReaderSettings(pageTurnMode: mode),
+            themePreset: ThemePreset.paperLight,
+            accentPreset: AccentPreset.slateTeal,
+            onUpdateReaderSettings: (_) {},
+            onSelectThemePreset: (_) {},
+            loadChapterContent: (_, {forceRefresh = false}) async => content,
+            ttsOverlayBuilder:
+                (_, close, title, text, next, start, anchor, playing) {
+                  body = text;
+                  offset = anchor;
+                  return const SizedBox(height: 50);
+                },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (mode == PageTurnMode.scroll) {
+        await tester.drag(find.byType(ListView), const Offset(0, -540));
+      } else {
+        await tester.tapAt(const Offset(360, 415));
+      }
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(195, 415));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('听书'));
+      await tester.pumpAndSettle();
+      expect(offset, greaterThan(0));
+      expect(body, TextPaginator.buildNormalizedBodyText(content));
+      if (mode == PageTurnMode.simulation) {
+        final canvas = tester.widget<MinimalReaderCanvas>(
+          find.byType(MinimalReaderCanvas),
+        );
+        expect(offset, canvas.pages[1].firstBodyOffset);
+      }
+    });
+  }
 
   testWidgets('opening from a note restores its page on the first layout', (
     tester,

@@ -29,7 +29,7 @@ enum BookshelfSort { recentRead, recentAdded, titleAsc }
 enum PageTurnMode { simulation, cover, slide, scroll, none }
 
 /// A visual finish for the reader only; independent of typography and gestures.
-enum ReaderStyle { paper, realistic, ebook }
+enum ReaderStyle { paper, realistic, ebook, classical }
 
 enum ReaderScreenWakeMode {
   system(null),
@@ -85,19 +85,19 @@ bool _asBool(Object? raw, bool fallback) {
 class ReaderSettings {
   const ReaderSettings({
     this.followAppStyle = true,
-    this.style = ReaderStyle.paper,
+    this.style = ReaderStyle.realistic,
     this.fontSize = 18.0,
     this.lineHeight = 1.65,
     this.paragraphSpacing = 12.0,
     this.horizontalPadding = 22.0,
-    this.pageTurnMode = PageTurnMode.cover,
+    this.pageTurnMode = PageTurnMode.simulation,
     this.traditionalChinese = false,
     this.twoColumnOnWideScreen = true,
     this.hideStatusBar = false,
     bool keepScreenOn = false,
     ReaderScreenWakeMode? screenWakeMode,
     this.showProgress = true,
-    this.showPageDividers = true,
+    this.showPageDividers = false,
     this.titleAlignment = ReaderTitleAlignment.left,
     this.volumeKeyPageTurn = false,
     this.autoTurnSeconds = 5,
@@ -110,10 +110,11 @@ class ReaderSettings {
                : ReaderScreenWakeMode.system);
 
   factory ReaderSettings.fromJson(Map<String, Object?> json) {
+    const defaults = ReaderSettings();
     final parsedAutoTurn = _asInt(json['autoTurnSeconds'], 5);
     return ReaderSettings(
       followAppStyle: _asBool(json['followAppStyle'], true),
-      style: _enumByName(ReaderStyle.values, json['style'], ReaderStyle.paper),
+      style: _enumByName(ReaderStyle.values, json['style'], defaults.style),
       fontSize: _asDouble(json['fontSize'], 18.0),
       lineHeight: _asDouble(json['lineHeight'], 1.65),
       paragraphSpacing: _asDouble(json['paragraphSpacing'], 12.0),
@@ -121,7 +122,7 @@ class ReaderSettings {
       pageTurnMode: _enumByName(
         PageTurnMode.values,
         json['pageTurnMode'],
-        PageTurnMode.cover,
+        defaults.pageTurnMode,
       ),
       traditionalChinese: _asBool(json['traditionalChinese'], false),
       twoColumnOnWideScreen: _asBool(json['twoColumnOnWideScreen'], true),
@@ -134,7 +135,10 @@ class ReaderSettings {
             : ReaderScreenWakeMode.system,
       ),
       showProgress: _asBool(json['showProgress'], true),
-      showPageDividers: _asBool(json['showPageDividers'], true),
+      showPageDividers: _asBool(
+        json['showPageDividers'],
+        defaults.showPageDividers,
+      ),
       titleAlignment: _enumByName(
         ReaderTitleAlignment.values,
         json['titleAlignment'],
