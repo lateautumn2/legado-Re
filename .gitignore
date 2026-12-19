@@ -26,3 +26,6 @@
 *.aab
 *.ipa
 *.bundle
+
+# Local documentation
+/docs/
