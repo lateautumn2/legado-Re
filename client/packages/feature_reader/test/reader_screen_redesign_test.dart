@@ -505,31 +505,49 @@ void main() {
       expect(find.descendant(of: dock, matching: find.text('排版')), findsOneWidget);
       expect(find.descendant(of: dock, matching: find.text('AI')), findsOneWidget);
       expect(find.descendant(of: dock, matching: find.text('设置')), findsOneWidget);
-      expect(find.descendant(of: dock, matching: find.text('听书')), findsNothing);
+      expect(find.descendant(of: dock, matching: find.byTooltip('听书')), findsNothing);
       expect(find.descendant(of: dock, matching: find.text('更多')), findsNothing);
 
       // Right-edge dock has 听书 / 自动 / 夜间
       final rightDock = find.byType(ReaderRightEdgeDock);
-      expect(find.descendant(of: rightDock, matching: find.text('听书')), findsOneWidget);
-      expect(find.descendant(of: rightDock, matching: find.text('自动')), findsOneWidget);
-      expect(find.descendant(of: rightDock, matching: find.text('夜间')), findsOneWidget);
+        expect(
+          find.descendant(of: rightDock, matching: find.byType(Text)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: rightDock, matching: find.byTooltip('听书')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: rightDock, matching: find.byTooltip('自动阅读')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: rightDock, matching: find.byTooltip('切换夜间模式')),
+          findsOneWidget,
+        );
 
-      final rightDockDyBeforeTts = tester.getTopLeft(rightDock).dy;
+        final screenWidth =
+            tester.view.physicalSize.width / tester.view.devicePixelRatio;
+        expect(tester.getTopRight(rightDock).dx, closeTo(screenWidth, 1));
+        final rightDockDyBeforeTts = tester.getTopLeft(rightDock).dy;
 
-      // Toggle TTS -> Right-edge dock shifts upward without overlap
-      await tester.tap(find.descendant(of: rightDock, matching: find.text('听书')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('mock-tts-bar')), findsOneWidget);
-      final rightDockBottomAfterTts = tester.getBottomLeft(rightDock).dy;
+        // Toggle TTS -> Right-edge dock shifts upward without overlap
+        await tester.tap(
+          find.descendant(of: rightDock, matching: find.byTooltip('听书')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('mock-tts-bar')), findsOneWidget);
+        final rightDockBottomAfterTts = tester.getBottomLeft(rightDock).dy;
       final ttsTop = tester.getTopLeft(find.byKey(const Key('mock-tts-bar'))).dy;
       expect(tester.getTopLeft(rightDock).dy, lessThan(rightDockDyBeforeTts));
       expect(ttsTop - rightDockBottomAfterTts, greaterThanOrEqualTo(14.0));
 
       // Night/Day toggle restores warmPaper
-      await tester.tap(find.descendant(of: rightDock, matching: find.text('夜间')));
+      await tester.tap(find.descendant(of: rightDock, matching: find.byTooltip('切换夜间模式')));
       await tester.pumpAndSettle();
       expect(themePreset, ThemePreset.inkDark);
-      await tester.tap(find.descendant(of: rightDock, matching: find.text('白天')));
+      await tester.tap(find.descendant(of: rightDock, matching: find.byTooltip('切换白天模式')));
       await tester.pumpAndSettle();
       expect(themePreset, ThemePreset.warmPaper);
 

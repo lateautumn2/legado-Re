@@ -98,21 +98,21 @@ void main() {
     await toggleMenu();
     await openSettings();
     await chooseInterval(1, 5);
-    expect(find.text('自动'), findsOneWidget);
+    expect(find.byTooltip('自动阅读'), findsOneWidget);
     await toggleMenu();
     await tester.pump(const Duration(seconds: 10));
     expect(page(), 0);
 
     await toggleMenu();
-    await tester.tap(find.text('自动'));
+    await tester.tap(find.byTooltip('自动阅读'));
     await tester.pumpAndSettle();
-    expect(find.text('1s'), findsOneWidget);
+    expect(find.byTooltip('暂停自动阅读（每 1 秒）'), findsOneWidget);
     // Let the dock's confirmation toast clear before tapping the bottom menu.
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     await openSettings();
     await chooseInterval(30, 1);
-    expect(find.text('30s'), findsOneWidget);
+    expect(find.byTooltip('暂停自动阅读（每 30 秒）'), findsOneWidget);
     await toggleMenu();
     await tester.pump(const Duration(seconds: 25));
     expect(page(), 0);
@@ -120,9 +120,9 @@ void main() {
     expect(page(), 1);
 
     await toggleMenu();
-    await tester.tap(find.text('30s'));
+    await tester.tap(find.byTooltip('暂停自动阅读（每 30 秒）'));
     await tester.pumpAndSettle();
-    expect(find.text('自动'), findsOneWidget);
+    expect(find.byTooltip('自动阅读'), findsOneWidget);
     expect(settings.autoTurnSeconds, 30);
     await toggleMenu();
     await tester.pump(const Duration(seconds: 31));
@@ -181,7 +181,7 @@ void main() {
     expect(settings.autoTurnMode, ReaderAutoTurnMode.sweep);
     Navigator.of(tester.element(sweepChoice)).pop();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('自动'));
+    await tester.tap(find.byTooltip('自动阅读'));
     await tickFrames(3);
     expect(canvas().autoTurnSweepProgress!.value, 0);
     await tester.tapAt(const Offset(195, 420));

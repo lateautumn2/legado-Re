@@ -944,6 +944,119 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
+  Widget _guide(
+    double bottomPadding, {
+    required String title,
+    required String message,
+    required String action,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    final tokens = context.tokens;
+    final text = Theme.of(context).textTheme;
+    return SliverFillRemaining(
+      hasScrollBody: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(28, 24, 28, bottomPadding),
+        child: Align(
+          alignment: const Alignment(0, -.22),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 350),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExcludeSemantics(
+                  child: SizedBox(
+                    width: 164,
+                    height: 116,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        for (final side in [-1, 1, 0])
+                          Transform.translate(
+                            offset: Offset(36.0 * side, side == 0 ? -6 : 6),
+                            child: Transform.rotate(
+                              angle: side * .26,
+                              child: Container(
+                                width: 70,
+                                height: 94,
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: side == 0
+                                      ? tokens.accent
+                                      : Color.lerp(
+                                          tokens.cardSurface,
+                                          tokens.accent,
+                                          side < 0 ? .22 : .42,
+                                        ),
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: tokens.canvasBg,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: tokens.canvasBg.withValues(
+                                        alpha: .45,
+                                      ),
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: side == 0
+                                      ? Icon(
+                                          Icons.auto_stories_outlined,
+                                          color: tokens.canvasBg,
+                                          size: 32,
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: text.titleLarge,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: text.bodyMedium,
+                ),
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: onTap,
+                  icon: Icon(icon, size: 20),
+                  label: Text(action),
+                  style: FilledButton.styleFrom(
+                    textStyle: text.titleSmall,
+                    minimumSize: const Size(172, 48),
+                  ),
+                ),
+                if (widget.onOpenSearch != null) ...[
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    onPressed: widget.onOpenSearch,
+                    icon: const Icon(Icons.search_rounded, size: 19),
+                    label: const Text('搜索书籍'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
@@ -1188,78 +1301,30 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: <Widget>[
                 if (selected == null)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPadding),
-                    sliver: SliverToBoxAdapter(
-                      child: FloatingCard(
-                        padding: const EdgeInsets.all(22),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              '暂无可用发现书源',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '请前往「设置 → 书源管理」导入包含 exploreUrl 的 Legado 书源，或使用底部搜索栏查找书籍。',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            const SizedBox(height: 16),
-                            MinimalPill(
-                              label: '前往书源管理',
-                              icon: Icons.extension_outlined,
-                              selected: true,
-                              onTap: widget.onOpenSources,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  _guide(
+                    bottomPadding,
+                    title: '发现更多好书',
+                    message: widget.sources.isEmpty
+                        ? '在书源管理中选择「导入书源」，添加支持发现的书源，就能浏览分类和榜单。'
+                        : widget.sources.any((source) => source.hasExplore)
+                            ? '已有书源支持发现。请在书源管理中启用书源和它的发现功能。'
+                            : '现有书源没有提供分类和榜单。可以添加支持发现的书源，或直接搜索书名。',
+                    action: widget.sources.isEmpty ? '添加书源' : '管理书源',
+                    icon: widget.sources.isEmpty ? Icons.add_rounded : Icons.tune_rounded,
+                    onTap: widget.onOpenSources,
                   )
                 else if ((selected.hasJsExplore || selected.isQysg) &&
                     groups.isEmpty &&
                     actions.isEmpty &&
                     !_resolvingKinds &&
                     _errorText == null)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPadding),
-                    sliver: SliverToBoxAdapter(
-                      child: FloatingCard(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              '该 JS 发现分类为空',
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '「${selected.name}」的动态发现脚本未返回可用分类，可点击右上角「发现页管理」调整变量或切换其他书源。',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 8,
-                              children: <Widget>[
-                                MinimalPill(
-                                  label: '切换书源',
-                                  selected: true,
-                                  onTap: _showSourcePicker,
-                                ),
-                                if (widget.onOpenSearch != null)
-                                  MinimalPill(
-                                    label: '去搜索',
-                                    icon: Icons.search_rounded,
-                                    onTap: widget.onOpenSearch,
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  _guide(
+                    bottomPadding,
+                    title: '暂时没有可浏览的分类',
+                    message: '「${selected.name}」还没有返回分类。可以换一个书源，或在右上角检查发现页设置。',
+                    action: sources.length > 1 ? '切换书源' : '管理书源',
+                    icon: Icons.swap_horiz_rounded,
+                    onTap: sources.length > 1 ? _showSourcePicker : widget.onOpenSources,
                   )
                 else if ((_loading || _resolvingKinds) && _books.isEmpty)
                   SliverFillRemaining(
@@ -1346,16 +1411,13 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     ),
                   )
                 else if (_books.isEmpty)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPadding),
-                    sliver: SliverToBoxAdapter(
-                      child: FloatingCard(
-                        child: Text(
-                          '当前分类暂无发现结果，可点击上方分类标签或下拉刷新。',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                    ),
+                  _guide(
+                    bottomPadding,
+                    title: '这个分类暂时没有书',
+                    message: '试试上方的其他分类，或重新加载当前分类。',
+                    action: '重新加载',
+                    icon: Icons.refresh_rounded,
+                    onTap: () => unawaited(_loadExplore(reset: true)),
                   )
                 else ...<Widget>[
                   SliverPadding(

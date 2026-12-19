@@ -7,11 +7,15 @@ class LibraryReadingSettings {
     this.mediaMask = 15,
     this.openAnimation = true,
     this.resumeOnLaunch = false,
+    this.showContinueReading = true,
+    this.heatmapFirst = true,
   });
 
   final int mediaMask;
   final bool openAnimation;
   final bool resumeOnLaunch;
+  final bool showContinueReading;
+  final bool heatmapFirst;
 
   bool shows(LibraryMediaType type) => (mediaMask & (1 << type.index)) != 0;
 
@@ -31,10 +35,14 @@ class LibraryReadingSettings {
     int? mediaMask,
     bool? openAnimation,
     bool? resumeOnLaunch,
+    bool? showContinueReading,
+    bool? heatmapFirst,
   }) => LibraryReadingSettings(
     mediaMask: mediaMask ?? this.mediaMask,
     openAnimation: openAnimation ?? this.openAnimation,
     resumeOnLaunch: resumeOnLaunch ?? this.resumeOnLaunch,
+    showContinueReading: showContinueReading ?? this.showContinueReading,
+    heatmapFirst: heatmapFirst ?? this.heatmapFirst,
   );
 
   factory LibraryReadingSettings.fromJson(Object? json) {
@@ -44,6 +52,8 @@ class LibraryReadingSettings {
       mediaMask: mask is int && mask >= 0 && mask <= 15 ? mask : 15,
       openAnimation: json['openAnimation'] != false,
       resumeOnLaunch: json['resumeOnLaunch'] == true,
+      showContinueReading: json['showContinueReading'] != false,
+      heatmapFirst: json['heatmapFirst'] != false,
     );
   }
 
@@ -51,6 +61,8 @@ class LibraryReadingSettings {
     'mediaMask': mediaMask,
     'openAnimation': openAnimation,
     'resumeOnLaunch': resumeOnLaunch,
+    'showContinueReading': showContinueReading,
+    'heatmapFirst': heatmapFirst,
   };
 
   @override
@@ -58,8 +70,16 @@ class LibraryReadingSettings {
       other is LibraryReadingSettings &&
       other.mediaMask == mediaMask &&
       other.openAnimation == openAnimation &&
-      other.resumeOnLaunch == resumeOnLaunch;
+      other.resumeOnLaunch == resumeOnLaunch &&
+      other.showContinueReading == showContinueReading &&
+      other.heatmapFirst == heatmapFirst;
 
   @override
-  int get hashCode => Object.hash(mediaMask, openAnimation, resumeOnLaunch);
+  int get hashCode => Object.hash(
+    mediaMask,
+    openAnimation,
+    resumeOnLaunch,
+    showContinueReading,
+    heatmapFirst,
+  );
 }

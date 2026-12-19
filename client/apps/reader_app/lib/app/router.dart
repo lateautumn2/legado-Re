@@ -660,6 +660,9 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       sort: settings.bookshelfSort,
       gridColumns: settings.bookshelfGridColumns,
       libraryReading: settings.libraryReading,
+      recentRecords: settings.libraryReading.showContinueReading
+          ? ref.watch(readRecordsProvider.select((value) => value.bookRecords))
+          : const [],
       onOpenBook: (book) => _openBookReaderRoute(context, book),
       onOpenFromCover: (book, origin) => _openBookReaderRoute(context, book, origin),
       onOpenBookInfo: (book) => unawaited(
@@ -913,6 +916,19 @@ class _ReadRecordTab extends ConsumerWidget {
 
     return ReadRecordScreen(
       bookRecords: records.bookRecords,
+      chapterTitles: {
+        for (final book in books) book.id: book.currentChapterTitle,
+      },
+      heatmapFirst: settings.libraryReading.heatmapFirst,
+      onHeatmapFirstChanged: (first) => ref
+          .read(appSettingsProvider.notifier)
+          .updateSettings(
+            settings.copyWith(
+              libraryReading: settings.libraryReading.copyWith(
+                heatmapFirst: first,
+              ),
+            ),
+          ),
       localBookIds: {for (final book in books) if (book.isLocal) book.id},
       dailyRecords: records.dailyRecords,
       dailyGoalMinutes: settings.dailyReadGoalMinutes,

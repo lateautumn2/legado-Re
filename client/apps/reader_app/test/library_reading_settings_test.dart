@@ -54,6 +54,17 @@ void main() {
           .copyWith(resumeOnLaunch: true, openAnimation: false),
     );
     expect(AppSettings.fromJson(settings.toJson()), settings);
+    final disabled = settings.copyWith(
+      libraryReading: settings.libraryReading.copyWith(
+        showContinueReading: false,
+        heatmapFirst: false,
+      ),
+    );
+    expect(AppSettings.fromJson(disabled.toJson()), disabled);
+    expect(
+      LibraryReadingSettings.fromJson(const {}).showContinueReading,
+      isTrue,
+    );
     expect(settings.libraryReading.showsBook(BookMediaType.epub), isTrue);
     expect(settings.libraryReading.showsBook(BookMediaType.video), isFalse);
     expect(settings.bookshelfSort, BookshelfSort.titleAsc);
@@ -65,6 +76,98 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
   }
+
+  testWidgets('书架续读忽略移除的书和未读书，可单独关闭并恢复阅读', (tester) async {
+    setViewport(tester);
+    final book = _novel.copyWith(currentChapterTitle: '踏雪', progress: .42);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bookRepositoryProvider.overrideWithValue(
+            InMemoryBookRepository(initialBooks: [book, _video]),
+          ),
+          initialReadBookRecordsProvider.overrideWithValue(const [
+            ReadRecord(
+              bookId: 'removed',
+              bookTitle: '已移除',
+              lastReadAtEpochMs: 300,
+            ),
+            ReadRecord(
+              bookId: 'library-novel',
+              bookTitle: '书架测试小说',
+              lastReadAtEpochMs: 100,
+            ),
+          ]),
+          chapterRepositoryProvider.overrideWithValue(
+            InMemoryChapterRepository(
+              initialChapters: {
+                book.id: const [
+                  BookChapter(
+                    id: 'c',
+                    bookId: 'library-novel',
+                    index: 0,
+                    title: '踏雪',
+                    url: '',
+                    content: '正文',
+                  ),
+                ],
+              },
+            ),
+          ),
+        ],
+        child: const LegadoApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('shelf-continue-reading'));
+    expect(
+      find.descendant(of: card, matching: find.text('踏雪')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('42%')),
+      findsOneWidget,
+    );
+    for (final enabled in [false, true]) {
+      await tester.tap(find.text('设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('阅读设置'));
+      await tester.pumpAndSettle();
+      final toggle = find.descendant(
+        of: find.widgetWithText(MinimalSettingRow, '书架显示继续阅读'),
+        matching: find.byType(Switch),
+      );
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(toggle).value, enabled);
+      expect(
+        tester
+            .widget<Switch>(
+              find.descendant(
+                of: find.widgetWithText(MinimalSettingRow, '启动时继续阅读'),
+                matching: find.byType(Switch),
+              ),
+            )
+            .value,
+        isFalse,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('书架').last);
+      await tester.pumpAndSettle();
+      expect(card, enabled ? findsOneWidget : findsNothing);
+    }
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ReaderScreen>(find.byType(ReaderScreen)).book.id,
+      book.id,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('未选择自定义目录也可以直接导入本地书籍', (tester) async {
     setViewport(tester);
@@ -105,7 +208,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('其他设置'), findsNothing);
     final entry = find.text('阅读设置');
-    await tester.drag(find.byType(ListView).first, const Offset(0, -460));
+    await tester.ensureVisible(entry);
     await tester.pumpAndSettle();
     expect(entry.hitTestable(), findsOneWidget);
     await tester.tap(entry);
@@ -184,7 +287,10 @@ void main() {
     expect(container.read(appSettingsProvider).enableReplaceRules, isTrue);
     expect(container.read(appSettingsProvider).tts.cacheSegments, 16);
     expect(container.read(appSettingsProvider).tts.backgroundPlay, isFalse);
-    expect(container.read(appSettingsProvider).tts.allowSimultaneousPlay, isTrue);
+    expect(
+      container.read(appSettingsProvider).tts.allowSimultaneousPlay,
+      isTrue,
+    );
     expect(container.read(booksProvider), hasLength(2));
 
     await tester.binding.handlePopRoute();

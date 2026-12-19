@@ -2342,6 +2342,7 @@ class _ReaderMenuMotion extends StatelessWidget {
       switchInCurve: Interval(delay, 1, curve: AppMotion.settle),
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) => SizeTransition(
+        fixedCrossAxisSizeFactor: 1,
         sizeFactor: liftSibling ? animation : kAlwaysCompleteAnimation,
         child: FadeTransition(
           opacity: animation,

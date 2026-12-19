@@ -16,9 +16,15 @@ class ReadRecordScreen extends StatefulWidget {
     required this.onDeleteBookRecord,
     required this.onLoadBookSessions,
     this.onOpenBook,
+    this.chapterTitles = const {},
+    this.heatmapFirst = true,
+    this.onHeatmapFirstChanged,
     this.localBookIds = const <String>{},
   });
 
+  final Map<String, String> chapterTitles;
+  final bool heatmapFirst;
+  final ValueChanged<bool>? onHeatmapFirstChanged;
   final List<ReadRecord> bookRecords;
   final Set<String> localBookIds;
   final List<ReadRecordDaily> dailyRecords;
@@ -36,7 +42,35 @@ class ReadRecordScreen extends StatefulWidget {
 class _ReadRecordScreenState extends State<ReadRecordScreen> {
   final GlobalKey _moreButtonKey = GlobalKey();
   String? _selectedDaySummary;
+  bool _showHint = false;
+  bool _hintChecked = false;
   bool _bookMenuOpen = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _checkHint();
+  }
+
+  @override
+  void didUpdateWidget(covariant ReadRecordScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _checkHint();
+  }
+
+  void _checkHint() {
+    if (_hintChecked || widget.bookRecords.isEmpty) return;
+    _hintChecked = true;
+    const id = 'recent-reading-hint';
+    final storage = PageStorage.maybeOf(context);
+    _showHint = storage?.readState(context, identifier: id) != true;
+    storage?.writeState(context, true, identifier: id);
+  }
+
+  void _dismissHint() {
+    if (_showHint) setState(() => _showHint = false);
+  }
+
   final Set<String> _pendingDeletes = <String>{};
 
   String _formatDateKey(DateTime dt) {
@@ -167,6 +201,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
 
   Future<void> _showBookMenu(ReadRecord record, GlobalKey anchor) async {
     if (_bookMenuOpen || _pendingDeletes.contains(record.bookId)) return;
+    _dismissHint();
     _bookMenuOpen = true;
     try {
       final chosen = await showFloatingMenu<String>(
@@ -260,13 +295,19 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
     final chosen = await showFloatingMenu<String>(
       context: context,
       anchorKey: _moreButtonKey,
-      items: const <FloatingMenuItem<String>>[
-        FloatingMenuItem<String>(
+      items: <FloatingMenuItem<String>>[
+        if (widget.onHeatmapFirstChanged != null)
+          FloatingMenuItem<String>(
+            value: 'order',
+            label: widget.heatmapFirst ? '最近阅读置顶' : '热力图置顶',
+            icon: Icons.vertical_align_top_rounded,
+          ),
+        const FloatingMenuItem<String>(
           value: 'goal',
           label: '设置每日目标',
           icon: Icons.flag_outlined,
         ),
-        FloatingMenuItem<String>(
+        const FloatingMenuItem<String>(
           value: 'clear',
           label: '清空阅读记录',
           icon: Icons.delete_outline_rounded,
@@ -277,7 +318,9 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
     if (!mounted || chosen == null) {
       return;
     }
-    if (chosen == 'goal') {
+    if (chosen == 'order') {
+      widget.onHeatmapFirstChanged?.call(!widget.heatmapFirst);
+    } else if (chosen == 'goal') {
       _showGoalDialog();
     } else if (chosen == 'clear') {
       await _confirmClear();
@@ -300,6 +343,18 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
     };
 
     final todayMs = dailyMap[todayKey] ?? 0;
+    // Use calendar dates so daylight-saving transitions never repeat a day.
+    final today = DateTime.utc(now.year, now.month, now.day);
+    int timeAgo(int days) =>
+        dailyMap[_formatDateKey(today.subtract(Duration(days: days)))] ?? 0;
+    var weekMs = 0;
+    for (var i = 0; i < now.weekday; i++) {
+      weekMs += timeAgo(i);
+    }
+    var streak = 0;
+    while (timeAgo(streak) > 0) {
+      streak++;
+    }
     var monthMs = 0;
     var activeDays = 0;
     var dailySumMs = 0;
@@ -320,6 +375,25 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
 
     final goalMs = (widget.dailyGoalMinutes * 60000).clamp(60000, 86400000);
     final goalProgress = (todayMs / goalMs).clamp(0.0, 1.0);
+    final heatmap = SliverPadding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+      sliver: SliverToBoxAdapter(
+        child: FloatingCard(
+          elevated: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              MinimalSectionHeader(
+                title: '阅读热力图',
+                subtitle: _selectedDaySummary ?? '最近 12 周',
+              ),
+              const SizedBox(height: 12),
+              _buildHeatmapGrid(context, now, dailyMap, goalMs),
+            ],
+          ),
+        ),
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -363,25 +437,30 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
             slivers: <Widget>[
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                sliver: SliverList.list(
-                  children: [
-                    _ReadingOverview(
-                      today: _formatDuration(todayMs),
-                      month: _formatDuration(monthMs),
-                      total: _formatDuration(totalMs),
-                      activeDays: '$activeDays天',
-                      goalMinutes: widget.dailyGoalMinutes,
-                      progress: goalProgress,
-                    ),
-                    const SizedBox(height: 24),
-                    MinimalSectionHeader(
-                      title: '最近阅读书籍',
-                      subtitle: widget.bookRecords.isEmpty
-                          ? null
-                          : '横滑浏览 · 长按管理',
-                    ),
-                    const SizedBox(height: 12),
-                  ],
+                sliver: SliverToBoxAdapter(
+                  child: _ReadingOverview(
+                    today: _formatDuration(todayMs),
+                    week: _formatDuration(weekMs),
+                    total: _formatDuration(totalMs),
+                    streak: '${streak}天',
+                    goalMinutes: widget.dailyGoalMinutes,
+                    progress: goalProgress,
+                    onGoal: _showGoalDialog,
+                  ),
+                ),
+              ),
+              if (widget.heatmapFirst) heatmap,
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+                sliver: SliverToBoxAdapter(
+                  child: MinimalSectionHeader(
+                    title: '最近阅读',
+                    subtitle: _showHint && widget.bookRecords.isNotEmpty
+                        ? '长按书籍可查看明细或删除记录'
+                        : null,
+                    trailingLabel: widget.bookRecords.isEmpty ? null : '全部',
+                    onTrailingTap: _showAllBooks,
+                  ),
                 ),
               ),
               if (widget.bookRecords.isEmpty)
@@ -399,25 +478,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
                 )
               else
                 SliverToBoxAdapter(child: _buildRecentBooks(context)),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
-                sliver: SliverToBoxAdapter(
-                  child: FloatingCard(
-                    elevated: false,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        MinimalSectionHeader(
-                          title: '阅读热力图',
-                          subtitle: _selectedDaySummary ?? '最近 12 周',
-                        ),
-                        const SizedBox(height: 12),
-                        _buildHeatmapGrid(context, now, dailyMap, goalMs),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              if (!widget.heatmapFirst) heatmap,
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPadding),
                 sliver: SliverToBoxAdapter(
@@ -425,7 +486,11 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        const MinimalSectionHeader(title: '近期日统计'),
+                        MinimalSectionHeader(
+                          title: '近期日统计',
+                          subtitle:
+                              '本月阅读 ${_formatDuration(monthMs)} · 活跃天数 ${activeDays}天',
+                        ),
                         const SizedBox(height: 8),
                         if (widget.dailyRecords.isEmpty)
                           Padding(
@@ -458,11 +523,56 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
     );
   }
 
+  String _lastRead(ReadRecord record) {
+    if (record.lastReadAtEpochMs <= 0) return '暂无阅读时间';
+    final stamp = _formatTimestamp(record.lastReadAtEpochMs);
+    final now = DateTime.now();
+    if (stamp.startsWith(_formatDateKey(now))) {
+      return '今天 ' + stamp.substring(11);
+    }
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
+    if (stamp.startsWith(_formatDateKey(yesterday))) {
+      return '昨天 ' + stamp.substring(11);
+    }
+    return stamp.startsWith(now.year.toString()) ? stamp.substring(5) : stamp;
+  }
+
+  Future<void> _showAllBooks() async {
+    _dismissHint();
+    final id = await showFloatingSheet<String>(
+      context: context,
+      title: '全部最近阅读',
+      builder: (sheet) => SizedBox(
+        height: MediaQuery.sizeOf(sheet).height * .55,
+        child: ListView.separated(
+          primary: false,
+          itemCount: widget.bookRecords.length,
+          separatorBuilder: (_, _) => const HairlineDivider(),
+          itemBuilder: (_, index) {
+            final record = widget.bookRecords[index];
+            final chapter = widget.chapterTitles[record.bookId]?.trim();
+            return MinimalSettingRow(
+              title: record.bookTitle,
+              subtitle: [
+                if (chapter != null && chapter.isNotEmpty) chapter,
+                _lastRead(record),
+              ].join(' · '),
+              onTap: widget.onOpenBook == null
+                  ? null
+                  : () => Navigator.of(sheet).pop(record.bookId),
+            );
+          },
+        ),
+      ),
+    );
+    if (mounted && id != null) widget.onOpenBook?.call(id);
+  }
+
   Widget _buildRecentBooks(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final scrollBehavior = ScrollConfiguration.of(context);
     return SizedBox(
-      height: 142 + 22 * scale,
+      height: 42 + 68 * scale,
       child: ScrollConfiguration(
         behavior: scrollBehavior.copyWith(
           dragDevices: {...scrollBehavior.dragDevices, PointerDeviceKind.mouse},
@@ -471,20 +581,29 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
           key: const ValueKey('recent-reading-carousel'),
           scrollDirection: Axis.horizontal,
           primary: false,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
           itemCount: widget.bookRecords.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 7),
+          separatorBuilder: (_, _) => const SizedBox(width: 12),
           itemBuilder: (context, index) {
             final record = widget.bookRecords[index];
             return SizedBox(
-              width: 103 + 22 * (scale - 1).clamp(0.0, 1.0).toDouble(),
+              width: (MediaQuery.sizeOf(context).width - 60).clamp(
+                220.0,
+                300.0,
+              ),
               child: _RecentBookCard(
                 key: ValueKey('open-reading-record-' + record.bookId),
                 record: record,
+                fallback: '累计阅读 ' + _formatDuration(record.readTimeMs),
+                chapter: widget.chapterTitles[record.bookId]?.trim() ?? '',
+                lastRead: _lastRead(record),
                 local: widget.localBookIds.contains(record.bookId),
                 onOpen: widget.onOpenBook == null
                     ? null
-                    : () => widget.onOpenBook!(record.bookId),
+                    : () {
+                        _dismissHint();
+                        widget.onOpenBook!(record.bookId);
+                      },
                 onMenu: _pendingDeletes.contains(record.bookId)
                     ? null
                     : (anchor) => unawaited(_showBookMenu(record, anchor)),
@@ -503,7 +622,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
     int goalMs,
   ) {
     final tokens = context.tokens;
-    final todayMidnight = DateTime(now.year, now.month, now.day);
+    final todayMidnight = DateTime.utc(now.year, now.month, now.day);
     // Align end to today, covering 12 weeks (84 days).
     final start = todayMidnight.subtract(const Duration(days: 83));
 
@@ -571,12 +690,18 @@ class _RecentBookCard extends StatefulWidget {
   const _RecentBookCard({
     super.key,
     required this.record,
+    required this.chapter,
+    required this.fallback,
+    required this.lastRead,
     required this.local,
     this.onOpen,
     this.onMenu,
   });
 
   final ReadRecord record;
+  final String chapter;
+  final String fallback;
+  final String lastRead;
   final bool local;
   final VoidCallback? onOpen;
   final ValueChanged<GlobalKey>? onMenu;
@@ -593,47 +718,62 @@ class _RecentBookCardState extends State<_RecentBookCard> {
     final text = Theme.of(context).textTheme;
     final tokens = context.tokens;
     final record = widget.record;
-    return Material(
+    return FloatingCard(
       key: _anchor,
-      type: MaterialType.transparency,
-      child: AppPressInkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: widget.onOpen,
-        onLongPress: widget.onMenu == null
-            ? null
-            : () => widget.onMenu!(_anchor),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(1, 2, 1, 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ExcludeSemantics(
-                child: MinimalBookCover(
-                  title: record.bookTitle,
-                  author: record.author,
-                  coverUrl: record.coverUrl,
-                  local: widget.local,
-                  mediaLabel: '',
-                  showMediaBadge: false,
-                  showEditorialText: false,
-                  compact: true,
-                  borderRadius: 7,
-                  height: 126,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                record.bookTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: text.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: tokens.inkPrimary,
-                ),
-              ),
-            ],
+      padding: const EdgeInsets.all(12),
+      elevated: false,
+      onTap: widget.onOpen,
+      onLongPress: widget.onMenu == null ? null : () => widget.onMenu!(_anchor),
+      child: Row(
+        children: [
+          ExcludeSemantics(
+            child: MinimalBookCover(
+              title: record.bookTitle,
+              author: record.author,
+              coverUrl: record.coverUrl,
+              local: widget.local,
+              mediaLabel: '',
+              showMediaBadge: false,
+              compact: true,
+              showEditorialText: false,
+              borderRadius: 7,
+              width: 58,
+              height: 80,
+            ),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  record.bookTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  widget.chapter.isNotEmpty ? widget.chapter : widget.fallback,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodySmall,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  widget.lastRead,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.labelMedium?.copyWith(color: tokens.accent),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -642,17 +782,19 @@ class _RecentBookCardState extends State<_RecentBookCard> {
 class _ReadingOverview extends StatelessWidget {
   const _ReadingOverview({
     required this.today,
-    required this.month,
+    required this.week,
     required this.total,
-    required this.activeDays,
+    required this.streak,
+    required this.onGoal,
     required this.goalMinutes,
     required this.progress,
   });
 
   final String today;
-  final String month;
+  final String week;
   final String total;
-  final String activeDays;
+  final String streak;
+  final VoidCallback onGoal;
   final int goalMinutes;
   final double progress;
 
@@ -682,7 +824,7 @@ class _ReadingOverview extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       today,
-                      style: text.headlineSmall?.copyWith(
+                      style: text.headlineMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: tokens.inkPrimary,
                       ),
@@ -692,10 +834,9 @@ class _ReadingOverview extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Flexible(
-                child: Text(
-                  '目标 $goalMinutes 分钟',
-                  textAlign: TextAlign.end,
-                  style: text.labelSmall?.copyWith(color: tokens.inkMuted),
+                child: TextButton(
+                  onPressed: onGoal,
+                  child: Text('目标 $goalMinutes 分钟', textAlign: TextAlign.end),
                 ),
               ),
             ],
@@ -703,12 +844,19 @@ class _ReadingOverview extends StatelessWidget {
           const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(9),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 5,
-              color: tokens.accent,
-              backgroundColor: tokens.cardSurfaceSubtle,
-              semanticsLabel: '今日阅读目标',
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: progress),
+              duration: AppMotion.reduced(context)
+                  ? Duration.zero
+                  : AppMotion.theme,
+              curve: AppMotion.settle,
+              builder: (_, value, _) => LinearProgressIndicator(
+                value: value,
+                minHeight: 6,
+                color: tokens.accent,
+                backgroundColor: tokens.cardSurfaceSubtle,
+                semanticsLabel: '今日阅读目标',
+              ),
             ),
           ),
           const SizedBox(height: 14),
@@ -716,11 +864,11 @@ class _ReadingOverview extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: _metric(context, '本月阅读', month)),
+              Expanded(child: _metric(context, '本周阅读', week)),
               const SizedBox(width: 8),
               Expanded(child: _metric(context, '累计阅读', total)),
               const SizedBox(width: 8),
-              Expanded(child: _metric(context, '活跃天数', activeDays)),
+              Expanded(child: _metric(context, '连续阅读', streak)),
             ],
           ),
         ],
@@ -736,8 +884,6 @@ class _ReadingOverview extends StatelessWidget {
       children: [
         Text(
           value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
           style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 2),

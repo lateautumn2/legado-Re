@@ -124,7 +124,17 @@ class _LibraryReadingSettingsScreenState
                 ),
                 const HairlineDivider(),
                 MinimalSettingRow(
-                  title: '继续阅读',
+                  title: '书架显示继续阅读',
+                  subtitle: '在书架顶部显示最近读过的书和进度',
+                  trailing: Switch.adaptive(
+                    value: reading.showContinueReading,
+                    onChanged: (value) =>
+                        _update(reading.copyWith(showContinueReading: value)),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  title: '启动时继续阅读',
                   subtitle: '启动应用时打开上次阅读的书籍，恢复阅读位置',
                   trailing: Switch.adaptive(
                     value: reading.resumeOnLaunch,

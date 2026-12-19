@@ -45,6 +45,7 @@ class BookshelfScreen extends StatefulWidget {
   const BookshelfScreen({
     super.key,
     required this.books,
+    this.recentRecords = const [],
     required this.userGroups,
     required this.layout,
     required this.sort,
@@ -73,6 +74,7 @@ class BookshelfScreen extends StatefulWidget {
   });
 
   final List<Book> books;
+  final List<ReadRecord> recentRecords;
   final List<BookGroup> userGroups;
   final BookshelfLayout layout;
   final BookshelfSort sort;
@@ -1107,6 +1109,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         AdaptiveShell.floatingDockReserveHeight +
         24;
     final visibleBooks = _visibleBooks;
+    final resume = _lastReadBook(visibleBooks);
     _origins.removeWhere(
       (_, origin) => origin._key.currentContext == null && !origin.hidden.value,
     );
@@ -1315,6 +1318,11 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: <Widget>[
+                if (resume != null)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                    sliver: SliverToBoxAdapter(child: _continueCard(resume)),
+                  ),
                 if (visibleBooks.isEmpty)
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPadding),
@@ -1496,6 +1504,134 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             ),
           ),
       ],
+    );
+  }
+
+  ShelfCoverOrigin? _resumeOrigin;
+
+  Book? _lastReadBook(List<Book> books) {
+    if (!widget.libraryReading.showContinueReading ||
+        _batchMode ||
+        _searchingShelf ||
+        _activeFilterId != BookGroup.secondaryAll ||
+        books.isEmpty ||
+        widget.recentRecords.isEmpty) {
+      return null;
+    }
+    // Importing an online book can also set lastReadAtEpochMs.
+    final byId = {for (final book in books) book.id: book};
+    Book? latest;
+    var last = 0;
+    for (final record in widget.recentRecords) {
+      final book = byId[record.bookId];
+      if (book != null && record.lastReadAtEpochMs > last) {
+        last = record.lastReadAtEpochMs;
+        latest = book;
+      }
+    }
+    return latest;
+  }
+
+  Widget _continueCard(Book book) {
+    // The same book can simultaneously be visible in the grid below.
+    if (_resumeOrigin?.bookId != book.id) {
+      _resumeOrigin = ShelfCoverOrigin(book.id);
+    }
+    final origin = _resumeOrigin!;
+    final tokens = context.tokens;
+    final text = Theme.of(context).textTheme;
+    final progress = book.progress.clamp(0.0, 1.0);
+    final percent = (progress * 100).round();
+    final chapter = book.currentChapterTitle.trim();
+    return FloatingCard(
+      key: const ValueKey('shelf-continue-reading'),
+      elevated: false,
+      padding: const EdgeInsets.all(14),
+      onTap: () => _openCover(book, origin),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 62,
+            height: 88,
+            child: origin.wrap(
+              MinimalBookCover(
+                title: book.title,
+                author: book.author,
+                coverUrl: book.coverUrl,
+                local: book.isLocal,
+                compact: true,
+                showMediaBadge: false,
+                mediaLabel: '',
+                borderRadius: 7,
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.bookmark_rounded,
+                      size: 15,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        '继续阅读',
+                        style: text.labelMedium?.copyWith(
+                          color: tokens.accent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 18,
+                      color: tokens.accent,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  book.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.titleMedium,
+                ),
+                if (chapter.isNotEmpty || book.author.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    chapter.isNotEmpty ? chapter : book.author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodySmall,
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 4,
+                        borderRadius: BorderRadius.circular(4),
+                        color: tokens.accent,
+                        backgroundColor: tokens.accentSoft,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text('$percent%', style: text.labelMedium),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

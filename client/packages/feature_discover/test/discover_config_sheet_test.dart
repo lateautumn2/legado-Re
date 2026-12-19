@@ -7,6 +7,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('无书源时展示添加和搜索引导，两项操作都可用', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    var sources = 0;
+    var searches = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DiscoverScreen(
+            sources: const [],
+            onOpenSources: () => sources++,
+            onOpenSearch: () => searches++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('发现更多好书'), findsOneWidget);
+    expect(find.textContaining('exploreUrl'), findsNothing);
+    for (final label in ['添加书源', '搜索书籍']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    expect((sources, searches), (1, 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     '发现页管理显示书源名与顶部图标栏（无清空与描述），并保留顶部 Tip 弹窗',
     (tester) async {

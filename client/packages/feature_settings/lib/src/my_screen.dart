@@ -36,10 +36,34 @@ class MyScreen extends StatelessWidget {
   List<_MyEntry> _buildEntries() {
     return <_MyEntry>[
       _MyEntry(
+        group: '外观与阅读',
+        title: '主题设置',
+        icon: Icons.palette_outlined,
+        onTap: onOpenThemeSettings,
+      ),
+      _MyEntry(
+        group: '外观与阅读',
+        title: '阅读设置',
+        icon: Icons.chrome_reader_mode_outlined,
+        onTap: onOpenReadingSettings,
+      ),
+      _MyEntry(
+        group: '外观与阅读',
+        title: '书签',
+        icon: Icons.bookmarks_outlined,
+        onTap: onOpenBookmarks,
+      ),
+      _MyEntry(
         group: '内容与规则',
         title: '书源管理',
         icon: Icons.hub_outlined,
         onTap: onOpenSources,
+      ),
+      _MyEntry(
+        group: '内容与规则',
+        title: '书源设置',
+        icon: Icons.settings_ethernet_rounded,
+        onTap: onOpenSourceSettings,
       ),
       _MyEntry(
         group: '内容与规则',
@@ -60,56 +84,32 @@ class MyScreen extends StatelessWidget {
         onTap: onOpenDictRules,
       ),
       _MyEntry(
-        group: '外观与 AI',
-        title: '主题设置',
-        icon: Icons.palette_outlined,
-        onTap: onOpenThemeSettings,
-      ),
-      _MyEntry(
-        group: '外观与 AI',
+        group: '智能与朗读',
         title: 'AI 设置',
         icon: Icons.auto_awesome_outlined,
         onTap: onOpenAiSettings,
       ),
       if (onOpenTtsSettings != null)
         _MyEntry(
-          group: '外观与 AI',
+          group: '智能与朗读',
           title: 'TTS 管理',
           icon: Icons.record_voice_over_outlined,
           onTap: onOpenTtsSettings!,
         ),
       _MyEntry(
-        group: '同步与存储',
+        group: '数据与存储',
         title: '备份与恢复',
         icon: Icons.cloud_sync_outlined,
         onTap: onOpenBackupRestore,
       ),
       _MyEntry(
-        group: '同步与存储',
+        group: '数据与存储',
         title: '缓存管理',
         icon: Icons.storage_outlined,
         onTap: onOpenCacheManage,
       ),
       _MyEntry(
-        group: '工具与其他',
-        title: '阅读设置',
-        icon: Icons.chrome_reader_mode_outlined,
-        onTap: onOpenReadingSettings,
-      ),
-      _MyEntry(
-        group: '工具与其他',
-        title: '书源设置',
-        icon: Icons.settings_ethernet_rounded,
-        onTap: onOpenSourceSettings,
-      ),
-      _MyEntry(
-        group: '工具与其他',
-        title: '书签',
-        icon: Icons.bookmarks_outlined,
-        onTap: onOpenBookmarks,
-      ),
-      _MyEntry(
-        group: '工具与其他',
+        group: '其他',
         title: '关于',
         icon: Icons.info_outline_rounded,
         onTap: onOpenAbout,

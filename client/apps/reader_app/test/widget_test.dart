@@ -687,7 +687,7 @@ void main() {
       expect(find.text('全书内容搜索'), findsOneWidget);
       Navigator.of(tester.element(find.text('全书内容搜索'))).pop();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('听书'));
+      await tester.tap(find.byTooltip('听书'));
       await tester.pumpAndSettle();
       expect(find.byType(FloatingTtsBar), findsOneWidget);
       await tester.tap(find.text('设置'));

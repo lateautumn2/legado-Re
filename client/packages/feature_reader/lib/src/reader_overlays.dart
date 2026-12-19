@@ -545,7 +545,6 @@ class ReaderRightEdgeDock extends StatelessWidget {
               icon: isTtsActive
                   ? Icons.headphones_rounded
                   : Icons.headphones_outlined,
-              label: '听书',
               tooltip: '听书',
               selected: isTtsActive,
               onTap: onToggleTts,
@@ -562,8 +561,7 @@ class ReaderRightEdgeDock extends StatelessWidget {
               icon: isAutoTurnActive
                   ? Icons.pause_circle_outline_rounded
                   : Icons.play_circle_outline_rounded,
-              label: isAutoTurnActive ? '${autoTurnSeconds}s' : '自动',
-              tooltip: '自动阅读',
+              tooltip: isAutoTurnActive ? '暂停自动阅读（每 $autoTurnSeconds 秒）' : '自动阅读',
               selected: isAutoTurnActive,
               onTap: onToggleAutoTurn,
             ),
@@ -579,7 +577,6 @@ class ReaderRightEdgeDock extends StatelessWidget {
               icon: isDarkTheme
                   ? Icons.light_mode_outlined
                   : Icons.dark_mode_outlined,
-              label: isDarkTheme ? '白天' : '夜间',
               tooltip: isDarkTheme ? '切换白天模式' : '切换夜间模式',
               selected: false,
               onTap: onToggleDayNight,
@@ -594,14 +591,12 @@ class ReaderRightEdgeDock extends StatelessWidget {
 class _EdgeDockButton extends StatelessWidget {
   const _EdgeDockButton({
     required this.icon,
-    required this.label,
     required this.tooltip,
     required this.selected,
     required this.onTap,
   });
 
   final IconData icon;
-  final String label;
   final String tooltip;
   final bool selected;
   final VoidCallback onTap;
@@ -612,7 +607,6 @@ class _EdgeDockButton extends StatelessWidget {
     final fg = selected ? tokens.accent : tokens.inkSecondary;
 
     return Semantics(
-      label: tooltip,
       button: true,
       selected: selected,
       child: Tooltip(
@@ -623,24 +617,8 @@ class _EdgeDockButton extends StatelessWidget {
             onTap: onTap,
             child: SizedBox(
               width: AppMetrics.tapTarget,
-              height: 46,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  Icon(icon, size: 19, color: fg),
-                  const SizedBox(height: 2),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: 9,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
+              height: AppMetrics.tapTarget,
+              child: Icon(icon, size: 22, color: fg),
             ),
           ),
         ),

@@ -5,6 +5,70 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('switch section order and open a book from all recent records', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    var heatmapFirst = true;
+    final opened = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (_, update) => ReadRecordScreen(
+              bookRecords: [
+                ReadRecord(
+                  bookId: 'b',
+                  bookTitle: '夜读',
+                  author: '',
+                  readTimeMs: 120000,
+                  lastReadAtEpochMs: now.millisecondsSinceEpoch,
+                ),
+              ],
+              chapterTitles: const {'b': '第三章'},
+              dailyRecords: [
+                for (final offset in [0, 1])
+                  ReadRecordDaily(
+                    date: DateTime.utc(
+                      now.year,
+                      now.month,
+                      now.day - offset,
+                    ).toIso8601String().substring(0, 10),
+                    readTimeMs: 60000,
+                  ),
+              ],
+              dailyGoalMinutes: 30,
+              heatmapFirst: heatmapFirst,
+              onHeatmapFirstChanged: (value) =>
+                  update(() => heatmapFirst = value),
+              onChangeDailyGoal: (_) {},
+              onClearRecords: () async {},
+              onLoadBookSessions: (_) async => const [],
+              onDeleteBookRecord: (_) async {},
+              onOpenBook: opened.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2天'), findsOneWidget);
+    await tester.tap(find.byTooltip('阅读记录菜单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('最近阅读置顶'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('第三章')).dy,
+      lessThan(tester.getTopLeft(find.text('阅读热力图')).dy),
+    );
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(find.text('全部最近阅读'), findsOneWidget);
+    await tester.tap(find.text('夜读').last);
+    await tester.pumpAndSettle();
+    expect(opened, ['b']);
+  });
+
   testWidgets(
     'recent books display covers and delete only a confirmed record',
     (tester) async {
@@ -203,18 +267,21 @@ void main() {
           matching: find.byType(LinearProgressIndicator),
         );
         expect(tester.widget<LinearProgressIndicator>(progress).value, .4);
-        final shelf = find.byKey(const ValueKey('recent-reading-carousel'));
+        final shelf = find.byKey(
+          const ValueKey('recent-reading-carousel'),
+          skipOffstage: false,
+        );
         expect(
           tester.getTopLeft(shelf).dy,
           greaterThan(tester.getBottomLeft(overview).dy),
         );
         expect(
           tester.getTopLeft(find.text('阅读热力图')).dy,
-          greaterThan(tester.getBottomLeft(shelf).dy),
+          lessThan(tester.getTopLeft(shelf).dy),
         );
-        expect(find.text('本月阅读'), findsOneWidget);
+        expect(find.text('本周阅读'), findsOneWidget);
         expect(find.text('累计阅读'), findsOneWidget);
-        expect(find.text('活跃天数'), findsOneWidget);
+        expect(find.text('连续阅读'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
