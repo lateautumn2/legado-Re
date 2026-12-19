@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:feature_bookshelf/feature_bookshelf.dart' show ShelfCoverOrigin;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,12 +16,14 @@ class BookReaderPage extends Page<void> {
     super.arguments,
     super.restorationId,
     required this.book,
+    this.origin,
     required this.child,
   });
 
-  static const openDuration = Duration(milliseconds: 680);
-  static const closeDuration = Duration(milliseconds: 520);
+  static const openDuration = Duration(milliseconds: 460);
+  static const closeDuration = Duration(milliseconds: 360);
 
+  final ShelfCoverOrigin? origin;
   final Book book;
   final Widget child;
 
@@ -61,13 +64,49 @@ class _BookReaderRoute extends PageRoute<void> {
 
   @override
   TickerFuture didPush() {
-    _warmCoverImage();
+    _source = _page.origin;
+    _anchor = _source?.bounds;
+    _art = _source?.cover;
+    if (_anchor != null && _art != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed) _source!.hidden.value = true;
+      });
+    } else {
+      _source = null;
+      _warmCoverImage();
+    }
+    animation!.addStatusListener(_trackReturn);
     return super.didPush();
   }
+
+  // Let the underlying route lay out once before reading its new position.
+  // Never move the anchor in the middle of a drag or its cancellation.
+  void _trackReturn(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) {
+      _source?.hidden.value = false;
+    }
+    if (status != AnimationStatus.reverse || _source == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposed || animation!.status != AnimationStatus.reverse) return;
+      _anchor = _source!.bounds;
+      _art = _source!.cover;
+    });
+  }
+
+  ShelfCoverOrigin? _source;
+  Rect? _anchor;
+  Widget? _art;
 
   @override
   void dispose() {
     _disposed = true;
+    animation?.removeStatusListener(_trackReturn);
+    final source = _source;
+    if (source != null && source.hidden.value) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => source.hidden.value = false,
+      );
+    }
     final stream = _coverImageStream;
     final listener = _coverImageListener;
     if (stream != null && listener != null) {
@@ -162,7 +201,7 @@ class _BookReaderRoute extends PageRoute<void> {
     final scrimColor = theme.colorScheme.scrim;
     final cover = _page.book;
     final cachedChild = RepaintBoundary(child: child);
-    final coverWidget = SizedBox(
+    final fallbackCover = SizedBox(
       width: _BookSurface.coverRefWidth,
       height: _BookSurface.coverRefHeight,
       child: RepaintBoundary(
@@ -214,7 +253,16 @@ class _BookReaderRoute extends PageRoute<void> {
               scrimColor: scrimColor,
               frame: frame,
               interactive: settled || reduced,
-              coverWidget: coverWidget,
+              anchor: _anchor,
+              coverWidget: DefaultTextStyle(
+                style: theme.textTheme.bodyMedium!,
+                child: _anchor == null || _art == null
+                    ? fallbackCover
+                    : SizedBox.fromSize(
+                        size: _anchor!.size,
+                        child: RepaintBoundary(child: _art!),
+                      ),
+              ),
               shadowWidget: shadowWidget,
               child: content!,
             );
@@ -283,6 +331,7 @@ class _BookSurface extends StatelessWidget {
     required this.scrimColor,
     required this.frame,
     required this.interactive,
+    required this.anchor,
     required this.coverWidget,
     required this.shadowWidget,
     required this.child,
@@ -300,6 +349,7 @@ class _BookSurface extends StatelessWidget {
   final Color scrimColor;
   final _BookFrame frame;
   final bool interactive;
+  final Rect? anchor;
   final Widget coverWidget;
   final Widget shadowWidget;
   final Widget child;
@@ -308,15 +358,19 @@ class _BookSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final smallHeight = math.min(size.height * .41, size.width * .62);
     final smallWidth = smallHeight * coverAspect;
-    final width = smallWidth + (size.width - smallWidth) * frame.size;
-    final height = smallHeight + (size.height - smallHeight) * frame.size;
-    final coverHeight = math.min(height, width / coverAspect);
-    final coverWidth = coverHeight * coverAspect;
-    final book = Rect.fromCenter(
-      center: size.center(Offset.zero),
-      width: width,
-      height: height,
-    );
+    final start =
+        anchor ??
+        Rect.fromCenter(
+          center: size.center(Offset.zero),
+          width: smallWidth,
+          height: smallHeight,
+        );
+    final book = Rect.lerp(start, Offset.zero & size, frame.size)!;
+    final width = book.width;
+    final height = book.height;
+    final aspect = start.width / start.height;
+    final coverHeight = math.min(height, width / aspect);
+    final coverWidth = coverHeight * aspect;
     final coverRect = Rect.fromLTWH(
       book.left,
       book.center.dy - coverHeight / 2,
@@ -324,10 +378,17 @@ class _BookSurface extends StatelessWidget {
       coverHeight,
     );
     final radius = Radius.circular(10 * (1 - frame.size));
+    final initialScale = size.isEmpty
+        ? 1.0
+        : math.max(start.width / size.width, start.height / size.height);
+    final pivot = initialScale >= 1
+        ? Offset.zero
+        : (start.center - size.center(Offset.zero)) / (1 - initialScale);
     final scale = size.width > 0 && size.height > 0
         ? math.max(width / size.width, height / size.height)
         : 1.0;
-    final shadowOpacity = (frame.coverOpacity * frame.appearance).clamp(0.0, 1.0);
+    final appearance = anchor == null ? frame.appearance : 1.0;
+    final shadowOpacity = (frame.coverOpacity * appearance).clamp(0.0, 1.0);
     final padX = book.width * (shadowPad / shadowRefWidth);
     final padY = book.height * (shadowPad / shadowRefHeight);
     final shadowRect = Rect.fromLTRB(
@@ -364,12 +425,13 @@ class _BookSurface extends StatelessWidget {
                   child: ExcludeSemantics(
                     excluding: !interactive,
                     child: Opacity(
-                      opacity: frame.appearance,
+                      opacity: appearance,
                       child: ClipRRect(
                         clipper: interactive ? null : _BookClip(book, radius),
                         clipBehavior: interactive ? Clip.none : Clip.hardEdge,
                         child: Transform.scale(
                           key: const ValueKey('reader-book-paper'),
+                          origin: pivot,
                           scale: scale,
                           child: child,
                         ),

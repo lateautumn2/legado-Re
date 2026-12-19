@@ -5,6 +5,42 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Geometry and the original fixed-layout cover for one shelf transition.
+class ShelfCoverOrigin {
+  ShelfCoverOrigin(this.bookId);
+  final String bookId;
+  final _key = GlobalKey();
+  final hidden = ValueNotifier(false);
+
+  Widget wrap(Widget cover) => ValueListenableBuilder<bool>(
+    valueListenable: hidden,
+    child: cover,
+    builder: (_, hide, child) =>
+        Opacity(key: _key, opacity: hide ? 0 : 1, child: child),
+  );
+
+  Widget? get cover => (_key.currentWidget as Opacity?)?.child;
+
+  Rect? get bounds {
+    final context = _key.currentContext;
+    if (context == null || !context.mounted) return null;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize || box.size.isEmpty) {
+      return null;
+    }
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+    if (viewport is RenderBox &&
+        viewport.hasSize &&
+        !(viewport.localToGlobal(Offset.zero) & viewport.size).contains(
+          rect.center,
+        )) {
+      return null;
+    }
+    return rect.isFinite ? rect : null;
+  }
+}
+
 class BookshelfScreen extends StatefulWidget {
   const BookshelfScreen({
     super.key,
@@ -15,6 +51,7 @@ class BookshelfScreen extends StatefulWidget {
     this.gridColumns = 3,
     this.libraryReading = const LibraryReadingSettings(),
     required this.onOpenBook,
+    this.onOpenFromCover,
     required this.onOpenBookInfo,
     required this.onToggleLayout,
     required this.onChangeSort,
@@ -42,6 +79,7 @@ class BookshelfScreen extends StatefulWidget {
   final int gridColumns;
   final LibraryReadingSettings libraryReading;
   final ValueChanged<Book> onOpenBook;
+  final void Function(Book, ShelfCoverOrigin)? onOpenFromCover;
   final ValueChanged<Book> onOpenBookInfo;
   final VoidCallback onToggleLayout;
   final ValueChanged<BookshelfSort> onChangeSort;
@@ -1069,13 +1107,19 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         AdaptiveShell.floatingDockReserveHeight +
         24;
     final visibleBooks = _visibleBooks;
+    _origins.removeWhere(
+      (_, origin) => origin._key.currentContext == null && !origin.hidden.value,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 8,
             children: <Widget>[
               Text(
                 '书架',
@@ -1084,9 +1128,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     .headlineMedium
                     ?.copyWith(fontWeight: FontWeight.w700),
               ),
-              const Spacer(),
               Container(
-                height: 40,
+                height: AppMetrics.tapTarget + 2,
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 decoration: BoxDecoration(
                   color: tokens.cardSurface,
@@ -1112,23 +1155,23 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       onTap: () => unawaited(_openGroupPopover()),
                       borderRadius: BorderRadius.circular(999),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 88),
-                              child: Text(
-                                _activeFilterLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: tokens.inkPrimary,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
+                            Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 88),
+                                child: Text(
+                                  _activeFilterLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: tokens.inkPrimary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1149,8 +1192,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       child: AppPressInkWell(
                         onTap: widget.onToggleLayout,
                         borderRadius: BorderRadius.circular(999),
-                        child: Padding(
-                          padding: const EdgeInsets.all(7),
+                        child: SizedBox.square(
+                          dimension: AppMetrics.tapTarget,
                           child: Icon(
                             widget.layout == BookshelfLayout.grid
                                 ? Icons.view_list_rounded
@@ -1174,8 +1217,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                           });
                         },
                         borderRadius: BorderRadius.circular(999),
-                        child: Padding(
-                          padding: const EdgeInsets.all(7),
+                        child: SizedBox.square(
+                          dimension: AppMetrics.tapTarget,
                           child: Icon(
                             _searchingShelf
                                 ? Icons.search_off_rounded
@@ -1194,8 +1237,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         key: _moreButtonKey,
                         onTap: () => unawaited(_openBookshelfMoreMenu()),
                         borderRadius: BorderRadius.circular(999),
-                        child: Padding(
-                          padding: const EdgeInsets.all(7),
+                        child: SizedBox.square(
+                          dimension: AppMetrics.tapTarget,
                           child: Icon(
                             Icons.more_vert_rounded,
                             size: 19,
@@ -1456,7 +1499,19 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     );
   }
 
+  final _origins = <String, ShelfCoverOrigin>{};
+
+  ShelfCoverOrigin _origin(Book book) =>
+      _origins.putIfAbsent(book.id, () => ShelfCoverOrigin(book.id));
+
+  void _openCover(Book book, ShelfCoverOrigin origin) {
+    final open = widget.onOpenFromCover;
+    if (open == null) return widget.onOpenBook(book);
+    open(book, origin);
+  }
+
   Widget _buildGridCard(Book book) {
+    final origin = _origin(book);
     final tokens = context.tokens;
     final selected = _batchMode && _selectedBookIds.contains(book.id);
     final unreadCount = (book.totalChapters - 1 - book.currentChapterIndex)
@@ -1467,16 +1522,16 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
 
     return FloatingCard(
       padding: EdgeInsets.zero,
-      borderRadius: 12,
+      borderRadius: AppMetrics.compactRadius,
       onTap: () => _batchMode
           ? _toggleSelectBook(book.id)
-          : widget.onOpenBook(book),
+          : _openCover(book, origin),
       onLongPress: () => _showBookActions(book),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Expanded(
-            child: Stack(
+            child: origin.wrap(Stack(
               fit: StackFit.expand,
               children: <Widget>[
                 MinimalBookCover(
@@ -1549,7 +1604,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     ),
                   ),
               ],
-            ),
+            )),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -1571,6 +1626,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   }
 
   Widget _buildListCard(Book book) {
+    final origin = _origin(book);
     final tokens = context.tokens;
     final unreadCount = (book.totalChapters - 1 - book.currentChapterIndex)
         .clamp(0, 9999);
@@ -1582,7 +1638,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
       padding: const EdgeInsets.all(10),
       onTap: () => _batchMode
           ? _toggleSelectBook(book.id)
-          : widget.onOpenBook(book),
+          : _openCover(book, origin),
       onLongPress: () => _showBookActions(book),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1604,7 +1660,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             height: 92,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Stack(
+              child: origin.wrap(Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
                   MinimalBookCover(
@@ -1640,7 +1696,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     ),
                   ),
                 ],
-              ),
+              )),
             ),
           ),
           const SizedBox(width: 12),

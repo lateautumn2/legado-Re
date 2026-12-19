@@ -4,14 +4,17 @@ import 'package:material_ui/material_ui.dart';
 /// same widget tree, even when the OS requests instant transitions.
 abstract final class AppMotion {
   static const Curve settle = Cubic(.18, .88, .24, 1);
-  static const Duration tab = Duration(milliseconds: 245);
+  static const Duration tab = Duration(milliseconds: 210);
   static const Duration theme = Duration(milliseconds: 300);
+  static const readerTop = Duration(milliseconds: 180);
+  static const readerBottom = Duration(milliseconds: 200);
+  static const readerScrim = Duration(milliseconds: 150);
   static const Duration menu = Duration(milliseconds: 195);
   static const Duration pressIn = Duration(milliseconds: 75);
-  static const Duration pressOut = Duration(milliseconds: 165);
+  static const Duration pressOut = Duration(milliseconds: 150);
   static const Duration dialog = Duration(milliseconds: 215);
   static const AnimationStyle sheet = AnimationStyle(
-    duration: Duration(milliseconds: 300),
+    duration: Duration(milliseconds: 270),
     reverseDuration: Duration(milliseconds: 210),
   );
 
@@ -40,10 +43,10 @@ class _AndroidPageTransitions extends PredictiveBackPageTransitionsBuilder {
   static const Curve _routeCurve = Cubic(.22, .86, .30, 1);
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 440);
+  Duration get transitionDuration => const Duration(milliseconds: 320);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 340);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
 
   @override
   Widget buildTransitions<T>(
@@ -95,10 +98,10 @@ class _LiftPageTransitions extends PageTransitionsBuilder {
   static const Curve _liftCurve = Cubic(.22, .86, .30, 1);
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 360);
+  Duration get transitionDuration => const Duration(milliseconds: 240);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 280);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 200);
 
   @override
   Widget buildTransitions<T>(
@@ -205,7 +208,7 @@ class _AppPressInkWellState extends State<AppPressInkWell> {
         }
       },
       child: AnimatedScale(
-        scale: _pressed && _enabled && !reduced ? .965 : 1,
+        scale: _pressed && _enabled && !reduced ? .97 : 1,
         duration: reduced
             ? Duration.zero
             : (_pressed ? AppMotion.pressIn : AppMotion.pressOut),

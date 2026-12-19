@@ -224,6 +224,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   int _dragDirection = 0; // +1 next, -1 prev
   double _dragDeltaX = 0.0;
   double _dragProgress = 0.0;
+  double _edgeOffset = 0;
   double _touchYRatio = 0.72;
   Offset? _pageDragOrigin;
   SimulationCurlCorner? _dragCorner;
@@ -393,6 +394,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         widget.settings.showPageDividers != oldWidget.settings.showPageDividers;
     if (dragInvalidated && (_isDraggingTurn || _dragSettling)) {
       _dragController.stop();
+      _edgeOffset = 0;
       _isDraggingTurn = false;
       _dragSettling = false;
       _dragDirection = 0;
@@ -423,7 +425,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         _outgoingSnapshot = null;
         return;
       }
-      final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      final reduceMotion = AppMotion.reduced(context);
       final mode = widget.settings.pageTurnMode;
       if (!isScrollMode && mode != PageTurnMode.none && !reduceMotion) {
         _turnController.reset();
@@ -988,7 +990,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         widget.isLoadingChapter ||
         _isDraggingHandle ||
         _activeSelection != null ||
-        _turnController.isAnimating ||
+        _waitingCrossChapterPlaceholder ||
         _dragSettling) {
       return;
     }
@@ -996,6 +998,8 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     if (mode == PageTurnMode.scroll || mode == PageTurnMode.none) {
       return;
     }
+    // A tap has already committed its page. A new drag can take over its paint.
+    if (_turnController.isAnimating) _turnController.value = 1;
     _isDraggingTurn = true;
     _dragDirection = 0;
     _dragDeltaX = 0.0;
@@ -1018,29 +1022,23 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       widget.chapterIndex,
     );
     final clampedIndex = widget.currentPageIndex.clamp(0, safePages.length - 1);
-    final step =
-        TextPaginator.isTwoColumnLayout(_contentWidth, widget.settings) ? 2 : 1;
+    final step = TextPaginator.isTwoColumnLayout(_contentWidth, widget.settings)
+        ? 2
+        : 1;
 
-    if (_dragDirection == 0 && _dragDeltaX.abs() > 4.0) {
-      if (_dragDeltaX < 0) {
-        final canGoNext =
-            clampedIndex + step < safePages.length || widget.hasNextPage;
-        if (!canGoNext) {
-          _isDraggingTurn = false;
-          return;
-        }
-        _dragDirection = 1;
-      } else {
-        final canGoPrev = clampedIndex > 0 || widget.hasPreviousPage;
-        if (!canGoPrev) {
-          _isDraggingTurn = false;
-          return;
-        }
-        _dragDirection = -1;
-      }
-    }
     if (_dragDirection == 0) {
-      return;
+      final atEdge = _dragDeltaX < 0
+          ? clampedIndex + step >= safePages.length && !widget.hasNextPage
+          : clampedIndex == 0 && !widget.hasPreviousPage;
+      if (atEdge && !AppMotion.reduced(context)) {
+        setState(
+          () => _edgeOffset = 12 * _dragDeltaX / (80 + _dragDeltaX.abs()),
+        );
+        return;
+      }
+      if (_edgeOffset != 0) setState(() => _edgeOffset = 0);
+      if (atEdge || _dragDeltaX.abs() <= 4) return;
+      _dragDirection = _dragDeltaX < 0 ? 1 : -1;
     }
 
     final origin = _pageDragOrigin;
@@ -1081,6 +1079,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       return;
     }
     if (_dragDirection == 0) {
+      if (_edgeOffset != 0) setState(() => _edgeOffset = 0);
       _isDraggingTurn = false;
       return;
     }
@@ -1094,7 +1093,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
             ? _dragProgress >= 0.04 &&
                 _dragProgress + momentum.clamp(-0.15, 0.15) >= 0.25
             : _dragProgress >= 0.25 || forwardSpeed > 220.0);
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduceMotion = AppMotion.reduced(context);
     final direction = _dragDirection;
     final safePages = _safePages(
       widget.pages,
@@ -1117,7 +1116,8 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                 milliseconds:
                     (140 + (1.0 - _dragProgress) * 145 - speedBonus).round(),
               )
-            : const Duration(milliseconds: 240);
+            : Duration(milliseconds: (90 + (1 - _dragProgress) * 150 - speedBonus)
+                .clamp(75, 240).round());
         try {
           _dragController.value = _dragProgress;
           await _dragController.animateTo(
@@ -1176,7 +1176,8 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
             ? Duration(
                 milliseconds: (115 + 180 * _dragProgress).clamp(115, 230).round(),
               )
-            : const Duration(milliseconds: 220);
+            : Duration(milliseconds: (95 + 150 * _dragProgress +
+                forwardSpeed.clamp(-1200, 0) / 32).clamp(75, 220).round());
         try {
           // The controller is idle during the drag; seed it before rebounding.
           _dragController.value = _dragProgress;
@@ -1303,14 +1304,14 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                     GestureRecognizerFactoryWithHandlers<_CancelablePageDrag>(
                   _CancelablePageDrag.new,
                   (instance) {
-                    instance.dragStartBehavior =
-                        widget.settings.pageTurnMode == PageTurnMode.simulation
-                            ? DragStartBehavior.down
-                            : DragStartBehavior.start;
+                    instance.dragStartBehavior = DragStartBehavior.down;
                     instance.onDown = (details) {
-                      if (!_isDraggingTurn && !_dragSettling) {
-                        _pageDragOrigin = details.globalPosition;
+                      // Finish the already decided turn (or rebound) once.
+                      // A canceled ticker would discard the pending page commit.
+                      if (_dragSettling && _dragController.isAnimating) {
+                        _dragController.stop(canceled: false);
                       }
+                      _pageDragOrigin = details.globalPosition;
                     };
                     instance.onStart = _handleHorizontalDragStart;
                     instance.onUpdate = _handleHorizontalDragUpdate;
@@ -1324,14 +1325,23 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
             child: Stack(
               key: _canvasStackKey,
               children: <Widget>[
-                SafeArea(
-                  child: _buildReadingSurface(
-                    tokens,
-                    currentSnapshot,
-                    safePages,
-                    clampedIndex,
-                    isScrollMode,
-                    resolvedHighlights,
+                TweenAnimationBuilder<double>(
+                  tween: Tween(end: _edgeOffset),
+                  duration: _edgeOffset != 0 || AppMotion.reduced(context)
+                      ? Duration.zero
+                      : AppMotion.pressOut,
+                  curve: AppMotion.settle,
+                  builder: (_, dx, child) =>
+                      Transform.translate(offset: Offset(dx, 0), child: child),
+                  child: SafeArea(
+                    child: _buildReadingSurface(
+                      tokens,
+                      currentSnapshot,
+                      safePages,
+                      clampedIndex,
+                      isScrollMode,
+                      resolvedHighlights,
+                    ),
                   ),
                 ),
                 if (widget.isLoadingChapter)
@@ -1695,7 +1705,7 @@ class _MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     final mode = widget.settings.pageTurnMode;
 
     // Case 1: Interactive drag (or settling cross-chapter placeholder)
-    if (_isDraggingTurn || _dragSettling || _waitingCrossChapterPlaceholder) {
+    if ((_isDraggingTurn && _dragDirection != 0) || _dragSettling || _waitingCrossChapterPlaceholder) {
       final dir = _dragDirection >= 0 ? 1 : -1;
       final step = useTwoColumns ? 2 : 1;
       final targetIndex = dir < 0 && clampedIndex > 0

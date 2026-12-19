@@ -52,12 +52,12 @@ class ReaderHeadOverlay extends StatelessWidget {
                       tooltip: '返回',
                       onPressed: onBack,
                       constraints: const BoxConstraints(
-                        minWidth: 40,
-                        minHeight: 40,
+                        minWidth: AppMetrics.tapTarget,
+                        minHeight: AppMetrics.tapTarget,
                       ),
                       padding: EdgeInsets.zero,
                       icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                      visualDensity: VisualDensity.compact,
+                      visualDensity: VisualDensity.standard,
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -155,7 +155,7 @@ class _HeadIconButton extends StatelessWidget {
           onTap: onTap,
           radius: 20,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+            constraints: const BoxConstraints(minWidth: AppMetrics.tapTarget, minHeight: AppMetrics.tapTarget),
             child: SizedBox(
               width: 38,
               height: 38,
@@ -329,7 +329,7 @@ class _ReaderBottomDockState extends State<ReaderBottomDock> {
                               Icons.chevron_left_rounded,
                               size: 20,
                             ),
-                            visualDensity: VisualDensity.compact,
+                            visualDensity: VisualDensity.standard,
                           ),
                           Expanded(
                             child: SliderTheme(
@@ -376,7 +376,7 @@ class _ReaderBottomDockState extends State<ReaderBottomDock> {
                               Icons.chevron_right_rounded,
                               size: 20,
                             ),
-                            visualDensity: VisualDensity.compact,
+                            visualDensity: VisualDensity.standard,
                           ),
                         ],
                       ),
@@ -622,7 +622,7 @@ class _EdgeDockButton extends StatelessWidget {
           child: AppPressInkWell(
             onTap: onTap,
             child: SizedBox(
-              width: 44,
+              width: AppMetrics.tapTarget,
               height: 46,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,

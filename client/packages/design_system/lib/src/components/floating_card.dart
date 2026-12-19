@@ -7,7 +7,7 @@ class FloatingCard extends StatelessWidget {
   const FloatingCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(16),
+    this.padding = const EdgeInsets.all(AppMetrics.cardInset),
     this.margin,
     this.borderRadius,
     this.backgroundColor,

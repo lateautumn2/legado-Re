@@ -4,6 +4,19 @@ import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/tokens/reader_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Shared dimensions for app chrome. Reader text follows the book settings.
+abstract final class AppMetrics {
+  static const pageTitle = 28.0;
+  static const sectionTitle = 22.0;
+  static const groupTitle = 16.0;
+  static const body = 15.0;
+  static const caption = 12.0;
+  static const cardInset = 16.0;
+  static const compactRadius = 12.0;
+  static const cardRadius = 18.0;
+  static const tapTarget = 44.0;
+}
+
 @immutable
 class AppTokens extends ThemeExtension<AppTokens> {
   const AppTokens({
@@ -20,9 +33,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.accentSoft,
     required this.shadowColor,
     this.hairlineWidth = 0.75,
-    this.radiusCard = 18.0,
+    this.radiusCard = AppMetrics.cardRadius,
     this.radiusDock = 26.0,
-    this.radiusPill = 12.0,
+    this.radiusPill = AppMetrics.compactRadius,
     this.highlightPalette = ReaderHighlightPalette.paperLight,
     this.pageCurl = ReaderPageCurlTokens.paperLight,
   });
@@ -76,7 +89,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
       canvasBg: const Color(0xFFF5F8FC),
       cardSurface: const Color(0xFFFFFFFF),
       cardSurfaceSubtle: const Color(0xFFEBF1F8),
-      hairlineBorder: const Color(0xFFD7E0EC),
+      hairlineBorder: const Color(0xFFDFE6F0),
       inkPrimary: const Color(0xFF141E30),
       inkSecondary: const Color(0xFF425068),
       inkMuted: const Color(0xFF506179),
@@ -94,7 +107,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
       canvasBg: const Color(0xFFEFE8DC),
       cardSurface: const Color(0xFFFAF6EE),
       cardSurfaceSubtle: const Color(0xFFF4EDE0),
-      hairlineBorder: const Color(0xFFDCD0BE),
+      hairlineBorder: const Color(0xFFE2D8C9),
       inkPrimary: const Color(0xFF241E17),
       inkSecondary: const Color(0xFF5D5245),
       inkMuted: const Color(0xFF706252),

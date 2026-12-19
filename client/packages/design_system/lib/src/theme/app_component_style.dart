@@ -85,7 +85,7 @@ class AppComponentStyle {
   };
   double get pageGutter => sheetInset;
   double get cardGap => switch (style) {
-    AppStyle.aurora => 18,
+    AppStyle.aurora => 16,
     AppStyle.liquidGlass => 14,
     _ => 12,
   };

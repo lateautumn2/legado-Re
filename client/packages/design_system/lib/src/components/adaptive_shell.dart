@@ -12,11 +12,13 @@ import 'package:material_ui/material_ui.dart';
 class AdaptiveNavItem {
   const AdaptiveNavItem({
     required this.label,
+    this.shortLabel,
     required this.icon,
     required this.selectedIcon,
   });
 
   final String label;
+  final String? shortLabel;
   final IconData icon;
   final IconData selectedIcon;
 }
@@ -384,10 +386,7 @@ class _NavigationLaneState extends State<_NavigationLane>
             final color = Color.lerp(tokens.inkMuted, activeColor, focus)!;
             final itemScale = _reduceMotion
                 ? 1.0
-                : 1.0 +
-                      (_isDragging
-                          ? 0.05 * focus
-                          : 0.03 * flight * focus);
+                : 1.0 + (_isDragging ? 0.05 * focus : 0.03 * flight * focus);
             final button = Semantics(
               selected: selected,
               button: true,
@@ -408,23 +407,39 @@ class _NavigationLaneState extends State<_NavigationLane>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          focus >= 0.5 ? item.selectedIcon : item.icon,
-                          size: 20,
-                          color: color,
+                        Transform.scale(
+                          scale: _reduceMotion ? 1 : 1 + .06 * focus,
+                          child: Icon(
+                            focus >= 0.5 ? item.selectedIcon : item.icon,
+                            size: 20,
+                            color: color,
+                          ),
                         ),
                         SizedBox(height: vertical ? 6 : 5),
-                        Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: color,
-                            fontSize: 11,
-                            fontWeight: focus >= 0.5
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                          ),
+                        LayoutBuilder(
+                          builder: (context, slot) {
+                            final size = MediaQuery.textScalerOf(
+                              context,
+                            ).scale(AppMetrics.caption);
+                            final compact =
+                                !vertical &&
+                                size * item.label.runes.length > slot.maxWidth;
+                            return Text(
+                              compact
+                                  ? item.shortLabel ?? item.label
+                                  : item.label,
+                              semanticsLabel: item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: color,
+                                fontSize: AppMetrics.caption,
+                                fontWeight: focus >= 0.5
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),

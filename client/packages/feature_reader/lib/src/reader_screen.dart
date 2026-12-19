@@ -1848,6 +1848,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final totalPages = _pages.isEmpty ? 1 : _pages.length;
     final bottomSafeInset = MediaQuery.paddingOf(context).bottom;
     final isDarkTheme = _isDarkTheme;
+    final reduced = AppMotion.reduced(context);
+    final menuVisible = _showOverlay && !_isScreenLocked;
 
     final prevChapterTitle = _chapterIndex > 0 && _chapterIndex - 1 < widget.chapters.length
         ? _applyDisplayTransform(widget.chapters[_chapterIndex - 1].title)
@@ -2005,128 +2007,37 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   onPurify: () => _handleSelectionPurify(_activeSelection!),
                   onNote: () => _handleSelectionNote(_activeSelection!),
                 ),
-              if (_showTtsBar && widget.ttsOverlayBuilder != null)
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  left: 16,
-                  right: 16,
-                  bottom: (_showOverlay ? 148.0 : 20.0) + bottomSafeInset,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 480),
-                      child: widget.ttsOverlayBuilder!(
-                        context,
-                        () {
-                          setState(() {
-                            _showTtsBar = false;
-                            _ttsPlaying = false;
-                            _ttsInitialStartText = null;
-                            _ttsInitialCharOffset = null;
-                          });
-                          _syncPlatformCapabilities();
-                        },
-                        _displayChapterTitle,
-                        _displayChapterContent,
-                        _chapterIndex + 1 < widget.chapters.length
-                            ? () => unawaited(
-                                  _loadChapter(
-                                    _chapterIndex + 1,
-                                    initialPageIndex: 0,
-                                    explicitDirection: 1,
-                                  ),
-                                )
-                            : null,
-                        _ttsInitialStartText,
-                        _ttsInitialCharOffset,
-                        (playing) {
-                          if (_ttsPlaying != playing && mounted) {
-                            setState(() => _ttsPlaying = playing);
-                            _syncPlatformCapabilities();
-                          }
-                        },
-                      ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedContainer(
+                    duration: reduced
+                        ? Duration.zero
+                        : AppMotion.readerScrim,
+                    color: Colors.black.withValues(
+                      alpha: menuVisible ? (isDarkTheme ? .12 : .055) : 0,
                     ),
                   ),
                 ),
+              ),
               Positioned(
                 top: 0,
                 left: 0,
                 right: 0,
-                child: AnimatedSwitcher(
-                  duration: AppMotion.reduced(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 210),
-                  switchInCurve: AppMotion.settle,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, -0.22),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: (_showOverlay || _loadError != null) && !_isScreenLocked
+                child: _ReaderMenuMotion(
+                  duration: AppMotion.readerTop,
+                  offset: const Offset(0, -12),
+                  child:
+                      (_showOverlay || _loadError != null) &&
+                          !_isScreenLocked
                       ? ReaderHeadOverlay(
                           book: widget.book,
                           chapterTitle: _displayChapterTitle,
                           isRefreshing: _refreshingChapter,
                           onBack: () => Navigator.of(context).maybePop(),
                           onTapChangeSource: _handleChangeSourceTap,
-                          onTapRefresh: () => unawaited(_refreshCurrentChapter()),
+                          onTapRefresh: () =>
+                              unawaited(_refreshCurrentChapter()),
                           onTapMore: _openMoreSheet,
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ),
-              AnimatedPositioned(
-                duration: AppMotion.reduced(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                curve: AppMotion.settle,
-                right: 0,
-                bottom: (_showTtsBar ? 226.0 : 162.0) + bottomSafeInset,
-                child: AnimatedSwitcher(
-                  duration: AppMotion.reduced(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 210),
-                  switchInCurve: AppMotion.settle,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0.28, 0),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  child: _showOverlay && !_isScreenLocked
-                      ? ReaderRightEdgeDock(
-                          isTtsActive: _showTtsBar,
-                          isAutoTurnActive: _isAutoTurnActive,
-                          autoTurnSeconds: _autoTurnSeconds,
-                          isDarkTheme: isDarkTheme,
-                          onToggleTts: () {
-                            setState(() {
-                              _showTtsBar = !_showTtsBar;
-                              if (!_showTtsBar) {
-                                _ttsPlaying = false;
-                                _ttsInitialStartText = null;
-                                _ttsInitialCharOffset = null;
-                              } else {
-                                _ttsInitialStartText = null;
-                                _ttsInitialCharOffset = null;
-                              }
-                            });
-                            _syncPlatformCapabilities();
-                          },
-                          onToggleAutoTurn: _toggleAutoTurnFromDock,
-                          onToggleDayNight: _toggleDayNightTheme,
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -2135,108 +2046,203 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: AnimatedSwitcher(
-                  duration: AppMotion.reduced(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 210),
-                  switchInCurve: AppMotion.settle,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.22),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: _ReaderMenuMotion(
+                        duration: AppMotion.readerBottom,
+                        offset: const Offset(12, 0),
+                        delay: .15,
+                        child: menuVisible
+                            ? ReaderRightEdgeDock(
+                                isTtsActive: _showTtsBar,
+                                isAutoTurnActive: _isAutoTurnActive,
+                                autoTurnSeconds: _autoTurnSeconds,
+                                isDarkTheme: isDarkTheme,
+                                onToggleTts: () {
+                                  setState(() {
+                                    _showTtsBar = !_showTtsBar;
+                                    if (!_showTtsBar) {
+                                      _ttsPlaying = false;
+                                      _ttsInitialStartText = null;
+                                      _ttsInitialCharOffset = null;
+                                    } else {
+                                      _ttsInitialStartText = null;
+                                      _ttsInitialCharOffset = null;
+                                    }
+                                  });
+                                  _syncPlatformCapabilities();
+                                },
+                                onToggleAutoTurn: _toggleAutoTurnFromDock,
+                                onToggleDayNight: _toggleDayNightTheme,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                     ),
-                  ),
-                  child: _showOverlay && !_isScreenLocked
-                      ? ReaderBottomDock(
-                          chapterIndex: _chapterIndex,
-                          totalChapters: totalChapters,
-                          chapterTitleForIndex: (idx) {
-                            if (idx < 0 || idx >= widget.chapters.length) {
-                              return '';
-                            }
-                            return _applyDisplayTransform(
-                              widget.chapters[idx].title,
-                            );
-                          },
-                          pageIndex: _pageIndex,
-                          totalPages: totalPages,
-                          progress: _computedProgress,
-                          sliderMode: widget.readerSettings.menuSliderMode,
-                          onPreviousChapter: _chapterIndex > 0
-                              ? () => unawaited(
-                                    _loadChapter(
-                                      _chapterIndex - 1,
-                                      initialPageIndex: 0,
-                                      explicitDirection: -1,
-                                    ),
-                                  )
-                              : null,
-                          onNextChapter: _chapterIndex + 1 < totalChapters
-                              ? () => unawaited(
-                                    _loadChapter(
-                                      _chapterIndex + 1,
-                                      initialPageIndex: 0,
-                                      explicitDirection: 1,
-                                    ),
-                                  )
-                              : null,
-                          onJumpToChapter: (idx) {
-                            if (idx == _chapterIndex) {
-                              if (_pageIndex != 0) {
+                    AnimatedSize(
+                      alignment: Alignment.bottomCenter,
+                      duration: reduced
+                          ? Duration.zero
+                          : AppMotion.readerBottom,
+                      curve: AppMotion.settle,
+                      child:
+                          !_showTtsBar || widget.ttsOverlayBuilder == null
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                16,
+                                0,
+                                16,
+                                menuVisible ? 8 : 20 + bottomSafeInset,
+                              ),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 480,
+                                  ),
+                                  child: widget.ttsOverlayBuilder!(
+                                    context,
+                                    () {
+                                      setState(() {
+                                        _showTtsBar = false;
+                                        _ttsPlaying = false;
+                                        _ttsInitialStartText = null;
+                                        _ttsInitialCharOffset = null;
+                                      });
+                                      _syncPlatformCapabilities();
+                                    },
+                                    _displayChapterTitle,
+                                    _displayChapterContent,
+                                    _chapterIndex + 1 <
+                                            widget.chapters.length
+                                        ? () => unawaited(
+                                            _loadChapter(
+                                              _chapterIndex + 1,
+                                              initialPageIndex: 0,
+                                              explicitDirection: 1,
+                                            ),
+                                          )
+                                        : null,
+                                    _ttsInitialStartText,
+                                    _ttsInitialCharOffset,
+                                    (playing) {
+                                      if (_ttsPlaying != playing &&
+                                          mounted) {
+                                        setState(
+                                          () => _ttsPlaying = playing,
+                                        );
+                                        _syncPlatformCapabilities();
+                                      }
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                    _ReaderMenuMotion(
+                      liftSibling: _showTtsBar,
+                      duration: AppMotion.readerBottom,
+                      offset: const Offset(0, 20),
+                      child: menuVisible
+                          ? ReaderBottomDock(
+                              chapterIndex: _chapterIndex,
+                              totalChapters: totalChapters,
+                              chapterTitleForIndex: (idx) {
+                                if (idx < 0 ||
+                                    idx >= widget.chapters.length) {
+                                  return '';
+                                }
+                                return _applyDisplayTransform(
+                                  widget.chapters[idx].title,
+                                );
+                              },
+                              pageIndex: _pageIndex,
+                              totalPages: totalPages,
+                              progress: _computedProgress,
+                              sliderMode:
+                                  widget.readerSettings.menuSliderMode,
+                              onPreviousChapter: _chapterIndex > 0
+                                  ? () => unawaited(
+                                      _loadChapter(
+                                        _chapterIndex - 1,
+                                        initialPageIndex: 0,
+                                        explicitDirection: -1,
+                                      ),
+                                    )
+                                  : null,
+                              onNextChapter:
+                                  _chapterIndex + 1 < totalChapters
+                                  ? () => unawaited(
+                                      _loadChapter(
+                                        _chapterIndex + 1,
+                                        initialPageIndex: 0,
+                                        explicitDirection: 1,
+                                      ),
+                                    )
+                                  : null,
+                              onJumpToChapter: (idx) {
+                                if (idx == _chapterIndex) {
+                                  if (_pageIndex != 0) {
+                                    setState(() {
+                                      _turnDirection = -1;
+                                      _pageRevision++;
+                                      _pageIndex = 0;
+                                    });
+                                    _emitProgress();
+                                  }
+                                  return;
+                                }
+                                unawaited(
+                                  _loadChapter(
+                                    idx,
+                                    initialPageIndex: 0,
+                                    explicitDirection: idx > _chapterIndex
+                                        ? 1
+                                        : -1,
+                                  ),
+                                );
+                              },
+                              onJumpToPage: (targetPage) {
+                                final clamped = targetPage
+                                    .clamp(0, math.max(0, totalPages - 1))
+                                    .toInt();
+                                if (clamped == _pageIndex) {
+                                  return;
+                                }
                                 setState(() {
-                                  _turnDirection = -1;
+                                  _turnDirection = clamped >= _pageIndex
+                                      ? 1
+                                      : -1;
                                   _pageRevision++;
-                                  _pageIndex = 0;
+                                  _pageIndex = clamped;
                                 });
                                 _emitProgress();
-                              }
-                              return;
-                            }
-                            unawaited(
-                              _loadChapter(
-                                idx,
-                                initialPageIndex: 0,
-                                explicitDirection: idx > _chapterIndex ? 1 : -1,
-                              ),
-                            );
-                          },
-                          onJumpToPage: (targetPage) {
-                            final clamped = targetPage
-                                .clamp(0, math.max(0, totalPages - 1))
-                                .toInt();
-                            if (clamped == _pageIndex) {
-                              return;
-                            }
-                            setState(() {
-                              _turnDirection = clamped >= _pageIndex ? 1 : -1;
-                              _pageRevision++;
-                              _pageIndex = clamped;
-                            });
-                            _emitProgress();
-                          },
-                          onToggleSliderMode: () {
-                            final nextMode =
-                                widget.readerSettings.menuSliderMode ==
-                                    ReaderMenuSliderMode.chapter
-                                ? ReaderMenuSliderMode.page
-                                : ReaderMenuSliderMode.chapter;
-                            widget.onUpdateReaderSettings(
-                              widget.readerSettings.copyWith(
-                                menuSliderMode: nextMode,
-                              ),
-                            );
-                          },
-                          onOpenToc: _openTocSheet,
-                          onOpenTypography: _openTypographySheet,
-                          onOpenAi: _openAiSheet,
-                          onOpenSettings: _openSettingsSheet,
-                        )
-                      : const SizedBox.shrink(),
+                              },
+                              onToggleSliderMode: () {
+                                final nextMode =
+                                    widget
+                                            .readerSettings
+                                            .menuSliderMode ==
+                                        ReaderMenuSliderMode.chapter
+                                    ? ReaderMenuSliderMode.page
+                                    : ReaderMenuSliderMode.chapter;
+                                widget.onUpdateReaderSettings(
+                                  widget.readerSettings.copyWith(
+                                    menuSliderMode: nextMode,
+                                  ),
+                                );
+                              },
+                              onOpenToc: _openTocSheet,
+                              onOpenTypography: _openTypographySheet,
+                              onOpenAi: _openAiSheet,
+                              onOpenSettings: _openSettingsSheet,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
                 ),
               ),
               if ((_loadError != null || _challengeUrl != null) && !_isScreenLocked)
@@ -2308,6 +2314,48 @@ class _ReaderScreenState extends State<ReaderScreen> {
         },
       )),
       ),
+    );
+  }
+}
+
+class _ReaderMenuMotion extends StatelessWidget {
+  const _ReaderMenuMotion({
+    required this.child,
+    required this.duration,
+    required this.offset,
+    this.delay = 0,
+    this.liftSibling = false,
+  });
+
+  final Widget child;
+  final Duration duration;
+  final Offset offset;
+  final double delay;
+  final bool liftSibling;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = AppMotion.reduced(context);
+    return AnimatedSwitcher(
+      duration: reduced ? Duration.zero : duration,
+      reverseDuration: reduced ? Duration.zero : AppMotion.readerScrim,
+      switchInCurve: Interval(delay, 1, curve: AppMotion.settle),
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => SizeTransition(
+        sizeFactor: liftSibling ? animation : kAlwaysCompleteAnimation,
+        child: FadeTransition(
+          opacity: animation,
+          child: AnimatedBuilder(
+            animation: animation,
+            child: child,
+            builder: (_, content) => Transform.translate(
+              offset: offset * (1 - animation.value),
+              child: content,
+            ),
+          ),
+        ),
+      ),
+      child: child,
     );
   }
 }

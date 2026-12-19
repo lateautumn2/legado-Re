@@ -41,7 +41,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 90));
       expect(
         tester.widget<AnimatedScale>(scale).scale,
-        reducedMotion ? 1 : .965,
+        reducedMotion ? 1 : .97,
       );
       expect(tester.getRect(press), boxBefore);
       update(() => enabled = false);

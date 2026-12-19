@@ -14,7 +14,7 @@ void main() {
     final finish = AppComponentStyle.forStyle(AppStyle.aurora);
     final cardDecoration = finish.decoration(tokens, AppSurfaceRole.card);
     expect(finish.separateRows, isTrue);
-    expect(finish.cardGap, 18);
+    expect(finish.cardGap, 16);
     expect(cardDecoration.boxShadow, hasLength(2));
     expect(theme.cardTheme.elevation, 4);
     expect(

@@ -346,7 +346,7 @@ class AppTheme {
         headlineMedium: TextStyle(
           fontFamily: headingFont,
           color: tokens.inkPrimary,
-          fontSize: 28,
+          fontSize: AppMetrics.pageTitle,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.45,
           height: 1.22,
@@ -354,14 +354,14 @@ class AppTheme {
         headlineSmall: TextStyle(
           fontFamily: headingFont,
           color: tokens.inkPrimary,
-          fontSize: 22,
+          fontSize: AppMetrics.sectionTitle,
           fontWeight: headingWeight,
           letterSpacing: -0.3,
         ),
         titleLarge: TextStyle(
           fontFamily: headingFont,
           color: tokens.inkPrimary,
-          fontSize: 22,
+          fontSize: AppMetrics.sectionTitle,
           fontWeight: headingWeight,
           letterSpacing: -0.25,
           height: 1.28,
@@ -369,7 +369,7 @@ class AppTheme {
         titleMedium: TextStyle(
           fontFamily: headingFont,
           color: tokens.inkPrimary,
-          fontSize: 16,
+          fontSize: AppMetrics.groupTitle,
           fontWeight: headingWeight,
           letterSpacing: -0.1,
         ),
@@ -381,13 +381,17 @@ class AppTheme {
         ),
         bodyMedium: TextStyle(
           color: tokens.inkSecondary,
-          fontSize: 14,
+          fontSize: AppMetrics.body,
           height: 1.5,
         ),
-        bodySmall: TextStyle(color: tokens.inkMuted, fontSize: 12, height: 1.4),
+        bodySmall: TextStyle(
+          color: tokens.inkMuted,
+          fontSize: AppMetrics.caption,
+          height: 1.4,
+        ),
         labelMedium: TextStyle(
           color: tokens.inkSecondary,
-          fontSize: 12,
+          fontSize: AppMetrics.caption,
           fontWeight: FontWeight.w500,
         ),
       ),

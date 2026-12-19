@@ -49,6 +49,7 @@ const List<AdaptiveNavItem> _mainNavItems = <AdaptiveNavItem>[
   ),
   AdaptiveNavItem(
     label: '阅读记录',
+    shortLabel: '记录',
     icon: Icons.bar_chart_outlined,
     selectedIcon: Icons.bar_chart,
   ),
@@ -339,6 +340,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
                 name: state.name ?? state.path,
                 restorationId: state.pageKey.value,
                 book: book,
+                origin: target is ShelfCoverOrigin ? target : null,
                 child: reader,
               );
             }
@@ -371,11 +373,11 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
   );
 });
 
-void _openBookReaderRoute(BuildContext context, Book book) {
+void _openBookReaderRoute(BuildContext context, Book book, [ShelfCoverOrigin? origin]) {
   switch (book.mediaType) {
     case BookMediaType.text:
     case BookMediaType.epub:
-      unawaited(context.push('/reader/${book.id}'));
+      unawaited(context.push('/reader/${book.id}', extra: origin));
     case BookMediaType.audio:
       unawaited(context.push('/audio/${book.id}'));
     case BookMediaType.manga:
@@ -659,6 +661,7 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       gridColumns: settings.bookshelfGridColumns,
       libraryReading: settings.libraryReading,
       onOpenBook: (book) => _openBookReaderRoute(context, book),
+      onOpenFromCover: (book, origin) => _openBookReaderRoute(context, book, origin),
       onOpenBookInfo: (book) => unawaited(
         context.push(
           '/book-info',

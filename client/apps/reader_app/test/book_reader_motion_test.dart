@@ -39,6 +39,8 @@ Future<void> _open(
   WidgetTester tester, {
   bool animation = true,
   bool reduced = false,
+  BookshelfLayout layout = BookshelfLayout.grid,
+  List<Book> books = const [_book],
 }) async {
   tester.view.physicalSize = const Size(400, 800);
   tester.view.devicePixelRatio = 1;
@@ -52,9 +54,12 @@ Future<void> _open(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        initialBooksProvider.overrideWithValue(const [_book]),
+        bookRepositoryProvider.overrideWithValue(
+          InMemoryBookRepository(initialBooks: books),
+        ),
         initialSettingsProvider.overrideWithValue(
           AppSettings(
+            bookshelfLayout: layout,
             libraryReading: LibraryReadingSettings(openAnimation: animation),
           ),
         ),
@@ -106,22 +111,107 @@ Future<Object?> _back(
   return result;
 }
 
+void _expectCoverVisible(WidgetTester tester) {
+  final restored = find
+      .descendant(
+        of: find.byType(BookshelfScreen),
+        matching: find.byType(MinimalBookCover),
+      )
+      .first;
+  expect(
+    tester
+        .widget<Opacity>(
+          find.ancestor(of: restored, matching: find.byType(Opacity)).first,
+        )
+        .opacity,
+    1,
+  );
+}
+
 void main() {
+  testWidgets('列表从第二本封面打开，最近阅读排序后返回第一本', (tester) async {
+    await _open(
+      tester,
+      layout: BookshelfLayout.list,
+      books: [
+        _book.copyWith(id: 'other', title: '另一本书', lastReadAtEpochMs: 1),
+        _book,
+      ],
+    );
+    await tester.pump(const Duration(milliseconds: 1));
+    final covers = find.descendant(
+      of: find.byType(BookshelfScreen),
+      matching: find.byType(MinimalBookCover),
+    );
+    final start = tester.getTopLeft(covers.last);
+    expect(tester.getTopLeft(_hinge), within(distance: 2, from: start));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 340));
+    expect(
+      tester.getTopLeft(_hinge),
+      within(distance: 5, from: tester.getTopLeft(covers.first)),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<MinimalBookCover>(covers.first).title, _book.title);
+    _expectCoverVisible(tester);
+  });
+
+  testWidgets('大字体下阅读菜单互不遮挡，窄屏导航保留完整语义', (tester) async {
+    await _open(tester);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(160, 320));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomRight(find.byType(ReaderRightEdgeDock)).dy,
+      lessThan(tester.getTopRight(find.byType(ReaderBottomDock)).dy),
+    );
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    final label = tester.widget<Text>(find.text('记录'));
+    expect(label.semanticsLabel, '阅读记录');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('书架开合：放大与翻开、缩小与合盖始终并行', (tester) async {
     await _open(tester);
+    await tester.pump(const Duration(milliseconds: 1));
+    final source = find
+        .descendant(
+          of: find.byType(BookshelfScreen),
+          matching: find.byType(MinimalBookCover),
+        )
+        .first;
+    expect(
+      tester.getTopLeft(_hinge),
+      within(distance: 2, from: tester.getTopLeft(source)),
+    );
     await tester.pump(const Duration(milliseconds: 125));
+    expect(
+      tester
+          .widget<Opacity>(
+            find.ancestor(of: source, matching: find.byType(Opacity)).first,
+          )
+          .opacity,
+      0,
+    );
     expect(_hinge, findsOneWidget);
     final initialWidth = tester.getSize(_hinge).width;
     final initialRotation = _coverRotation(tester);
     expect(initialRotation, inExclusiveRange(0, 1));
 
-    await tester.pump(const Duration(milliseconds: 195));
+    await tester.pump(const Duration(milliseconds: 120));
     expect(tester.getSize(_hinge).width, greaterThan(initialWidth));
     final middleRotation = _coverRotation(tester);
     expect(middleRotation, lessThan(initialRotation));
     final state = tester.state(_reader);
 
-    await tester.pump(const Duration(milliseconds: 195));
+    await tester.pump(const Duration(milliseconds: 120));
     expect(_coverRotation(tester), lessThan(middleRotation));
     expect(tester.getSize(_hinge).width, greaterThan(initialWidth * 1.7));
     expect(_paperScale(tester), greaterThan(.84));
@@ -137,7 +227,7 @@ void main() {
     await tester.tap(find.byTooltip('返回'));
     await tester.pump();
 
-    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump(const Duration(milliseconds: 70));
     final initialScale = _paperScale(tester);
     final initialFold = _coverRotation(tester);
     expect(initialScale, inExclusiveRange(.5, 1));
@@ -149,13 +239,14 @@ void main() {
     expect(middleScale, lessThan(initialScale));
     expect(middleFold, greaterThan(initialFold));
 
-    await tester.pump(const Duration(milliseconds: 178));
+    await tester.pump(const Duration(milliseconds: 100));
     expect(_paperScale(tester), lessThan(middleScale));
     expect(_coverRotation(tester), greaterThan(middleFold));
 
     await tester.pumpAndSettle();
     expect(_reader, findsNothing);
     expect(find.byType(BookshelfScreen), findsOneWidget);
+    _expectCoverVisible(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -185,6 +276,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(_reader, findsNothing);
     expect(find.byType(BookshelfScreen), findsOneWidget);
+    _expectCoverVisible(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -227,6 +319,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(_reader, findsNothing);
     expect(find.byType(BookshelfScreen), findsOneWidget);
+    _expectCoverVisible(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -276,7 +369,9 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          initialBooksProvider.overrideWithValue(const [_book]),
+          bookRepositoryProvider.overrideWithValue(
+            InMemoryBookRepository(initialBooks: const [_book]),
+          ),
           initialSettingsProvider.overrideWithValue(
             const AppSettings(
               libraryReading: LibraryReadingSettings(openAnimation: true),
@@ -300,7 +395,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final initialLastRead = container.read(booksProvider).single.lastReadAtEpochMs;
+    final initialLastRead = container
+        .read(booksProvider)
+        .single
+        .lastReadAtEpochMs;
 
     await tester.tap(find.text(_book.title).first);
     await tester.pump();

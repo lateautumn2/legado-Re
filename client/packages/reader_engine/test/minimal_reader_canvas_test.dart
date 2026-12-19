@@ -39,6 +39,69 @@ void main() {
     );
   }
 
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'edge rebound respects reduced motion and rapid drags commit once ($reduced)',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(reduceMotion: reduced);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        final pages = buildChapterPages('Chapter', 'Text', 0);
+        var index = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, update) => MinimalReaderCanvas(
+                  pages: pages,
+                  chapterTitle: 'Chapter',
+                  currentPageIndex: index,
+                  pageRevision: index,
+                  settings: const ReaderSettings(
+                    pageTurnMode: PageTurnMode.slide,
+                  ),
+                  bookTitle: 'Book',
+                  scrollParagraphs: const [],
+                  onTapNext: () => update(() => index++),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final first = find.byKey(const ValueKey('reader-page-0:0'));
+        final start = tester.getTopLeft(first);
+        final edge = await tester.startGesture(const Offset(100, 300));
+        await edge.moveBy(const Offset(100, 0));
+        await tester.pump();
+        await tester.pump();
+        expect(
+          tester.getTopLeft(first).dx - start.dx,
+          reduced ? equals(0) : inExclusiveRange(0, 12),
+        );
+        await edge.up();
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(first), start);
+        for (var i = 0; i < 2; i++) {
+          final drag = await tester.startGesture(const Offset(350, 300));
+          await tester.pump(const Duration(milliseconds: 16));
+          await drag.moveBy(const Offset(-200, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+          await drag.up();
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(index, 2);
+      },
+    );
+  }
+
   testWidgets('chapter loading chip is centered on the reading canvas',
       (tester) async {
     tester.view.physicalSize = const Size(420, 844);

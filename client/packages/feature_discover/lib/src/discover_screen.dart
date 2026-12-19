@@ -999,7 +999,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                                   overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context)
                                       .textTheme
-                                      .titleLarge
+                                      .headlineMedium
                                       ?.copyWith(fontWeight: FontWeight.w700),
                                 ),
                               ),
