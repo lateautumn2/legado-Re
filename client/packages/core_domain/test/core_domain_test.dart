@@ -130,6 +130,10 @@ void main() {
       expect(fallback.reader.autoTurnSeconds, 5);
       expect(fallback.reader.menuSliderMode, ReaderMenuSliderMode.chapter);
       expect(fallback.tts, const TtsSettings());
+      expect(TtsSettings.fromJson({}).autoPageTurn, isTrue);
+      final manual = fallback.tts.copyWith(autoPageTurn: false);
+      expect(manual, isNot(fallback.tts));
+      expect(TtsSettings.fromJson(manual.toJson()).autoPageTurn, isFalse);
 
       const ttsCustom = TtsSettings(
         engine: TtsEngineType.mimo,

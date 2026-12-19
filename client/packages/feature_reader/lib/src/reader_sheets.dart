@@ -1495,6 +1495,18 @@ Future<void> showReaderSettingsSheet({
                 sectionLabel('TTS 设置'),
                 groupCard(<Widget>[
                   MinimalSettingRow(
+                    icon: Icons.auto_stories_outlined,
+                    title: '听书自动翻页',
+                    subtitle: '读完当前页后自动翻到下一页',
+                    trailing: Switch.adaptive(
+                      value: localTtsSettings.autoPageTurn,
+                      onChanged: (value) => updateTts(
+                        localTtsSettings.copyWith(autoPageTurn: value),
+                      ),
+                    ),
+                  ),
+                  const HairlineDivider(),
+                  MinimalSettingRow(
                     icon: Icons.cached_rounded,
                     title: '朗读缓存',
                     subtitle: '提前缓存 ${localTtsSettings.cacheSegments} 段（默认 15 段）',

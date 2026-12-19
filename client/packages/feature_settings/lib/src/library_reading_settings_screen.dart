@@ -197,7 +197,19 @@ class _LibraryReadingSettingsScreenState
               children: [
                 const MinimalSectionHeader(
                   title: 'TTS 设置',
-                  subtitle: '控制朗读预缓存与音频后台播放行为',
+                  subtitle: '设置听书翻页、朗读缓存与后台播放',
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.auto_stories_outlined,
+                  title: '听书自动翻页',
+                  subtitle: '读完当前页后自动翻到下一页',
+                  trailing: Switch.adaptive(
+                    value: tts.autoPageTurn,
+                    onChanged: (value) => _updateTts(
+                      tts.copyWith(autoPageTurn: value),
+                    ),
+                  ),
                 ),
                 const HairlineDivider(),
                 MinimalSettingRow(

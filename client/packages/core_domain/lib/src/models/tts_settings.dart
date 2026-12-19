@@ -300,6 +300,7 @@ class TtsSettings {
     this.activeProfileId = '',
     this.profilesCustomized = false,
     this.cacheSegments = defaultCacheSegments,
+    this.autoPageTurn = true,
     this.backgroundPlay = true,
     this.allowSimultaneousPlay = false,
   });
@@ -479,6 +480,7 @@ class TtsSettings {
         json['cacheSegments'],
         defaultCacheSegments,
       ).clamp(0, 50),
+      autoPageTurn: json['autoPageTurn'] != false,
       backgroundPlay: json['backgroundPlay'] != false,
       allowSimultaneousPlay: json['allowSimultaneousPlay'] == true,
     );
@@ -509,6 +511,7 @@ class TtsSettings {
   final String activeProfileId;
   final bool profilesCustomized;
   final int cacheSegments;
+  final bool autoPageTurn;
   final bool backgroundPlay;
   final bool allowSimultaneousPlay;
 
@@ -538,6 +541,7 @@ class TtsSettings {
     'activeProfileId': activeProfileId,
     'profilesCustomized': profilesCustomized,
     'cacheSegments': cacheSegments,
+    'autoPageTurn': autoPageTurn,
     'backgroundPlay': backgroundPlay,
     'allowSimultaneousPlay': allowSimultaneousPlay,
   };
@@ -568,6 +572,7 @@ class TtsSettings {
     String? activeProfileId,
     bool? profilesCustomized,
     int? cacheSegments,
+    bool? autoPageTurn,
     bool? backgroundPlay,
     bool? allowSimultaneousPlay,
   }) {
@@ -597,6 +602,7 @@ class TtsSettings {
       activeProfileId: activeProfileId ?? this.activeProfileId,
       profilesCustomized: profilesCustomized ?? this.profilesCustomized,
       cacheSegments: (cacheSegments ?? this.cacheSegments).clamp(0, 50),
+      autoPageTurn: autoPageTurn ?? this.autoPageTurn,
       backgroundPlay: backgroundPlay ?? this.backgroundPlay,
       allowSimultaneousPlay:
           allowSimultaneousPlay ?? this.allowSimultaneousPlay,
@@ -631,6 +637,7 @@ class TtsSettings {
             other.activeProfileId == activeProfileId &&
             other.profilesCustomized == profilesCustomized &&
             other.cacheSegments == cacheSegments &&
+            other.autoPageTurn == autoPageTurn &&
             other.backgroundPlay == backgroundPlay &&
             other.allowSimultaneousPlay == allowSimultaneousPlay &&
             _listEquals(other.profiles, profiles);
@@ -664,6 +671,7 @@ class TtsSettings {
       mimoStylePrompt,
       mimoAudioFormat,
       cacheSegments,
+      autoPageTurn,
       backgroundPlay,
       allowSimultaneousPlay,
     ),

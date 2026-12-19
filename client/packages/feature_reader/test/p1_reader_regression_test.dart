@@ -134,6 +134,8 @@ void main() {
               initialStartText,
               initialCharOffset,
               onPlayingChanged,
+              pageBreaks,
+              onSpeechOffset,
             ) {
               capturedStartText = initialStartText;
               capturedCharOffset = initialCharOffset;

@@ -36,6 +36,8 @@ typedef ReaderTtsOverlayBuilder = Widget Function(
   String? initialStartText,
   int? initialCharOffset,
   ValueChanged<bool> onPlayingChanged,
+  List<int> pageBreaks,
+  ValueChanged<int> onSpeechOffset,
 );
 
 class ReaderScreen extends StatefulWidget {
@@ -463,6 +465,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         !_loadingChapter &&
         _loadError == null &&
         !_refreshingChapter &&
+        !(_showTtsBar && _ttsPlaying && _followSpeech) &&
         !_showOverlay &&
         !_isScreenLocked &&
         !_isModalSheetOpen &&
@@ -1647,6 +1650,26 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _showToast('已复制');
   }
 
+  bool get _followSpeech =>
+      (widget.ttsSettings?.autoPageTurn ?? true) &&
+      widget.readerSettings.pageTurnMode != PageTurnMode.scroll;
+
+  void _followSpeechOffset(int offset) {
+    if (!mounted || !_showTtsBar || !_followSpeech || _loadingChapter ||
+        _loadError != null || _pages.isEmpty) {
+      return;
+    }
+    final step = _pageStep(_lastViewportSize!.width);
+    final target = TextPaginator.findPageIndexForOffset(_pages, offset);
+    if (target >= _pageIndex && target < _pageIndex + step) return;
+    setState(() {
+      _turnDirection = target > _pageIndex ? 1 : -1;
+      _pageRevision++;
+      _pageIndex = target - target % step;
+    });
+    _emitProgress();
+  }
+
   void _toggleTtsFromDock() {
     final opening = !_showTtsBar;
     final offset = opening
@@ -2147,6 +2170,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                         _syncPlatformCapabilities();
                                       }
                                     },
+                                    _followSpeech
+                                        ? _pages.map((p) => p.firstBodyOffset)
+                                            .where((offset) => offset > 0)
+                                            .toList(growable: false)
+                                        : const <int>[],
+                                    _followSpeechOffset,
                                   ),
                                 ),
                               ),

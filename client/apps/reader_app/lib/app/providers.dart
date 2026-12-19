@@ -491,7 +491,10 @@ final Provider<AiMcpClient> aiMcpClientProvider = Provider<AiMcpClient>(
 );
 
 final Provider<TtsEnginePort> ttsEngineProvider = Provider<TtsEnginePort>((ref) {
-  final ttsSettings = ref.watch(appSettingsProvider.select((s) => s.tts));
+  // Changing page following must not recreate the engine mid-utterance.
+  final ttsSettings = ref.watch(
+    appSettingsProvider.select((s) => s.tts.copyWith(autoPageTurn: true)),
+  );
   final engine = createTtsEngine(
     ttsSettings,
     httpClient: ref.read(httpClientProvider),

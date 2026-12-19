@@ -5,6 +5,7 @@ import 'package:design_system/design_system.dart';
 import 'package:feature_tts/src/system_tts_engine.dart';
 import 'package:feature_tts/src/tts_audio_helpers.dart';
 import 'package:feature_tts/src/tts_engine_port.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 class _TtsSegment {
@@ -32,6 +33,8 @@ class FloatingTtsBar extends StatefulWidget {
     this.onRateChanged,
     this.onOpenTtsSettings,
     this.onPlayingChanged,
+    this.pageBreaks = const <int>[],
+    this.onSpeechOffset,
     this.engine,
     this.engineKind = TtsEngineKind.systemTts,
     this.onChapterFinished,
@@ -50,6 +53,8 @@ class FloatingTtsBar extends StatefulWidget {
   final ValueChanged<double>? onRateChanged;
   final VoidCallback? onOpenTtsSettings;
   final ValueChanged<bool>? onPlayingChanged;
+  final List<int> pageBreaks;
+  final ValueChanged<int>? onSpeechOffset;
   final TtsEnginePort? engine;
   final TtsEngineKind engineKind;
   final VoidCallback? onChapterFinished;
@@ -194,7 +199,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     widget.onPlayingChanged?.call(playing);
   }
 
-  void _rebuildSegments() {
+  void _rebuildSegments({_TtsSegment? inFlight}) {
     // Preserve the paginator's UTF-16 offsets through indentation and images.
     final cleaned = widget.chapterText.replaceAllMapped(
       RegExp(r'\[IMG:[^\]]+\]'),
@@ -212,12 +217,21 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       }
     }
 
+    // Split before synthesis so engines without word callbacks also turn
+    // exactly when the previous page finishes, even inside a long sentence.
+    final cuts = <int>[
+      ...widget.pageBreaks,
+      if (anchor != null) anchor,
+      if (inFlight != null) inFlight.endOffset,
+    ]..sort();
+    var cut = 0;
     var cursor = 0;
     void finish(int end) {
-      // Keep the preceding part available to the previous-segment button.
-      if (anchor != null && cursor < anchor && anchor < end) {
-        addSegment(cursor, anchor);
-        cursor = anchor;
+      while (cut < cuts.length && cuts[cut] < end) {
+        final boundary = cuts[cut++];
+        if (boundary <= cursor) continue;
+        addSegment(cursor, boundary);
+        cursor = boundary;
       }
       addSegment(cursor, end);
     }
@@ -236,7 +250,10 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
       }
     }
     _segments = list;
-    if (anchor != null && list.isNotEmpty) {
+    if (inFlight != null && list.isNotEmpty) {
+      final next = list.indexWhere((s) => s.startOffset >= inFlight.endOffset);
+      _segmentIndex = next < 0 ? list.length - 1 : math.max(0, next - 1);
+    } else if (anchor != null && list.isNotEmpty) {
       final next = list.indexWhere((segment) => segment.startOffset >= anchor);
       _segmentIndex = next < 0 ? list.length - 1 : next;
     } else {
@@ -338,6 +355,14 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
         oldWidget.chapterTitle != widget.chapterTitle;
     final anchorChanged = oldWidget.initialStartText != widget.initialStartText ||
         oldWidget.initialCharOffset != widget.initialCharOffset;
+    if (!textChanged && !anchorChanged &&
+        !listEquals(oldWidget.pageBreaks, widget.pageBreaks)) {
+      // Reflow or a preference change must not restart the current utterance.
+      _rebuildSegments(
+        inFlight: _segments.isEmpty ? null : _segments[_segmentIndex],
+      );
+      if (_playing) _schedulePrefetch();
+    }
     if (textChanged || anchorChanged) {
       _rebuildSegments();
       if (anchorChanged &&
@@ -461,7 +486,15 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     }
     final safeIdx = _segmentIndex.clamp(0, _segments.length - 1);
     _schedulePrefetch();
-    await _activeEngine.speak(_segments[safeIdx].text, rate: _rate);
+    final segment = _segments[safeIdx];
+    // Initial playback can be requested during the parent reader's build.
+    scheduleMicrotask(() {
+      if (mounted && _playing && _segments.isNotEmpty &&
+          identical(_segments[_segmentIndex], segment)) {
+        widget.onSpeechOffset?.call(segment.startOffset);
+      }
+    });
+    await _activeEngine.speak(segment.text, rate: _rate);
   }
 
   void _schedulePrefetch() {

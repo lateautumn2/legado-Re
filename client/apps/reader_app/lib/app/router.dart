@@ -2293,6 +2293,8 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         initialStartText,
         initialCharOffset,
         onPlayingChanged,
+        pageBreaks,
+        onSpeechOffset,
       ) =>
           Consumer(
         builder: (context, innerRef, _) {
@@ -2318,6 +2320,8 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
             },
             onOpenTtsSettings: () => unawaited(context.push('/settings/tts')),
             onPlayingChanged: onPlayingChanged,
+            pageBreaks: pageBreaks,
+            onSpeechOffset: onSpeechOffset,
             engine: engine,
             onChapterFinished: onNextChapter,
             onClose: onClose,

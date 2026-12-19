@@ -60,6 +60,8 @@ void main() {
       final content = List.generate(100, (i) => '段落$i，山色有无中。').join('\r\n\r\n');
       int? offset;
       String? body;
+      late List<int> breaks;
+      late ValueChanged<int> follow;
       await tester.pumpWidget(
         MaterialApp(
           home: ReaderScreen(
@@ -72,7 +74,9 @@ void main() {
             onSelectThemePreset: (_) {},
             loadChapterContent: (_, {forceRefresh = false}) async => content,
             ttsOverlayBuilder:
-                (_, close, title, text, next, start, anchor, playing) {
+                (_, close, title, text, next, start, anchor, playing, pages, speak) {
+                  breaks = pages;
+                  follow = speak;
                   body = text;
                   offset = anchor;
                   return const SizedBox(height: 50);
@@ -98,7 +102,62 @@ void main() {
           find.byType(MinimalReaderCanvas),
         );
         expect(offset, canvas.pages[1].firstBodyOffset);
+        final next = canvas.pages[2].firstBodyOffset;
+        expect(breaks, contains(next));
+        follow(next);
+        await tester.pumpAndSettle();
+        expect(tester.widget<MinimalReaderCanvas>(
+          find.byType(MinimalReaderCanvas),
+        ).currentPageIndex, 2);
+        expect(offset, canvas.pages[1].firstBodyOffset);
+      } else {
+        expect(breaks, isEmpty);
       }
+    });
+  }
+
+  for (final enabled in [true, false]) {
+    testWidgets('双栏听书自动翻页 enabled=$enabled', (tester) async {
+      tester.view.physicalSize = const Size(1000, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      late ValueChanged<int> speak;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReaderScreen(
+            book: onlineBook,
+            chapters: sampleChapters,
+            readerSettings: const ReaderSettings(twoColumnOnWideScreen: true),
+            ttsSettings: TtsSettings(autoPageTurn: enabled),
+            themePreset: ThemePreset.paperLight,
+            accentPreset: AccentPreset.slateTeal,
+            onUpdateReaderSettings: (_) {},
+            onSelectThemePreset: (_) {},
+            loadChapterContent: (_, {forceRefresh = false}) async =>
+                '白日依山尽，黄河入海流。\n' * 100,
+            ttsOverlayBuilder:
+                (_, close, title, text, next, start, anchor, playing, cuts, onOffset) {
+                  speak = onOffset;
+                  expect(cuts.isNotEmpty, enabled);
+                  return const SizedBox(height: 50);
+                },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(500, 320));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('听书'));
+      await tester.pumpAndSettle();
+      MinimalReaderCanvas canvas() =>
+          tester.widget<MinimalReaderCanvas>(find.byType(MinimalReaderCanvas));
+      speak(canvas().pages[1].firstBodyOffset);
+      await tester.pumpAndSettle();
+      expect(canvas().currentPageIndex, 0);
+      speak(canvas().pages[2].firstBodyOffset);
+      await tester.pumpAndSettle();
+      expect(canvas().currentPageIndex, enabled ? 2 : 0);
     });
   }
 
@@ -535,7 +594,7 @@ void main() {
                 return Text('${aiCtx.chapterTitle}::${aiCtx.chapterContent}');
               },
               ttsOverlayBuilder: (ctx, onClose, chTitle, chText, onNext, startText,
-                      charOff, onPlaying) =>
+                      charOff, onPlaying, breaks, follow) =>
                   Container(
                 key: const Key('mock-tts-bar'),
                 height: 60,
@@ -883,7 +942,7 @@ void main() {
                 openedBrowserUrl = url;
               },
               ttsOverlayBuilder: (ctx, onClose, chTitle, chText, onNext,
-                  startText, charOff, onPlaying) {
+                  startText, charOff, onPlaying, breaks, follow) {
                 ttsStartText = startText;
                 return const SizedBox(key: Key('r7-tts'), height: 50);
               },

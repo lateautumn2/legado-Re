@@ -65,6 +65,34 @@ Widget _wrapBar(Widget child) {
 }
 
 void main() {
+  testWidgets('跨页长句等前一页播完才跟随，关闭后不中断或重读', (tester) async {
+    final engine = _FakeTtsEngine();
+    final offsets = <int>[];
+    Widget bar(List<int> breaks) => _wrapBar(
+      FloatingTtsBar(
+        bookTitle: '测试',
+        chapterText: '第一页第二页第三页第四页。末句。',
+        engine: engine,
+        pageBreaks: breaks,
+        onSpeechOffset: offsets.add,
+        onClose: () {},
+      ),
+    );
+    await tester.pumpWidget(bar([3, 6, 9]));
+    await tester.pump();
+    expect(engine.spokenTexts, ['第一页']);
+    expect(offsets, [0]);
+    engine.completeCurrent();
+    await tester.pump();
+    expect(offsets, [0, 3]);
+    await tester.pumpWidget(bar([]));
+    expect(engine.spokenTexts, ['第一页', '第二页']);
+    engine.completeCurrent();
+    await tester.pump();
+    expect(engine.spokenTexts.last, '第三页第四页');
+    expect(offsets.last, 6);
+  });
+
   testWidgets('从跨页长句的当前页起读并继续下一句', (tester) async {
     final engine = _FakeTtsEngine();
     const text = '　　开头。\n　　[IMG:test]上一页的内容这一页的内容。下一句。';
