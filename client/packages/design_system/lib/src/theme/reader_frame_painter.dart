@@ -40,44 +40,73 @@ class ReaderFramePainter extends CustomPainter {
       case ReaderStyle.paper:
         return;
       case ReaderStyle.realistic:
-        // A shaded gutter and a thin band of reflected light along the fold.
-        final gutter = Rect.fromLTWH(0, 0, edge, size.height);
+        // Scale the fold with the text inset, leaving breathing room for glyphs.
+        final band = math.min(
+          math.min(24.0, size.shortestSide * .16),
+          writingMargin * .82,
+        );
+        if (band < 2) return;
+        // Each sheet follows one contour from the binding around the fore-edge.
+        // The reader reserves 14 logical pixels above and below its contents.
+        final depth = math.min(10.0, band * .62);
+        final fold = band * .55;
+        final width = math.min(1.0, depth * .1);
+        Path sheet(int layer) {
+          final y = depth * (1 - .22 * layer);
+          final x = page.right - band * (.69 - .18 * layer);
+          final radius = depth * .32;
+          final bottom = page.bottom - y;
+          return Path()
+            ..moveTo(0, y)
+            ..quadraticBezierTo(fold * .6, y, fold, y + depth * .22)
+            ..quadraticBezierTo(band, y, band * 2, y)
+            ..lineTo(x - radius, y)
+            ..quadraticBezierTo(x, y, x, y + radius)
+            ..lineTo(x, bottom - radius)
+            ..quadraticBezierTo(x, bottom, x - radius, bottom)
+            ..lineTo(band * 2, bottom)
+            ..quadraticBezierTo(band, bottom, fold, bottom - depth * .22)
+            ..quadraticBezierTo(fold * .6, bottom, 0, bottom);
+        }
+
+        canvas.save();
+        canvas.clipPath(sheet(2)..close());
+        final gutter = Rect.fromLTWH(0, 0, band, size.height);
         canvas.drawRect(
           gutter,
           Paint()
             ..shader = LinearGradient(
               colors: [
-                ink.withValues(alpha: .04),
-                ink.withValues(alpha: .30),
-                ink.withValues(alpha: .11),
-                Colors.white.withValues(alpha: .13),
+                ink.withValues(alpha: .10),
+                ink.withValues(alpha: .18),
+                ink.withValues(alpha: .54),
+                ink.withValues(alpha: .19),
+                Colors.white.withValues(alpha: .24),
                 Colors.white.withValues(alpha: 0),
               ],
-              stops: const [0, .17, .41, .67, 1],
+              stops: const [0, .32, .55, .64, .78, 1],
             ).createShader(gutter),
         );
-        final foreEdge = Rect.fromLTWH(
-          page.right - edge * .65,
-          0,
-          edge * .65,
-          size.height,
-        );
+        final foreEdge = gutter.shift(Offset(page.right - band, 0));
         canvas.drawRect(
           foreEdge,
           Paint()
             ..shader = LinearGradient(
-              colors: [ink.withValues(alpha: 0), ink.withValues(alpha: .18)],
+              colors: [
+                ink.withValues(alpha: 0),
+                ink.withValues(alpha: .06),
+                ink.withValues(alpha: .30),
+                ink.withValues(alpha: .09),
+                ink.withValues(alpha: .18),
+              ],
+              stops: const [0, .25, .31, .69, 1],
             ).createShader(foreEdge),
         );
-        for (var i = 0; i < 3; i++) {
-          final x = page.right - edge * (.1 + .17 * i);
-          rule(
-            Path()
-              ..moveTo(x, 0)
-              ..lineTo(x, page.bottom),
-            ink.withValues(alpha: .26 - i * .05),
-            .65,
-          );
+        canvas.restore();
+        for (var i = 2; i >= 0; i--) {
+          final outline = sheet(i);
+          rule(outline, Colors.white.withValues(alpha: .34), width * 2.6);
+          rule(outline, ink.withValues(alpha: .54 - i * .12), width);
         }
       case ReaderStyle.ebook:
         final bezel = page.deflate(edge * .32);

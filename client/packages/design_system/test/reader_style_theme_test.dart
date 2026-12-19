@@ -62,6 +62,38 @@ void main() {
     },
   );
 
+  test('realistic sheets wrap the page within the reader margins', () async {
+    for (final margin in [12.0, 22.0, 36.0]) {
+      final recorder = ui.PictureRecorder();
+      ReaderFramePainter(
+        style: ReaderStyle.realistic,
+        ink: const ui.Color(0xFF312C21),
+        accent: const ui.Color(0xFF3B5763),
+        writingMargin: margin,
+      ).paint(ui.Canvas(recorder), const ui.Size(180, 240));
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(180, 240);
+      final data = (await image.toByteData())!;
+      int alpha(int x, int y) => data.getUint8((180 * y + x) * 4 + 3);
+      for (final x in [4, 90, 160]) {
+        expect(alpha(x, 0), 0);
+        expect(alpha(x, 239), 0);
+        expect(List.generate(14, (y) => alpha(x, y)), contains(greaterThan(0)));
+        expect(
+          List.generate(14, (y) => alpha(x, 239 - y)),
+          contains(greaterThan(0)),
+        );
+      }
+      for (var y = 14; y < 226; y++) {
+        for (var x = margin.toInt(); x < 180 - margin; x++) {
+          if (alpha(x, y) != 0) fail('Decoration overlaps text at ($x, $y)');
+        }
+      }
+      image.dispose();
+      picture.dispose();
+    }
+  });
+
   test('status bar overlay brightness follows resolved theme across all 8 styles', () {
     for (final preset in <ThemePreset>[
       ThemePreset.paperLight,
