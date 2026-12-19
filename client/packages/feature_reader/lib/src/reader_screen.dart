@@ -47,6 +47,7 @@ class ReaderScreen extends StatefulWidget {
     required this.readerSettings,
     required this.themePreset,
     required this.accentPreset,
+    this.customAccentRgb,
     required this.onUpdateReaderSettings,
     required this.onSelectThemePreset,
     this.hasAppStyle = false,
@@ -90,6 +91,7 @@ class ReaderScreen extends StatefulWidget {
   final ThemePreset themePreset;
   final bool hasAppStyle;
   final AccentPreset accentPreset;
+  final int? customAccentRgb;
   final ValueChanged<ReaderSettings> onUpdateReaderSettings;
   final ValueChanged<ThemePreset> onSelectThemePreset;
   final int? initialChapterIndex;
@@ -1515,6 +1517,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           initialThemePreset: widget.themePreset,
           canFollowAppStyle: widget.hasAppStyle,
           accentPreset: widget.accentPreset,
+          customAccentRgb: widget.customAccentRgb,
           onUpdateSettings: widget.onUpdateReaderSettings,
           onSelectThemePreset: widget.onSelectThemePreset,
         ),

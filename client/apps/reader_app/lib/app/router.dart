@@ -2149,6 +2149,7 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       readerSettings: settings.reader,
       themePreset: settings.themePreset,
       accentPreset: settings.accentPreset,
+      customAccentRgb: settings.activeAccentRgb,
       bookmarks: bookmarks,
       highlights: highlights,
       onAddBookmark: (bm) =>
@@ -2330,6 +2331,7 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
     final resolvedReaderTheme = AppTheme.build(
       settings.themePreset,
       settings.accentPreset,
+      customAccentRgb: settings.activeAccentRgb,
       appStyle: settings.reader.followAppStyle
           ? settings.appStyle
           : AppStyle.classic,

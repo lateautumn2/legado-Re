@@ -551,15 +551,55 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
           itemBuilder: (_, index) {
             final record = widget.bookRecords[index];
             final chapter = widget.chapterTitles[record.bookId]?.trim();
-            return MinimalSettingRow(
-              title: record.bookTitle,
-              subtitle: [
-                if (chapter != null && chapter.isNotEmpty) chapter,
-                _lastRead(record),
-              ].join(' · '),
+            final text = Theme.of(context).textTheme;
+            return AppPressInkWell(
               onTap: widget.onOpenBook == null
                   ? null
                   : () => Navigator.of(sheet).pop(record.bookId),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 8,
+                ),
+                child: Row(
+                  children: [
+                    _recordCover(
+                      record,
+                      widget.localBookIds.contains(record.bookId),
+                      58,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(record.bookTitle, style: text.titleSmall),
+                          if (record.author.trim().isNotEmpty)
+                            Text(record.author.trim(), style: text.bodySmall),
+                          if (chapter != null && chapter.isNotEmpty)
+                            Text(chapter, style: text.bodySmall),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 12,
+                            children: [
+                              Text(
+                                '累计阅读 ${_formatDuration(record.readTimeMs)}',
+                                style: text.labelMedium,
+                              ),
+                              Text(
+                                _lastRead(record),
+                                style: text.labelMedium?.copyWith(
+                                  color: context.tokens.accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             );
           },
         ),
@@ -569,10 +609,10 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
   }
 
   Widget _buildRecentBooks(BuildContext context) {
-    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final titleHeight = MediaQuery.textScalerOf(context).scale(14) * 1.6;
     final scrollBehavior = ScrollConfiguration.of(context);
     return SizedBox(
-      height: 42 + 68 * scale,
+      height: _recentCoverWidth * 1.4 + 8 + titleHeight,
       child: ScrollConfiguration(
         behavior: scrollBehavior.copyWith(
           dragDevices: {...scrollBehavior.dragDevices, PointerDeviceKind.mouse},
@@ -587,16 +627,10 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
           itemBuilder: (context, index) {
             final record = widget.bookRecords[index];
             return SizedBox(
-              width: (MediaQuery.sizeOf(context).width - 60).clamp(
-                220.0,
-                300.0,
-              ),
+              width: _recentCoverWidth,
               child: _RecentBookCard(
                 key: ValueKey('open-reading-record-' + record.bookId),
                 record: record,
-                fallback: '累计阅读 ' + _formatDuration(record.readTimeMs),
-                chapter: widget.chapterTitles[record.bookId]?.trim() ?? '',
-                lastRead: _lastRead(record),
                 local: widget.localBookIds.contains(record.bookId),
                 onOpen: widget.onOpenBook == null
                     ? null
@@ -686,22 +720,35 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
   }
 }
 
+const _recentCoverWidth = 80.0;
+
+Widget _recordCover(ReadRecord record, bool local, double width) =>
+    ExcludeSemantics(
+      child: MinimalBookCover(
+        title: record.bookTitle,
+        author: record.author,
+        coverUrl: record.coverUrl,
+        local: local,
+        mediaLabel: '',
+        showMediaBadge: false,
+        compact: true,
+        showEditorialText: false,
+        borderRadius: 7,
+        width: width,
+        height: width * 1.4,
+      ),
+    );
+
 class _RecentBookCard extends StatefulWidget {
   const _RecentBookCard({
     super.key,
     required this.record,
-    required this.chapter,
-    required this.fallback,
-    required this.lastRead,
     required this.local,
     this.onOpen,
     this.onMenu,
   });
 
   final ReadRecord record;
-  final String chapter;
-  final String fallback;
-  final String lastRead;
   final bool local;
   final VoidCallback? onOpen;
   final ValueChanged<GlobalKey>? onMenu;
@@ -717,60 +764,26 @@ class _RecentBookCardState extends State<_RecentBookCard> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final tokens = context.tokens;
-    final record = widget.record;
-    return FloatingCard(
+    return AppPressInkWell(
       key: _anchor,
-      padding: const EdgeInsets.all(12),
-      elevated: false,
+      borderRadius: BorderRadius.circular(7),
       onTap: widget.onOpen,
       onLongPress: widget.onMenu == null ? null : () => widget.onMenu!(_anchor),
-      child: Row(
+      child: Column(
         children: [
-          ExcludeSemantics(
-            child: MinimalBookCover(
-              title: record.bookTitle,
-              author: record.author,
-              coverUrl: record.coverUrl,
-              local: widget.local,
-              mediaLabel: '',
-              showMediaBadge: false,
-              compact: true,
-              showEditorialText: false,
-              borderRadius: 7,
-              width: 58,
-              height: 80,
-            ),
-          ),
-          const SizedBox(width: 12),
+          _recordCover(widget.record, widget.local, _recentCoverWidth),
+          const SizedBox(height: 8),
           Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  record.bookTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: tokens.inkPrimary,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  widget.chapter.isNotEmpty ? widget.chapter : widget.fallback,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodySmall,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  widget.lastRead,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.labelMedium?.copyWith(color: tokens.accent),
-                ),
-              ],
+            child: Text(
+              widget.record.bookTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: text.bodyMedium?.copyWith(
+                fontSize: 14,
+                height: 1.4,
+                color: tokens.inkPrimary,
+              ),
             ),
           ),
         ],

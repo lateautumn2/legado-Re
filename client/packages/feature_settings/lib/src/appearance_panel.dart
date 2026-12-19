@@ -1,5 +1,6 @@
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:feature_settings/src/custom_accent_picker.dart';
 import 'package:feature_settings/src/style_swatch.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -119,6 +120,7 @@ class AppearancePanel extends StatelessWidget {
                             child: PaperThemeSwatch(
                               preset: ThemePreset.values[j],
                               accentPreset: settings.accentPreset,
+                              customAccentRgb: settings.activeAccentRgb,
                               label: _themeLabel(ThemePreset.values[j]),
                               selected:
                                   settings.themePreset == ThemePreset.values[j],
@@ -143,7 +145,9 @@ class AppearancePanel extends StatelessWidget {
               Row(
                 children: AccentPreset.values
                     .map((accent) {
-                      final selected = settings.accentPreset == accent;
+                      final selected =
+                          settings.activeAccentRgb == null &&
+                          settings.accentPreset == accent;
                       final swatch = AppTokens.accentSwatchColor(
                         accent,
                         isDark: isDark,
@@ -151,7 +155,10 @@ class AppearancePanel extends StatelessWidget {
                       return Expanded(
                         child: AppPressInkWell(
                           onTap: () => onUpdateSettings(
-                            settings.copyWith(accentPreset: accent),
+                            settings.copyWith(
+                              accentPreset: accent,
+                              useCustomAccent: false,
+                            ),
                           ),
                           borderRadius: BorderRadius.circular(12),
                           child: Padding(
@@ -201,6 +208,62 @@ class AppearancePanel extends StatelessWidget {
                       );
                     })
                     .toList(growable: false),
+              ),
+              const SizedBox(height: 8),
+              const HairlineDivider(),
+              AppPressInkWell(
+                onTap: () async {
+                  final rgb = await showFloatingSheet<int>(
+                    context: context,
+                    title: '自定义强调色',
+                    builder: (_) => CustomAccentPicker(
+                      initialColor: settings.customAccentRgb == null
+                          ? AppTokens.accentSwatchColor(
+                              settings.accentPreset,
+                              isDark: isDark,
+                            )
+                          : Color(0xff000000 | settings.customAccentRgb!),
+                      paper: settings.themePreset,
+                    ),
+                  );
+                  if (rgb != null && context.mounted) {
+                    onUpdateSettings(
+                      settings.copyWith(
+                        customAccentRgb: rgb,
+                        useCustomAccent: true,
+                      ),
+                    );
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Row(
+                    children: [
+                      if (settings.customAccentRgb case final rgb?)
+                        Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: Color(0xff000000 | rgb),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: tokens.hairlineBorder),
+                          ),
+                        )
+                      else
+                        Icon(Icons.palette_outlined, color: tokens.accent),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '自定义强调色',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      if (settings.activeAccentRgb != null)
+                        Icon(Icons.check_rounded, color: tokens.accent),
+                      Icon(Icons.chevron_right_rounded, color: tokens.inkMuted),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),

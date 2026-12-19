@@ -306,6 +306,30 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  Future<void> _confirmClearHistory() async {
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('清空搜索历史？'),
+        content: const Text('所有搜索记录都将删除，清空后无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(
+              '清空',
+              style: TextStyle(color: Theme.of(dialog).colorScheme.error),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) await widget.onClearKeywords?.call();
+  }
+
   Widget _buildInputHelp(BuildContext context, List<Book> shelfMatches) {
     final gutter = AppComponentStyle.of(context).pageGutter;
     return ListView(
@@ -343,7 +367,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         widget.onClearKeywords == null
                     ? null
                     : '清空',
-                onTrailingTap: () => unawaited(widget.onClearKeywords!()),
+                onTrailingTap: () => unawaited(_confirmClearHistory()),
               ),
               const SizedBox(height: 10),
               if (widget.historyKeywords.isEmpty)
@@ -358,13 +382,23 @@ class _SearchScreenState extends State<SearchScreen> {
                   children: widget.historyKeywords
                       .map(
                         (kw) => GestureDetector(
+                          key: ValueKey(kw.word),
                           onLongPress: widget.onRemoveKeyword == null
                               ? null
                               : () =>
                                     unawaited(widget.onRemoveKeyword!(kw.word)),
-                          child: MinimalPill(
-                            label: kw.word,
-                            onTap: () => unawaited(_submit(kw.word)),
+                          child: InputChip(
+                            label: Text(
+                              kw.word,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onPressed: () => unawaited(_submit(kw.word)),
+                            deleteIcon: const Icon(Icons.close_rounded, size: 16),
+                            deleteButtonTooltipMessage: '删除「${kw.word}」',
+                            onDeleted: widget.onRemoveKeyword == null
+                                ? null
+                                : () => unawaited(widget.onRemoveKeyword!(kw.word)),
                           ),
                         ),
                       )

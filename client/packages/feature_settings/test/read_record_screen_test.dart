@@ -20,7 +20,7 @@ void main() {
                 ReadRecord(
                   bookId: 'b',
                   bookTitle: '夜读',
-                  author: '',
+                  author: '清秋',
                   readTimeMs: 120000,
                   lastReadAtEpochMs: now.millisecondsSinceEpoch,
                 ),
@@ -58,12 +58,27 @@ void main() {
     await tester.tap(find.text('最近阅读置顶'));
     await tester.pumpAndSettle();
     expect(
-      tester.getTopLeft(find.text('第三章')).dy,
+      tester.getTopLeft(find.text('夜读')).dy,
       lessThan(tester.getTopLeft(find.text('阅读热力图')).dy),
     );
+    final carousel = find.byKey(const ValueKey('recent-reading-carousel'));
+    expect(
+      find.descendant(of: carousel, matching: find.byType(Text)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: carousel, matching: find.byType(MinimalBookCover)),
+      findsOneWidget,
+    );
+    expect(find.text('第三章'), findsNothing);
+    expect(find.text('清秋'), findsNothing);
     await tester.tap(find.text('全部'));
     await tester.pumpAndSettle();
     expect(find.text('全部最近阅读'), findsOneWidget);
+    expect(find.text('第三章'), findsOneWidget);
+    expect(find.text('清秋'), findsOneWidget);
+    expect(find.text('累计阅读 2分钟'), findsOneWidget);
+    expect(find.textContaining('今天 '), findsOneWidget);
     await tester.tap(find.text('夜读').last);
     await tester.pumpAndSettle();
     expect(opened, ['b']);

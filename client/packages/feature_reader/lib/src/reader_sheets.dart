@@ -835,6 +835,7 @@ Future<void> showReaderTypographySheet({
   required ThemePreset initialThemePreset,
   bool canFollowAppStyle = false,
   required AccentPreset accentPreset,
+  int? customAccentRgb,
   required ValueChanged<ReaderSettings> onUpdateSettings,
   required ValueChanged<ThemePreset> onSelectThemePreset,
 }) {
@@ -992,6 +993,7 @@ Future<void> showReaderTypographySheet({
                     : AppTheme.resolveTokens(
                         localTheme,
                         accentPreset,
+                        customAccentRgb: customAccentRgb,
                         platformBrightness: MediaQuery.platformBrightnessOf(innerContext),
                       ),
                 style: localSettings.style,
@@ -1019,6 +1021,7 @@ Future<void> showReaderTypographySheet({
                       child: PaperThemeSwatch(
                         preset: ThemePreset.paperLight,
                         accentPreset: accentPreset,
+                        customAccentRgb: customAccentRgb,
                         label: '纯净昼白',
                         selected: localTheme == ThemePreset.paperLight,
                         onTap: () {
@@ -1034,6 +1037,7 @@ Future<void> showReaderTypographySheet({
                       child: PaperThemeSwatch(
                         preset: ThemePreset.warmPaper,
                         accentPreset: accentPreset,
+                        customAccentRgb: customAccentRgb,
                         label: '护眼暖纸',
                         selected: localTheme == ThemePreset.warmPaper,
                         onTap: () {
@@ -1049,6 +1053,7 @@ Future<void> showReaderTypographySheet({
                       child: PaperThemeSwatch(
                         preset: ThemePreset.inkDark,
                         accentPreset: accentPreset,
+                        customAccentRgb: customAccentRgb,
                         label: '暗夜深色',
                         selected: localTheme == ThemePreset.inkDark,
                         onTap: () {

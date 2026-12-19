@@ -561,6 +561,8 @@ class AppSettings {
     this.appStyle = AppStyle.classic,
     this.themePreset = ThemePreset.paperLight,
     this.accentPreset = AccentPreset.slateTeal,
+    this.customAccentRgb,
+    this.useCustomAccent = false,
     this.bookshelfLayout = BookshelfLayout.grid,
     this.bookshelfSort = BookshelfSort.recentRead,
     this.libraryReading = const LibraryReadingSettings(),
@@ -650,6 +652,11 @@ class AppSettings {
         json['accentPreset'],
         AccentPreset.slateTeal,
       ),
+      customAccentRgb: switch (json['customAccentRgb']) {
+        final int rgb when rgb >= 0 && rgb <= 0xffffff => rgb,
+        _ => null,
+      },
+      useCustomAccent: json['useCustomAccent'] == true,
       bookshelfLayout: _enumByName(
         BookshelfLayout.values,
         json['bookshelfLayout'],
@@ -703,6 +710,9 @@ class AppSettings {
   final AppStyle appStyle;
   final ThemePreset themePreset;
   final AccentPreset accentPreset;
+  final int? customAccentRgb;
+  final bool useCustomAccent;
+  int? get activeAccentRgb => useCustomAccent ? customAccentRgb : null;
   final BookshelfLayout bookshelfLayout;
   final BookshelfSort bookshelfSort;
   final LibraryReadingSettings libraryReading;
@@ -934,6 +944,8 @@ class AppSettings {
     'appStyle': appStyle.name,
     'themePreset': themePreset.name,
     'accentPreset': accentPreset.name,
+    'customAccentRgb': customAccentRgb,
+    'useCustomAccent': useCustomAccent,
     'bookshelfLayout': bookshelfLayout.name,
     'bookshelfSort': bookshelfSort.name,
     'libraryReading': libraryReading.toJson(),
@@ -976,6 +988,8 @@ class AppSettings {
     AppStyle? appStyle,
     ThemePreset? themePreset,
     AccentPreset? accentPreset,
+    int? customAccentRgb,
+    bool? useCustomAccent,
     BookshelfLayout? bookshelfLayout,
     BookshelfSort? bookshelfSort,
     LibraryReadingSettings? libraryReading,
@@ -1011,6 +1025,8 @@ class AppSettings {
       appStyle: appStyle ?? this.appStyle,
       themePreset: themePreset ?? this.themePreset,
       accentPreset: accentPreset ?? this.accentPreset,
+      customAccentRgb: customAccentRgb ?? this.customAccentRgb,
+      useCustomAccent: useCustomAccent ?? this.useCustomAccent,
       bookshelfLayout: bookshelfLayout ?? this.bookshelfLayout,
       bookshelfSort: bookshelfSort ?? this.bookshelfSort,
       libraryReading: libraryReading ?? this.libraryReading,
@@ -1053,6 +1069,8 @@ class AppSettings {
             other.appStyle == appStyle &&
             other.themePreset == themePreset &&
             other.accentPreset == accentPreset &&
+            other.customAccentRgb == customAccentRgb &&
+            other.useCustomAccent == useCustomAccent &&
             other.bookshelfLayout == bookshelfLayout &&
             other.bookshelfSort == bookshelfSort &&
             other.libraryReading == libraryReading &&
@@ -1087,7 +1105,7 @@ class AppSettings {
   int get hashCode => Object.hash(
     appStyle,
     themePreset,
-    accentPreset,
+    Object.hash(accentPreset, customAccentRgb, useCustomAccent),
     Object.hash(
       bookshelfLayout,
       bookshelfSort,

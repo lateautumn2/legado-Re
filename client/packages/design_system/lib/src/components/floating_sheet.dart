@@ -19,6 +19,9 @@ Future<T?> showFloatingSheet<T>({
     sheetAnimationStyle: AppMotion.reduced(context)
         ? AnimationStyle.noAnimation
         : AppMotion.sheet,
+    // Only the inset panel should draw a frame, never the modal host.
+    shape: const RoundedRectangleBorder(),
+    showDragHandle: false,
     backgroundColor: Colors.transparent,
     elevation: 0,
     barrierColor: Colors.black.withValues(alpha: 0.28),

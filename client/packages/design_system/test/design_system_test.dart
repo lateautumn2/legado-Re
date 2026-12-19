@@ -302,6 +302,10 @@ void main() {
 
     expect(find.text('测试弹窗'), findsOneWidget);
     expect(find.text('带标题内容'), findsOneWidget);
+    final host = tester.widget<BottomSheet>(find.byType(BottomSheet));
+    expect(host.shape, const RoundedRectangleBorder());
+    expect(host.backgroundColor, Colors.transparent);
+    expect(host.elevation, 0);
     expect(
       find.descendant(
         of: find.byType(BottomSheet),

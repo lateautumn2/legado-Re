@@ -37,6 +37,7 @@ class StyleSwatch extends StatelessWidget {
     final previewTheme = AppTheme.build(
       settings.themePreset,
       settings.accentPreset,
+      customAccentRgb: settings.activeAccentRgb,
       appStyle: style,
       platformBrightness: MediaQuery.platformBrightnessOf(context),
     );

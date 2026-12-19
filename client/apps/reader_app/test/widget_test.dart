@@ -208,6 +208,9 @@ void main() {
       // Zero fake seed books on fresh install
       expect(find.byType(BookshelfScreen), findsOneWidget);
       expect(find.text('书架暂无书籍'), findsOneWidget);
+      expect(find.byType(BookEmptyGuide), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '添加本地书籍'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '书源管理'), findsOneWidget);
       expect(find.text('三体全集'), findsNothing);
 
       // Short press detached Search Orb -> SearchScreen

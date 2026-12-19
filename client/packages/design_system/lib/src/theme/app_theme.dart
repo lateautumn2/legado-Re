@@ -45,6 +45,7 @@ class AppTheme {
   static AppTokens resolveTokens(
     ThemePreset preset,
     AccentPreset accent, {
+    int? customAccentRgb,
     AppStyle appStyle = AppStyle.classic,
     Brightness? platformBrightness,
   }) {
@@ -53,20 +54,55 @@ class AppTheme {
         (preset == ThemePreset.inkDark ||
             (preset == ThemePreset.system &&
                 platformBrightness == Brightness.dark));
-    return appStyle != AppStyle.classic
-        ? stylePalette(appStyle)
-        : switch (preset) {
-            ThemePreset.system =>
-              dark ? AppTokens.inkDark(accent) : AppTokens.paperLight(accent),
-            ThemePreset.paperLight => AppTokens.paperLight(accent),
-            ThemePreset.warmPaper => AppTokens.warmPaper(accent),
-            ThemePreset.inkDark => AppTokens.inkDark(accent),
-          };
+    if (appStyle != AppStyle.classic) return stylePalette(appStyle);
+    final tokens = switch (preset) {
+      ThemePreset.system =>
+        dark ? AppTokens.inkDark(accent) : AppTokens.paperLight(accent),
+      ThemePreset.paperLight => AppTokens.paperLight(accent),
+      ThemePreset.warmPaper => AppTokens.warmPaper(accent),
+      ThemePreset.inkDark => AppTokens.inkDark(accent),
+    };
+    if (customAccentRgb == null) return tokens;
+    final color = readableAccent(
+      Color(0xff000000 | customAccentRgb),
+      tokens.canvasBg,
+    );
+    return tokens.copyWith(
+      accent: color,
+      accentSoft: color.withValues(alpha: tokens.accentSoft.a),
+    );
+  }
+
+  // Preserve hue and adjust lightness only for low contrast.
+  static Color readableAccent(Color color, Color background) {
+    final surface = background.computeLuminance();
+    final dark = surface < .18;
+    bool readable(Color candidate) {
+      final ink = candidate.computeLuminance();
+      return dark
+          ? (ink + .05) >= 4.5 * (surface + .05)
+          : (surface + .05) >= 4.5 * (ink + .05);
+    }
+
+    if (readable(color)) return color;
+    final hsl = HSLColor.fromColor(color);
+    var good = dark ? 1.0 : 0.0;
+    var bad = hsl.lightness;
+    for (var i = 0; i < 10; i++) {
+      final middle = (good + bad) / 2;
+      if (readable(hsl.withLightness(middle).toColor())) {
+        good = middle;
+      } else {
+        bad = middle;
+      }
+    }
+    return hsl.withLightness(good).toColor();
   }
 
   static ThemeData build(
     ThemePreset preset,
     AccentPreset accent, {
+    int? customAccentRgb,
     AppStyle appStyle = AppStyle.classic,
     Brightness? platformBrightness,
   }) {
@@ -78,6 +114,7 @@ class AppTheme {
     final tokens = resolveTokens(
       preset,
       accent,
+      customAccentRgb: customAccentRgb,
       appStyle: appStyle,
       platformBrightness: platformBrightness,
     );

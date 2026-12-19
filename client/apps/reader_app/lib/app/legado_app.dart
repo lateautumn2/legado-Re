@@ -85,12 +85,14 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
       theme: AppTheme.build(
         settings.themePreset,
         settings.accentPreset,
+        customAccentRgb: settings.activeAccentRgb,
         appStyle: settings.appStyle,
         platformBrightness: Brightness.light,
       ),
       darkTheme: AppTheme.build(
         settings.themePreset,
         settings.accentPreset,
+        customAccentRgb: settings.activeAccentRgb,
         appStyle: settings.appStyle,
         platformBrightness: Brightness.dark,
       ),

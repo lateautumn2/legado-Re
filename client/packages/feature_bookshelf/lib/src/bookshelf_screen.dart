@@ -1324,69 +1324,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     sliver: SliverToBoxAdapter(child: _continueCard(resume)),
                   ),
                 if (visibleBooks.isEmpty)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(16, 14, 16, bottomPadding),
-                    sliver: SliverToBoxAdapter(
-                      child: FloatingCard(
-                        padding: const EdgeInsets.all(22),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              widget.books.isEmpty
-                                  ? '书架暂无书籍'
-                                  : (_searchQuery.trim().isNotEmpty
-                                      ? '未找到匹配的书架书籍'
-                                      : '当前分组暂无书籍'),
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              widget.books.isEmpty
-                                  ? '可从右上角菜单导入本地 TXT / EPUB，或前往「设置 → 书源管理」导入书源后通过底部搜索找书。'
-                                  : '请调整右上角筛选分组或搜索关键字。',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            const SizedBox(height: 16),
-                            Wrap(
-                              spacing: 10,
-                              runSpacing: 8,
-                              children: <Widget>[
-                                if (widget.books.isNotEmpty)
-                                  MinimalPill(
-                                    label: '显示全部书籍',
-                                    selected: true,
-                                    onTap: () {
-                                      setState(() {
-                                        _activeFilterId = BookGroup.secondaryAll;
-                                        _searchController.clear();
-                                        _searchQuery = '';
-                                        _searchingShelf = false;
-                                      });
-                                    },
-                                  ),
-                                if (widget.books.isEmpty &&
-                                    widget.onImportLocalBook != null)
-                                  MinimalPill(
-                                    label: '添加本地书籍',
-                                    icon: Icons.add_rounded,
-                                    selected: true,
-                                    onTap: widget.onImportLocalBook,
-                                  ),
-                                if (widget.books.isEmpty &&
-                                    widget.onOpenSources != null)
-                                  MinimalPill(
-                                    label: '书源管理',
-                                    icon: Icons.extension_outlined,
-                                    onTap: widget.onOpenSources,
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  )
+                  _emptyShelf(bottomPadding)
                 else if (widget.layout == BookshelfLayout.grid)
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),
@@ -1504,6 +1442,42 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _emptyShelf(double bottomPadding) {
+    if (widget.books.isEmpty) {
+      return BookEmptyGuide(
+        bottomPadding: bottomPadding,
+        illustrationIcon: Icons.bookmark_outline_rounded,
+        title: '书架暂无书籍',
+        message: '导入本地 TXT 或 EPUB 文件，或添加书源后搜索喜欢的书。',
+        action: '添加本地书籍',
+        icon: Icons.add_rounded,
+        onTap: widget.onImportLocalBook,
+        secondary: widget.onOpenSources == null
+            ? null
+            : TextButton.icon(
+                onPressed: widget.onOpenSources,
+                icon: const Icon(Icons.extension_outlined, size: 19),
+                label: const Text('书源管理'),
+              ),
+      );
+    }
+    final searching = _searchQuery.trim().isNotEmpty;
+    return BookEmptyGuide(
+      bottomPadding: bottomPadding,
+      illustrationIcon: searching ? Icons.search_rounded : Icons.folder_outlined,
+      title: searching ? '未找到匹配的书架书籍' : '当前分组暂无书籍',
+      message: searching ? '试试其他书名或作者，或返回全部书籍。' : '试试其他分组，或返回全部书籍。',
+      action: '显示全部书籍',
+      icon: Icons.library_books_outlined,
+      onTap: () => setState(() {
+        _activeFilterId = BookGroup.secondaryAll;
+        _searchController.clear();
+        _searchQuery = '';
+        _searchingShelf = false;
+      }),
     );
   }
 

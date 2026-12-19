@@ -11,6 +11,117 @@ double contrast(Color a, Color b) {
 }
 
 void main() {
+  test('custom accent preserves readable colors and adapts to paper', () {
+    expect(AppSettings.fromJson(const {}).activeAccentRgb, isNull);
+    expect(
+      AppSettings.fromJson(const {
+        'customAccentRgb': -1,
+        'useCustomAccent': true,
+      }).activeAccentRgb,
+      isNull,
+    );
+    for (final paper in ThemePreset.values) {
+      for (final rgb in [0, 0xffffff, 0xffcc00, 0x673388]) {
+        final tokens = AppTheme.resolveTokens(
+          paper,
+          AccentPreset.slateTeal,
+          customAccentRgb: rgb,
+        );
+        expect(
+          contrast(tokens.accent, tokens.canvasBg),
+          greaterThanOrEqualTo(4.5),
+        );
+        if (paper == ThemePreset.paperLight && rgb == 0x673388) {
+          expect(tokens.accent, const Color(0xff673388));
+        }
+      }
+    }
+    final style = AppStyle.values.firstWhere((s) => s != AppStyle.classic);
+    AppTokens resolve(int? rgb) => AppTheme.resolveTokens(
+      ThemePreset.paperLight,
+      AccentPreset.slateTeal,
+      appStyle: style,
+      customAccentRgb: rgb,
+    );
+    expect(resolve(0x673388).accent, resolve(null).accent);
+  });
+
+  testWidgets(
+    'pick, validate and remember a custom accent alongside four presets',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 660);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var settings = const AppSettings();
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (_, update) => MaterialApp(
+            theme: AppTheme.build(
+              settings.themePreset,
+              settings.accentPreset,
+              customAccentRgb: settings.activeAccentRgb,
+            ),
+            home: ThemeConfigScreen(
+              settings: settings,
+              onUpdateSettings: (value) => update(() => settings = value),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(String title) async {
+        final target = find.text(title);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      for (final label in ['青黛', '陶土', '靛蓝', '苔绿']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tap('自定义强调色');
+      final field = find.byType(TextField);
+      String code() => tester.widget<TextField>(field).controller!.text;
+      final initial = code();
+      await tester.drag(
+        find.byKey(const ValueKey('accent-color-field')),
+        const Offset(42, 30),
+      );
+      await tester.pumpAndSettle();
+      expect(code(), isNot(initial));
+      await tester.enterText(field, '#XYZ');
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '应用颜色'))
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(field, '#673388');
+      await tester.pump();
+      await tap('应用颜色');
+      expect(settings.activeAccentRgb, 0x673388);
+      expect(AppSettings.fromJson(settings.toJson()), settings);
+      expect(
+        Theme.of(
+          tester.element(find.byType(ThemeConfigScreen)),
+        ).colorScheme.primary,
+        const Color(0xff673388),
+      );
+      await tap('苔绿');
+      expect(settings.accentPreset, AccentPreset.forestMoss);
+      expect(settings.activeAccentRgb, isNull);
+      await tap('自定义强调色');
+      expect(code(), '#673388');
+      await tester.enterText(field, '115599');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(settings.customAccentRgb, 0x673388);
+      expect(settings.activeAccentRgb, isNull);
+    },
+  );
+
   test('removed and unknown style values migrate cleanly while keeping paper palette', () {
     for (final name in [
       null,

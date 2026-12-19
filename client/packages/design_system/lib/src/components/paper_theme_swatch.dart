@@ -9,6 +9,7 @@ class PaperThemeSwatch extends StatelessWidget {
     super.key,
     required this.preset,
     required this.accentPreset,
+    this.customAccentRgb,
     required this.label,
     required this.selected,
     required this.onTap,
@@ -16,6 +17,7 @@ class PaperThemeSwatch extends StatelessWidget {
 
   final ThemePreset preset;
   final AccentPreset accentPreset;
+  final int? customAccentRgb;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -26,10 +28,15 @@ class PaperThemeSwatch extends StatelessWidget {
     final previewLight = AppTheme.resolveTokens(
       preset == ThemePreset.system ? ThemePreset.paperLight : preset,
       accentPreset,
+      customAccentRgb: customAccentRgb,
       platformBrightness: Brightness.light,
     );
     final previewDark = preset == ThemePreset.system
-        ? AppTokens.inkDark(accentPreset)
+        ? AppTheme.resolveTokens(
+            ThemePreset.inkDark,
+            accentPreset,
+            customAccentRgb: customAccentRgb,
+          )
         : previewLight;
 
     return AppPressInkWell(
