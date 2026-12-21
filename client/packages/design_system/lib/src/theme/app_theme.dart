@@ -3,6 +3,7 @@ import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
 import 'package:design_system/src/theme/app_style_palette.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
+import 'package:design_system/src/tokens/reader_tokens.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
@@ -42,6 +43,52 @@ class AppTheme {
   static final PageTransitionsTheme _pageTransitions =
       AppMotion.pageTransitions;
 
+  static AppTokens _customThemeTokens(int rgb, {required bool isDark}) {
+    final raw = Color(0xFF000000 | rgb);
+    final hsl = HSLColor.fromColor(raw);
+    Color tint(double satCap, double lightness) =>
+        HSLColor.fromAHSL(1, hsl.hue, hsl.saturation.clamp(0.0, satCap), lightness)
+            .toColor();
+
+    final canvas = tint(isDark ? 0.34 : 0.38, isDark ? 0.06 : 0.93);
+    final card = tint(isDark ? 0.30 : 0.28, isDark ? 0.11 : 0.985);
+    final subtle = tint(isDark ? 0.30 : 0.36, isDark ? 0.15 : 0.90);
+    final border = tint(isDark ? 0.24 : 0.30, isDark ? 0.26 : 0.83);
+    final inkPrimary = tint(isDark ? 0.14 : 0.28, isDark ? 0.93 : 0.13);
+    final inkSecondary = tint(isDark ? 0.12 : 0.22, isDark ? 0.78 : 0.28);
+    final inkMuted = tint(isDark ? 0.10 : 0.18, isDark ? 0.67 : 0.35);
+
+    var accent = readableAccent(raw, subtle);
+    final onPrimary = isDark ? const Color(0xFF0D0E10) : Colors.white;
+    accent = readableAccent(accent, onPrimary);
+
+    return AppTokens(
+      canvasBg: canvas,
+      cardSurface: card,
+      cardSurfaceSubtle: subtle,
+      hairlineBorder: border,
+      inkPrimary: inkPrimary,
+      inkSecondary: inkSecondary,
+      inkMuted: inkMuted,
+      accent: accent,
+      accentSoft: accent.withValues(alpha: isDark ? 0.16 : 0.11),
+      shadowColor: isDark
+          ? const Color(0x4D000000)
+          : inkPrimary.withValues(alpha: 0.08),
+      highlightPalette: isDark
+          ? ReaderHighlightPalette.inkDark
+          : ReaderHighlightPalette.paperLight,
+      pageCurl: ReaderPageCurlTokens(
+        pageBgOpaque: canvas,
+        backBase: card,
+        backFold: Color.lerp(card, inkPrimary, isDark ? 0.14 : 0.09)!,
+        creaseHighlight: inkPrimary.withValues(alpha: isDark ? 0.22 : 0.36),
+        shadowCast: Colors.black.withValues(alpha: isDark ? 0.62 : 0.25),
+        shadowInner: Colors.black.withValues(alpha: isDark ? 0.35 : 0.11),
+      ),
+    );
+  }
+
   static AppTokens resolveTokens(
     ThemePreset preset,
     AccentPreset accent, {
@@ -54,23 +101,19 @@ class AppTheme {
         (preset == ThemePreset.inkDark ||
             (preset == ThemePreset.system &&
                 platformBrightness == Brightness.dark));
-    if (appStyle != AppStyle.classic) return stylePalette(appStyle);
-    final tokens = switch (preset) {
-      ThemePreset.system =>
-        dark ? AppTokens.inkDark(accent) : AppTokens.paperLight(accent),
-      ThemePreset.paperLight => AppTokens.paperLight(accent),
-      ThemePreset.warmPaper => AppTokens.warmPaper(accent),
-      ThemePreset.inkDark => AppTokens.inkDark(accent),
-    };
-    if (customAccentRgb == null) return tokens;
-    final color = readableAccent(
-      Color(0xff000000 | customAccentRgb),
-      tokens.canvasBg,
-    );
-    return tokens.copyWith(
-      accent: color,
-      accentSoft: color.withValues(alpha: tokens.accentSoft.a),
-    );
+    final baseTokens = customAccentRgb != null
+        ? _customThemeTokens(customAccentRgb, isDark: dark)
+        : switch (preset) {
+            ThemePreset.system =>
+              dark ? AppTokens.inkDark() : AppTokens.paperLight(),
+            ThemePreset.paperLight => AppTokens.paperLight(),
+            ThemePreset.warmPaper => AppTokens.warmPaper(),
+            ThemePreset.inkDark => AppTokens.inkDark(),
+            ThemePreset.mistBlue => AppTokens.mistBlue(),
+            ThemePreset.softPink => AppTokens.softPink(),
+            ThemePreset.softOrange => AppTokens.softOrange(),
+          };
+    return applyAppStyleGeometry(baseTokens, appStyle);
   }
 
   // Preserve hue and adjust lightness only for low contrast.

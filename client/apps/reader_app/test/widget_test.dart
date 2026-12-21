@@ -54,10 +54,10 @@ void main() {
 
     final settings = find.byType(MyScreen);
     expect(find.descendant(of: settings, matching: find.byType(TextField)), findsNothing);
-    expect(find.descendant(of: settings, matching: find.text('阅读记录')), findsNothing);
+    expect(find.descendant(of: settings, matching: find.text('阅读统计')), findsNothing);
     final bottomReadingRecord = find.descendant(
       of: find.byType(FloatingBottomDock),
-      matching: find.text('阅读记录'),
+      matching: find.text('阅读统计'),
     );
     expect(bottomReadingRecord, findsOneWidget);
     await tester.tap(bottomReadingRecord);
@@ -120,7 +120,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ThemeConfigScreen), findsOneWidget);
-    expect(find.text('低饱和强调色'), findsOneWidget);
+    expect(find.text('主题色'), findsOneWidget);
+    expect(find.text('自定义主题色'), findsOneWidget);
+    expect(find.text('强调色'), findsNothing);
     expect(find.text('莫奈动态取色'), findsNothing);
     await tester.ensureVisible(find.text('护眼暖纸'));
     await tester.tap(find.text('护眼暖纸'));
@@ -202,7 +204,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('发现'), findsOneWidget);
-      expect(find.text('阅读记录'), findsOneWidget);
+      expect(find.text('阅读统计'), findsOneWidget);
       expect(find.text('设置'), findsOneWidget);
 
       // Zero fake seed books on fresh install
@@ -482,7 +484,7 @@ void main() {
       expect(find.text('我不是戏神'), findsAtLeastNWidgets(1));
 
       // 6. A real recorded session can be removed without removing the book.
-      await tester.tap(find.text('阅读记录'));
+      await tester.tap(find.text('阅读统计'));
       await tester.pumpAndSettle();
       expect(find.byType(ReadRecordScreen), findsOneWidget);
       expect(find.text('我不是戏神'), findsOneWidget);
@@ -948,7 +950,7 @@ void main() {
       );
 
       // 3. ReadRecord: fixed header when scrolling & compact FloatingMenu popover
-      await tester.tap(find.text('阅读记录'));
+      await tester.tap(find.text('阅读统计'));
       await tester.pumpAndSettle();
       expect(find.byType(ReadRecordScreen), findsOneWidget);
       expect(find.byType(PopupMenuButton<String>), findsNothing);

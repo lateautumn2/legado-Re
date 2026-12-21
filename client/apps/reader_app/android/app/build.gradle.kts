@@ -71,6 +71,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             if (hasReleaseKey) signingConfig = signingConfigs.getByName("readingReRelease")
         }

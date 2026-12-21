@@ -408,7 +408,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      '阅读记录',
+                      '阅读统计',
                       style: Theme.of(context).textTheme.headlineMedium
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),

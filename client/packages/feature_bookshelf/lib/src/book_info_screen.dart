@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class BookInfoScreen extends StatefulWidget {
@@ -12,12 +13,15 @@ class BookInfoScreen extends StatefulWidget {
     required this.initialChapters,
     required this.isInBookshelf,
     this.savedBook,
+    this.userGroups = const <BookGroup>[],
     this.initialCandidates = const <BookSourceCandidate>[],
     this.onRefreshDetail,
     this.onLoadCandidates,
     this.onSwitchSource,
     this.onAddToBookshelf,
     this.onRemoveFromBookshelf,
+    this.onUpdateBook,
+    this.onLoadBookReadRecords,
     this.onStartReading,
     this.onLoadAnnotations,
     this.onSelectBookmark,
@@ -36,6 +40,7 @@ class BookInfoScreen extends StatefulWidget {
   final List<BookChapter> initialChapters;
   final bool isInBookshelf;
   final Book? savedBook;
+  final List<BookGroup> userGroups;
   final List<BookSourceCandidate> initialCandidates;
   final Future<({Book book, List<BookChapter> chapters})> Function(Book book)?
   onRefreshDetail;
@@ -48,6 +53,11 @@ class BookInfoScreen extends StatefulWidget {
   final Future<void> Function(Book book, List<BookChapter> chapters)?
   onAddToBookshelf;
   final Future<void> Function(Book book)? onRemoveFromBookshelf;
+  final Future<void> Function(Book book)? onUpdateBook;
+  final Future<({ReadRecord? record, List<ReadSession> sessions})> Function(
+    Book book,
+  )?
+  onLoadBookReadRecords;
   final Future<void> Function(
     Book book,
     List<BookChapter> chapters, {
@@ -139,6 +149,8 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
       return book;
     }
     return book.copyWith(
+      mediaType: saved.mediaType,
+      groupId: saved.groupId,
       currentChapterIndex: saved.currentChapterIndex,
       currentChapterTitle: saved.currentChapterTitle,
       currentPageIndex: saved.currentPageIndex,
@@ -453,14 +465,434 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
         _chapters,
         chapterIndex: chapterIndex,
       );
+    } finally {
       if (mounted) {
-        setState(() => _inBookshelf = true);
+        setState(() => _busyAction = false);
+      }
+    }
+  }
+
+  String _mediaTypeLabel(BookMediaType type) {
+    switch (type) {
+      case BookMediaType.text:
+        return '小说';
+      case BookMediaType.audio:
+        return '有声';
+      case BookMediaType.manga:
+        return '漫画';
+      case BookMediaType.video:
+        return '视频';
+      case BookMediaType.epub:
+        return 'EPUB';
+    }
+  }
+
+  String get _primaryBookAddress {
+    if (_book.bookUrl.trim().isNotEmpty) return _book.bookUrl.trim();
+    if (_book.originUrl.trim().isNotEmpty) return _book.originUrl.trim();
+    if ((_book.filePath ?? '').trim().isNotEmpty) return _book.filePath!.trim();
+    return '';
+  }
+
+  Future<void> _updateBookMeta(Book updated) async {
+    final updater = widget.onUpdateBook;
+    if (updater == null || _busyAction) return;
+    setState(() => _busyAction = true);
+    try {
+      await updater(updated);
+      if (mounted) {
+        setState(() => _book = updated);
       }
     } finally {
       if (mounted) {
         setState(() => _busyAction = false);
       }
     }
+  }
+
+  void _showPickMediaTypeSheet() {
+    if (widget.onUpdateBook == null) return;
+    const options = <({BookMediaType type, String label})>[
+      (type: BookMediaType.text, label: '小说'),
+      (type: BookMediaType.audio, label: '有声'),
+      (type: BookMediaType.manga, label: '漫画'),
+      (type: BookMediaType.video, label: '视频'),
+    ];
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '选择书籍类型',
+        builder: (sheetContext) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: options.map((opt) {
+              return AppChoiceRow(
+                label: opt.label,
+                selected: _book.mediaType == opt.type,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  if (_book.mediaType != opt.type) {
+                    unawaited(
+                      _updateBookMeta(_book.copyWith(mediaType: opt.type)),
+                    );
+                  }
+                },
+              );
+            }).toList(growable: false),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showPickGroupSheet() {
+    if (widget.onUpdateBook == null) return;
+    final options = <({String id, String name})>[
+      (id: 'default', name: '默认 / 未分组'),
+      for (final group in widget.userGroups)
+        (id: group.id, name: group.name),
+    ];
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '选择分组',
+        builder: (sheetContext) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: options.map((opt) {
+              return AppChoiceRow(
+                label: opt.name,
+                selected: _book.groupId == opt.id,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  if (_book.groupId != opt.id) {
+                    unawaited(
+                      _updateBookMeta(_book.copyWith(groupId: opt.id)),
+                    );
+                  }
+                },
+              );
+            }).toList(growable: false),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showBookAddressSheet() {
+    final entries = <({String label, String value})>[
+      if (_primaryBookAddress.isNotEmpty)
+        (label: _book.isLocal ? '本地路径' : '书籍地址', value: _primaryBookAddress),
+      if (!_book.isLocal &&
+          _book.tocUrl.trim().isNotEmpty &&
+          _book.tocUrl.trim() != _primaryBookAddress)
+        (label: '目录地址', value: _book.tocUrl.trim()),
+      if (!_book.isLocal && _book.sourceUrl.trim().isNotEmpty)
+        (label: '书源地址', value: _book.sourceUrl.trim()),
+    ];
+    final messenger = ScaffoldMessenger.of(context);
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '书籍地址',
+        builder: (sheetContext) {
+          final tokens = sheetContext.tokens;
+          if (entries.isEmpty) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                '暂无地址信息',
+                style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(
+                  color: tokens.inkMuted,
+                ),
+              ),
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              for (var i = 0; i < entries.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(height: 10),
+                FloatingCard(
+                  elevated: false,
+                  backgroundColor: tokens.cardSurfaceSubtle,
+                  borderRadius: 14,
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              entries[i].label,
+                              style: Theme.of(sheetContext).textTheme.bodySmall
+                                  ?.copyWith(color: tokens.inkMuted),
+                            ),
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              entries[i].value,
+                              style: Theme.of(sheetContext).textTheme.bodyMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '复制${entries[i].label}',
+                        onPressed: () {
+                          unawaited(
+                            Clipboard.setData(
+                              ClipboardData(text: entries[i].value),
+                            ),
+                          );
+                          messenger.showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: Text('已复制${entries[i].label}'),
+                            ),
+                          );
+                        },
+                        icon: Icon(
+                          Icons.copy_rounded,
+                          size: 18,
+                          color: tokens.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  String _formatReadTimestamp(int epochMs) {
+    if (epochMs <= 0) {
+      return '';
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  String _formatSessionDuration(int ms) {
+    if (ms <= 0) {
+      return '0分钟';
+    }
+    final totalMinutes = (ms / 60000).floor();
+    if (totalMinutes == 0) {
+      final seconds = (ms / 1000).round();
+      return '$seconds秒';
+    }
+    if (totalMinutes < 60) {
+      return '$totalMinutes分钟';
+    }
+    final hours = totalMinutes ~/ 60;
+    final remMin = totalMinutes % 60;
+    if (hours < 24) {
+      return remMin == 0 ? '$hours小时' : '$hours小时$remMin分钟';
+    }
+    final days = hours ~/ 24;
+    final remHours = hours % 24;
+    return '$days天$remHours小时';
+  }
+
+  void _showBookReadRecordsSheet() {
+    final loader = widget.onLoadBookReadRecords;
+    if (loader == null) return;
+    final book = _book;
+    Future<({ReadRecord? record, List<ReadSession> sessions})>? load;
+    unawaited(
+      showFloatingSheet<void>(
+        context: context,
+        title: '阅读记录',
+        builder: (sheetContext) =>
+            FutureBuilder<({ReadRecord? record, List<ReadSession> sessions})>(
+              future: load ??= Future.sync(() => loader(book)),
+              builder: (context, snapshot) {
+                final text = Theme.of(context).textTheme;
+                final data = snapshot.data;
+                final totalMs = data?.record?.readTimeMs ?? book.readTimeMs;
+                final lastReadMs =
+                    data?.record?.lastReadAtEpochMs ?? 0;
+                final lastRead = _formatReadTimestamp(lastReadMs);
+                final sessions = data?.sessions ?? const <ReadSession>[];
+                final listHeight =
+                    (MediaQuery.sizeOf(context).height * .48).clamp(
+                      60.0,
+                      420.0,
+                    );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(book.title, style: text.titleMedium),
+                    const SizedBox(height: 5),
+                    Text(
+                      '累计阅读 ${_formatSessionDuration(totalMs)}',
+                      style: text.bodySmall,
+                    ),
+                    if (lastRead.isNotEmpty)
+                      Text('最近阅读 $lastRead', style: text.bodySmall),
+                    const SizedBox(height: 14),
+                    if (snapshot.connectionState != ConnectionState.done)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (snapshot.hasError)
+                      const Text('读取阅读记录失败，请关闭后重试。')
+                    else if (sessions.isEmpty)
+                      const Text('暂无本书阅读记录。')
+                    else
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: listHeight),
+                        child: ListView.separated(
+                          primary: false,
+                          shrinkWrap: true,
+                          itemCount: sessions.length,
+                          separatorBuilder: (_, _) => const HairlineDivider(),
+                          itemBuilder: (context, index) {
+                            final session = sessions[index];
+                            return MinimalSettingRow(
+                              title: _formatReadTimestamp(
+                                session.startedAtEpochMs,
+                              ),
+                              trailing: MinimalPill(
+                                label: _formatSessionDuration(
+                                  session.durationMs,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+      ),
+    );
+  }
+
+  Widget _buildQuickActionTile({
+    required BuildContext context,
+    required IconData icon,
+    required String label,
+    required String value,
+    VoidCallback? onTap,
+  }) {
+    final tokens = context.tokens;
+    final enabled = onTap != null;
+    final iconColor = enabled ? tokens.inkPrimary : tokens.inkMuted;
+    final labelColor = enabled ? tokens.inkPrimary : tokens.inkMuted;
+    return Expanded(
+      child: AppPressInkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 20, color: iconColor),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: labelColor,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: tokens.inkMuted),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String get _compactGroupLabel {
+    for (final g in widget.userGroups) {
+      if (g.id == _book.groupId) {
+        return g.name;
+      }
+    }
+    return '未分组';
+  }
+
+  Widget _buildQuickActionsRow(BuildContext context) {
+    final tokens = context.tokens;
+    final items = <Widget>[
+      if (_inBookshelf) ...<Widget>[
+        _buildQuickActionTile(
+          context: context,
+          icon: Icons.category_outlined,
+          label: '类型',
+          value: _mediaTypeLabel(_book.mediaType),
+          onTap: widget.onUpdateBook == null ? null : _showPickMediaTypeSheet,
+        ),
+        _buildQuickActionTile(
+          context: context,
+          icon: Icons.layers_outlined,
+          label: '分组',
+          value: _compactGroupLabel,
+          onTap: widget.onUpdateBook == null ? null : _showPickGroupSheet,
+        ),
+      ],
+      _buildQuickActionTile(
+        context: context,
+        icon: Icons.link_rounded,
+        label: '书籍地址',
+        value: _primaryBookAddress.isEmpty ? '暂无' : '查看/复制',
+        onTap: _showBookAddressSheet,
+      ),
+      _buildQuickActionTile(
+        context: context,
+        icon: Icons.bar_chart_outlined,
+        label: '阅读记录',
+        value: '查看',
+        onTap: widget.onLoadBookReadRecords == null
+            ? null
+            : _showBookReadRecordsSheet,
+      ),
+    ];
+
+    final children = <Widget>[];
+    for (var i = 0; i < items.length; i++) {
+      if (i > 0) {
+        children.add(
+          Container(
+            width: tokens.hairlineWidth,
+            height: 32,
+            color: tokens.hairlineBorder,
+          ),
+        );
+      }
+      children.add(items[i]);
+    }
+
+    return FloatingCard(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      child: Row(children: children),
+    );
   }
 
   String _formatReadTime(int ms) {
@@ -599,6 +1031,8 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 14),
+                    _buildQuickActionsRow(context),
                     const SizedBox(height: 14),
                     // Book actions and reading progress.
                     FloatingCard(

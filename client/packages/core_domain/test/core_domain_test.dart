@@ -8,7 +8,7 @@ void main() {
     test('AppSettings defaults match streamlined configuration design', () {
       const settings = AppSettings();
       expect(settings.themePreset, ThemePreset.paperLight);
-      expect(settings.accentPreset, AccentPreset.slateTeal);
+      expect(settings.accentPreset, AccentPreset.pureWhite);
       expect(settings.bookshelfLayout, BookshelfLayout.grid);
       expect(settings.preloadChapterCount, 3);
       expect(settings.enableReplaceRules, isTrue);

@@ -6,6 +6,7 @@ class SourceSettings {
     this.searchConcurrency = 8,
     this.updateConcurrency = 2,
     this.cacheConcurrency = 2,
+    this.downloadConcurrency = 2,
     this.switchSourceConcurrency = 4,
     this.lastAutoUpdateAtEpochMs = 0,
   });
@@ -16,6 +17,7 @@ class SourceSettings {
   final int searchConcurrency;
   final int updateConcurrency;
   final int cacheConcurrency;
+  final int downloadConcurrency;
   final int switchSourceConcurrency;
   final int lastAutoUpdateAtEpochMs;
 
@@ -35,6 +37,7 @@ class SourceSettings {
       searchConcurrency: bounded('searchConcurrency', 8, 1, 16),
       updateConcurrency: bounded('updateConcurrency', 2, 1, 16),
       cacheConcurrency: bounded('cacheConcurrency', 2, 1, 8),
+      downloadConcurrency: bounded('downloadConcurrency', 2, 1, 8),
       switchSourceConcurrency: bounded('switchSourceConcurrency', 4, 1, 16),
       lastAutoUpdateAtEpochMs: bounded(
         'lastAutoUpdateAtEpochMs',
@@ -52,6 +55,7 @@ class SourceSettings {
     'searchConcurrency': searchConcurrency,
     'updateConcurrency': updateConcurrency,
     'cacheConcurrency': cacheConcurrency,
+    'downloadConcurrency': downloadConcurrency,
     'switchSourceConcurrency': switchSourceConcurrency,
     'lastAutoUpdateAtEpochMs': lastAutoUpdateAtEpochMs,
   };
@@ -63,6 +67,7 @@ class SourceSettings {
     int? searchConcurrency,
     int? updateConcurrency,
     int? cacheConcurrency,
+    int? downloadConcurrency,
     int? switchSourceConcurrency,
     int? lastAutoUpdateAtEpochMs,
   }) => SourceSettings(
@@ -72,6 +77,7 @@ class SourceSettings {
     searchConcurrency: searchConcurrency ?? this.searchConcurrency,
     updateConcurrency: updateConcurrency ?? this.updateConcurrency,
     cacheConcurrency: cacheConcurrency ?? this.cacheConcurrency,
+    downloadConcurrency: downloadConcurrency ?? this.downloadConcurrency,
     switchSourceConcurrency:
         switchSourceConcurrency ?? this.switchSourceConcurrency,
     lastAutoUpdateAtEpochMs:
@@ -87,6 +93,7 @@ class SourceSettings {
       other.searchConcurrency == searchConcurrency &&
       other.updateConcurrency == updateConcurrency &&
       other.cacheConcurrency == cacheConcurrency &&
+      other.downloadConcurrency == downloadConcurrency &&
       other.switchSourceConcurrency == switchSourceConcurrency &&
       other.lastAutoUpdateAtEpochMs == lastAutoUpdateAtEpochMs;
 
@@ -98,6 +105,7 @@ class SourceSettings {
     searchConcurrency,
     updateConcurrency,
     cacheConcurrency,
+    downloadConcurrency,
     switchSourceConcurrency,
     lastAutoUpdateAtEpochMs,
   );

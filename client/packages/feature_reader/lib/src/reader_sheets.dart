@@ -1007,7 +1007,7 @@ Future<void> showReaderTypographySheet({
               const SizedBox(height: 12),
               if (!canFollowAppStyle || !localSettings.followAppStyle) ...[
                 Text(
-                  '纸感主题',
+                  '主题色',
                   style: TextStyle(
                     color: tokens.inkPrimary,
                     fontSize: 13,
@@ -1021,7 +1021,6 @@ Future<void> showReaderTypographySheet({
                       child: PaperThemeSwatch(
                         preset: ThemePreset.paperLight,
                         accentPreset: accentPreset,
-                        customAccentRgb: customAccentRgb,
                         label: '纯净昼白',
                         selected: localTheme == ThemePreset.paperLight,
                         onTap: () {
@@ -1037,7 +1036,6 @@ Future<void> showReaderTypographySheet({
                       child: PaperThemeSwatch(
                         preset: ThemePreset.warmPaper,
                         accentPreset: accentPreset,
-                        customAccentRgb: customAccentRgb,
                         label: '护眼暖纸',
                         selected: localTheme == ThemePreset.warmPaper,
                         onTap: () {
@@ -1053,12 +1051,60 @@ Future<void> showReaderTypographySheet({
                       child: PaperThemeSwatch(
                         preset: ThemePreset.inkDark,
                         accentPreset: accentPreset,
-                        customAccentRgb: customAccentRgb,
                         label: '暗夜深色',
                         selected: localTheme == ThemePreset.inkDark,
                         onTap: () {
                           setSheetState(() => localTheme = ThemePreset.inkDark);
                           onSelectThemePreset(ThemePreset.inkDark);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: PaperThemeSwatch(
+                        preset: ThemePreset.mistBlue,
+                        accentPreset: accentPreset,
+                        label: '雾蓝',
+                        selected: localTheme == ThemePreset.mistBlue,
+                        onTap: () {
+                          setSheetState(
+                            () => localTheme = ThemePreset.mistBlue,
+                          );
+                          onSelectThemePreset(ThemePreset.mistBlue);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: PaperThemeSwatch(
+                        preset: ThemePreset.softPink,
+                        accentPreset: accentPreset,
+                        label: '浅粉',
+                        selected: localTheme == ThemePreset.softPink,
+                        onTap: () {
+                          setSheetState(
+                            () => localTheme = ThemePreset.softPink,
+                          );
+                          onSelectThemePreset(ThemePreset.softPink);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: PaperThemeSwatch(
+                        preset: ThemePreset.softOrange,
+                        accentPreset: accentPreset,
+                        label: '橘黄',
+                        selected: localTheme == ThemePreset.softOrange,
+                        onTap: () {
+                          setSheetState(
+                            () => localTheme = ThemePreset.softOrange,
+                          );
+                          onSelectThemePreset(ThemePreset.softOrange);
                         },
                       ),
                     ),

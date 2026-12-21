@@ -55,6 +55,7 @@ class ReaderScreen extends StatefulWidget {
     this.hasAppStyle = false,
     this.initialChapterIndex,
     this.initialHighlight,
+    this.externalChapterJump,
     this.matchedSource,
     this.sourceHeaders = const <String, String>{},
     this.bookmarks = const <Bookmark>[],
@@ -98,6 +99,7 @@ class ReaderScreen extends StatefulWidget {
   final ValueChanged<ThemePreset> onSelectThemePreset;
   final int? initialChapterIndex;
   final ReadingHighlight? initialHighlight;
+  final ({int token, int chapterIndex})? externalChapterJump;
   final BookSource? matchedSource;
   final Map<String, String> sourceHeaders;
   final List<Bookmark> bookmarks;
@@ -217,14 +219,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
   String? _flashingHighlightId;
   Timer? _flashTimer;
 
+  static bool _isLightPreset(ThemePreset preset) =>
+      preset != ThemePreset.inkDark && preset != ThemePreset.system;
+
   @override
   void initState() {
     super.initState();
     _platformController = ReaderPlatformController(
       onVolumeKeyTurn: _handleVolumeKeyTurn,
     );
-    _lastLightThemePreset = widget.themePreset == ThemePreset.warmPaper
-        ? ThemePreset.warmPaper
+    _lastLightThemePreset = _isLightPreset(widget.themePreset)
+        ? widget.themePreset
         : ThemePreset.paperLight;
     final highlight = widget.initialHighlight;
     final requestedChapter = highlight?.chapterIndex ?? widget.initialChapterIndex;
@@ -309,8 +314,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void didUpdateWidget(covariant ReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.themePreset == ThemePreset.paperLight ||
-        widget.themePreset == ThemePreset.warmPaper) {
+    if (_isLightPreset(widget.themePreset)) {
       _lastLightThemePreset = widget.themePreset;
     }
 
@@ -319,7 +323,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
         oldWidget.book.bookUrl != widget.book.bookUrl ||
         oldWidget.book.originUrl != widget.book.originUrl;
 
-    if (bookChanged ||
+    final incomingJump = widget.externalChapterJump;
+    final previousJump = oldWidget.externalChapterJump;
+    final hasExternalJump = incomingJump != null &&
+        incomingJump.token != previousJump?.token;
+
+    if (hasExternalJump) {
+      _chapterIndex = _clampChapterIndex(incomingJump.chapterIndex);
+      _pageIndex = 0;
+      unawaited(_loadChapter(_chapterIndex, initialPageIndex: 0));
+    } else if (bookChanged ||
         _currentChapterChanged(oldWidget.chapters, widget.chapters)) {
       _chapterIndex = _clampChapterIndex(
         bookChanged ? widget.book.currentChapterIndex : _chapterIndex,
@@ -1398,8 +1411,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       widget.onSelectThemePreset(_lastLightThemePreset);
       return;
     }
-    if (widget.themePreset == ThemePreset.paperLight ||
-        widget.themePreset == ThemePreset.warmPaper) {
+    if (_isLightPreset(widget.themePreset)) {
       _lastLightThemePreset = widget.themePreset;
     }
     widget.onSelectThemePreset(ThemePreset.inkDark);

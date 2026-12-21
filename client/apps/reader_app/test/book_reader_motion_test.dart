@@ -173,8 +173,8 @@ void main() {
     );
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-    final label = tester.widget<Text>(find.text('记录'));
-    expect(label.semanticsLabel, '阅读记录');
+    final label = tester.widget<Text>(find.text('统计'));
+    expect(label.semanticsLabel, '阅读统计');
     expect(tester.takeException(), isNull);
   });
 

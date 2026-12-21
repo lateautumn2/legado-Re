@@ -5,9 +5,9 @@ import 'package:material_ui/material_ui.dart';
 extension StyleDescription on AppStyle {
   (String, String, IconData) get _details => switch (this) {
     AppStyle.liquidGlass => ('液态玻璃', '通透折光 · 镜面高光', Icons.water_drop_outlined),
-    AppStyle.aurora => ('Arc 柔彩', '暮紫杏桃 · 悬浮弧卡', Icons.view_quilt_rounded),
-    AppStyle.editorial => ('Re 书志', '暖墨麦金 · 细线分栏', Icons.menu_book_outlined),
-    AppStyle.classic => ('Re 原色', '沿用纸色 · 舒展分组', Icons.auto_stories_outlined),
+    AppStyle.aurora => ('Arc 柔彩', '悬浮弧卡 · 柔和渐层', Icons.view_quilt_rounded),
+    AppStyle.editorial => ('Re 书志', '衬线排版 · 细线分栏', Icons.menu_book_outlined),
+    AppStyle.classic => ('Re 原色', '舒展分组 · 简洁卡片', Icons.auto_stories_outlined),
   };
 
   String get title => _details.$1;

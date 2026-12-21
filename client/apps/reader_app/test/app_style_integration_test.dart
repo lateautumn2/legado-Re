@@ -96,8 +96,10 @@ void main() {
       expect(selected.appStyle, AppStyle.liquidGlass);
       expect(selected.themePreset, ThemePreset.warmPaper);
       final active = Theme.of(tester.element(themeScreen));
-      expect(active.brightness, Brightness.dark);
-      expect(active.scaffoldBackgroundColor, isNot(initialBackground));
+      expect(active.brightness, Brightness.light);
+      expect(active.scaffoldBackgroundColor, initialBackground);
+      expect(tester.element(themeScreen).tokens.appStyle, AppStyle.liquidGlass);
+      expect(tester.element(themeScreen).tokens.radiusCard, 22);
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -107,7 +109,7 @@ void main() {
         active.scaffoldBackgroundColor,
       );
 
-      // Reach the real reader route while the app uses a dark style.
+      // Reach the real reader route while the app uses the selected theme color & style.
       final router = GoRouter.of(tester.element(myScreen));
       unawaited(router.push<void>('/reader/theme-test-book'));
       await tester.pumpAndSettle();
@@ -115,17 +117,18 @@ void main() {
       expect(reader, findsOneWidget);
       final originalReaderState = tester.state(reader);
       ThemeData readerTheme() => Theme.of(tester.element(reader));
-      expect(readerTheme().brightness, Brightness.dark);
+      expect(readerTheme().brightness, Brightness.light);
       expect(readerTheme().colorScheme.primary, active.colorScheme.primary);
       expect(
         readerTheme().scaffoldBackgroundColor,
         active.scaffoldBackgroundColor,
       );
+      expect(tester.element(reader).tokens.appStyle, AppStyle.liquidGlass);
       final tokens = tester.element(reader).tokens;
       expect(tokens.pageCurl.pageBgOpaque, tokens.canvasBg);
-      final textContrast =
-          (tokens.inkPrimary.computeLuminance() + .05) /
-          (tokens.canvasBg.computeLuminance() + .05);
+      final lumA = tokens.inkPrimary.computeLuminance() + .05;
+      final lumB = tokens.canvasBg.computeLuminance() + .05;
+      final textContrast = lumA > lumB ? lumA / lumB : lumB / lumA;
       expect(textContrast, greaterThanOrEqualTo(4.5));
 
       final canvasFinder = find.byType(MinimalReaderCanvas);
@@ -156,8 +159,9 @@ void main() {
       );
       expect(
         readerTheme().colorScheme.primary,
-        isNot(active.colorScheme.primary),
+        active.colorScheme.primary,
       );
+      expect(tester.element(reader).tokens.appStyle, AppStyle.classic);
       expect(tester.state(reader), same(originalReaderState));
 
       final palette = tester.element(reader).tokens;
@@ -232,8 +236,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         readerTheme().scaffoldBackgroundColor,
-        active.scaffoldBackgroundColor,
+        AppTokens.inkDark().canvasBg,
       );
+      expect(tester.element(reader).tokens.appStyle, AppStyle.liquidGlass);
       expect(tester.state(reader), same(originalReaderState));
       expect((await settingsRepository.load()).reader.style, ReaderStyle.classical);
       final framelessOption = find.byKey(const ValueKey('reader-style-paper'));
@@ -245,8 +250,9 @@ void main() {
       expect(following.reader.style, ReaderStyle.paper);
       expect(
         readerTheme().scaffoldBackgroundColor,
-        active.scaffoldBackgroundColor,
+        AppTokens.inkDark().canvasBg,
       );
+      expect(tester.element(reader).tokens.appStyle, AppStyle.liquidGlass);
       expect(tester.state(reader), same(originalReaderState));
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -257,12 +263,13 @@ void main() {
       await openTheme();
       expect(
         Theme.of(tester.element(themeScreen)).scaffoldBackgroundColor,
-        active.scaffoldBackgroundColor,
+        AppTokens.inkDark().canvasBg,
       );
       expect(
         Theme.of(tester.element(themeScreen)).colorScheme.primary,
-        active.colorScheme.primary,
+        AppTokens.inkDark().accent,
       );
+      expect(tester.element(themeScreen).tokens.appStyle, AppStyle.liquidGlass);
       expect(tester.takeException(), isNull);
     },
   );

@@ -19,6 +19,18 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
   private var targetRefreshRate: Float = 0f
+  private var displayListenerRegistered = false
+  private val displayListener = object : DisplayManager.DisplayListener {
+    override fun onDisplayAdded(displayId: Int) {
+      window.decorView.post { applyHighRefreshRate() }
+    }
+
+    override fun onDisplayRemoved(displayId: Int) {}
+
+    override fun onDisplayChanged(displayId: Int) {
+      window.decorView.post { applyHighRefreshRate() }
+    }
+  }
   private val attachedHolders = java.util.Collections.newSetFromMap(
     java.util.WeakHashMap<SurfaceHolder, Boolean>(),
   )
@@ -62,8 +74,22 @@ class MainActivity : FlutterActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    val manager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    if (manager != null && !displayListenerRegistered) {
+      manager.registerDisplayListener(displayListener, null)
+      displayListenerRegistered = true
+    }
     applyHighRefreshRate()
     window.decorView.post { applyHighRefreshRate() }
+  }
+
+  override fun onDestroy() {
+    if (displayListenerRegistered) {
+      val manager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+      manager?.unregisterDisplayListener(displayListener)
+      displayListenerRegistered = false
+    }
+    super.onDestroy()
   }
 
   override fun onResume() {
@@ -89,12 +115,14 @@ class MainActivity : FlutterActivity() {
     }
     val display = resolveDisplay() ?: return
     val currentMode = display.mode
-    val bestMode = display.supportedModes
+    val sameResBest = display.supportedModes
       .filter {
         it.physicalWidth == currentMode.physicalWidth &&
           it.physicalHeight == currentMode.physicalHeight
       }
       .maxByOrNull { it.refreshRate }
+    val bestMode = sameResBest
+      ?: display.supportedModes.maxByOrNull { it.refreshRate }
       ?: currentMode
 
     targetRefreshRate = bestMode.refreshRate
@@ -169,7 +197,7 @@ class MainActivity : FlutterActivity() {
         surface.setFrameRate(
           refreshRate,
           Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-          Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
+          Surface.CHANGE_FRAME_RATE_ALWAYS,
         )
       } else {
         @Suppress("DEPRECATION")

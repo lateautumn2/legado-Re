@@ -48,8 +48,8 @@ const List<AdaptiveNavItem> _mainNavItems = <AdaptiveNavItem>[
     selectedIcon: Icons.explore,
   ),
   AdaptiveNavItem(
-    label: '阅读记录',
-    shortLabel: '记录',
+    label: '阅读统计',
+    shortLabel: '统计',
     icon: Icons.bar_chart_outlined,
     selectedIcon: Icons.bar_chart,
   ),
@@ -69,15 +69,47 @@ class SearchRouteArgs {
 class BookInfoRouteArgs {
   const BookInfoRouteArgs({
     this.initialBook,
+    this.initialChapters = const <BookChapter>[],
     this.searchItem,
     this.candidates = const <BookSourceCandidate>[],
     this.autoOpenChangeSource = false,
+    this.openedFromReader = false,
   });
 
   final Book? initialBook;
+  final List<BookChapter> initialChapters;
   final DiscoverSearchBook? searchItem;
   final List<BookSourceCandidate> candidates;
   final bool autoOpenChangeSource;
+  final bool openedFromReader;
+}
+
+class BookInfoPopResult {
+  const BookInfoPopResult({
+    required this.book,
+    required this.chapters,
+    this.chapterIndex,
+  });
+
+  final Book book;
+  final List<BookChapter> chapters;
+  final int? chapterIndex;
+}
+
+class ReaderRouteArgs {
+  const ReaderRouteArgs({
+    this.origin,
+    this.bookmark,
+    this.highlight,
+    this.transientBook,
+    this.transientChapters = const <BookChapter>[],
+  });
+
+  final ShelfCoverOrigin? origin;
+  final Bookmark? bookmark;
+  final ReadingHighlight? highlight;
+  final Book? transientBook;
+  final List<BookChapter> transientChapters;
 }
 
 // material_ui's MaterialApp is not recognized by GoRouter's legacy app
@@ -323,10 +355,16 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
           final target = state.extra;
+          final args = target is ReaderRouteArgs ? target : null;
+          final origin =
+              args?.origin ?? (target is ShelfCoverOrigin ? target : null);
           final reader = _ReaderRoute(
             bookId: bookId,
-            bookmark: target is Bookmark ? target : null,
-            highlight: target is ReadingHighlight ? target : null,
+            bookmark: args?.bookmark ?? (target is Bookmark ? target : null),
+            highlight: args?.highlight ??
+                (target is ReadingHighlight ? target : null),
+            transientBook: args?.transientBook,
+            transientChapters: args?.transientChapters ?? const <BookChapter>[],
           );
           final settings = ref.read(appSettingsProvider);
           if (!settings.libraryReading.openAnimation ||
@@ -340,7 +378,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
                 name: state.name ?? state.path,
                 restorationId: state.pageKey.value,
                 book: book,
-                origin: target is ShelfCoverOrigin ? target : null,
+                origin: origin,
                 child: reader,
               );
             }
@@ -352,38 +390,80 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         path: '/audio/:bookId',
         pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
-          return readingPage(state, _AudioRoute(bookId: bookId));
+          final args =
+              state.extra is ReaderRouteArgs ? state.extra! as ReaderRouteArgs : null;
+          return readingPage(
+            state,
+            _AudioRoute(
+              bookId: bookId,
+              transientBook: args?.transientBook,
+              transientChapters:
+                  args?.transientChapters ?? const <BookChapter>[],
+            ),
+          );
         },
       ),
       GoRoute(
         path: '/manga/:bookId',
         pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
-          return readingPage(state, _MangaRoute(bookId: bookId));
+          final args =
+              state.extra is ReaderRouteArgs ? state.extra! as ReaderRouteArgs : null;
+          return readingPage(
+            state,
+            _MangaRoute(
+              bookId: bookId,
+              transientBook: args?.transientBook,
+              transientChapters:
+                  args?.transientChapters ?? const <BookChapter>[],
+            ),
+          );
         },
       ),
       GoRoute(
         path: '/video/:bookId',
         pageBuilder: (context, state) {
           final bookId = state.pathParameters['bookId'] ?? '';
-          return readingPage(state, _VideoRoute(bookId: bookId));
+          final args =
+              state.extra is ReaderRouteArgs ? state.extra! as ReaderRouteArgs : null;
+          return readingPage(
+            state,
+            _VideoRoute(
+              bookId: bookId,
+              transientBook: args?.transientBook,
+              transientChapters:
+                  args?.transientChapters ?? const <BookChapter>[],
+            ),
+          );
         },
       ),
     ],
   );
 });
 
-void _openBookReaderRoute(BuildContext context, Book book, [ShelfCoverOrigin? origin]) {
+void _openBookReaderRoute(
+  BuildContext context,
+  Book book, [
+  ShelfCoverOrigin? origin,
+  List<BookChapter>? transientChapters,
+]) {
+  final Object? extra = transientChapters != null
+      ? ReaderRouteArgs(
+          origin: origin,
+          transientBook: book,
+          transientChapters: transientChapters,
+        )
+      : origin;
   switch (book.mediaType) {
     case BookMediaType.text:
     case BookMediaType.epub:
-      unawaited(context.push('/reader/${book.id}', extra: origin));
+      unawaited(context.push('/reader/${book.id}', extra: extra));
     case BookMediaType.audio:
-      unawaited(context.push('/audio/${book.id}'));
+      unawaited(context.push('/audio/${book.id}', extra: extra));
     case BookMediaType.manga:
-      unawaited(context.push('/manga/${book.id}'));
+      unawaited(context.push('/manga/${book.id}', extra: extra));
     case BookMediaType.video:
-      unawaited(context.push('/video/${book.id}'));
+      unawaited(context.push('/video/${book.id}', extra: extra));
   }
 }
 
@@ -733,6 +813,26 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           return;
         }
         unawaited(context.push('/sources/edit', extra: matched));
+      },
+      onLoginBookSource: (book) {
+        final sources = ref.read(sourcesProvider);
+        BookSource? matched;
+        for (final s in sources) {
+          if (s.url == book.sourceUrl || s.url == book.originUrl) {
+            matched = s;
+            break;
+          }
+        }
+        if (matched == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text('未找到该书籍对应的书源'),
+            ),
+          );
+          return;
+        }
+        unawaited(_openSourceLogin(context, ref, matched));
       },
       onDownloadWholeBook: (book) =>
           unawaited(_handleWholeBookDownload(context, book)),
@@ -1138,7 +1238,10 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       return;
     }
 
-    final chapters = await chapterRepo.listChapters(book.id);
+    final repoChapters = await chapterRepo.listChapters(book.id);
+    final chapters = repoChapters.isNotEmpty
+        ? repoChapters
+        : widget.args.initialChapters;
     if (!mounted) {
       return;
     }
@@ -1170,6 +1273,7 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
     }
 
     final shelfBooks = ref.watch(booksProvider);
+    final userGroups = ref.watch(bookGroupsProvider);
     final onlineService = ref.read(onlineBookServiceProvider);
     final savedBook = ref.read(booksProvider.notifier).findById(book.id);
 
@@ -1178,6 +1282,7 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       initialChapters: _initialChapters,
       isInBookshelf: savedBook != null,
       savedBook: savedBook,
+      userGroups: userGroups,
       initialCandidates: widget.args.candidates,
       autoOpenChangeSource: widget.args.autoOpenChangeSource,
       initialError: _initialError,
@@ -1262,6 +1367,26 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       },
       onRemoveFromBookshelf: (targetBook) =>
           ref.read(booksProvider.notifier).removeBook(targetBook.id),
+      onUpdateBook: (updated) async {
+        final isOnShelf = ref.read(booksProvider).any((b) => b.id == updated.id);
+        if (!isOnShelf) {
+          return;
+        }
+        await ref.read(booksProvider.notifier).updateBook(updated);
+      },
+      onLoadBookReadRecords: (targetBook) async {
+        final repo = ref.read(readRecordRepositoryProvider);
+        final records = await repo.listBookRecords();
+        ReadRecord? matched;
+        for (final r in records) {
+          if (r.bookId == targetBook.id) {
+            matched = r;
+            break;
+          }
+        }
+        final sessions = await repo.listBookSessions(targetBook.id);
+        return (record: matched, sessions: sessions);
+      },
       onStartReading: (targetBook, chapters, {chapterIndex}) async {
         final toOpen = chapterIndex != null
             ? targetBook.copyWith(
@@ -1273,12 +1398,29 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
                 currentPageIndex: 0,
               )
             : targetBook;
-        await onlineService.addOrUpdateBookOnShelf(toOpen, chapters);
-        ref.read(booksProvider.notifier).addImportedBook(toOpen);
+        final isOnShelf = ref.read(booksProvider).any((b) => b.id == toOpen.id);
+        if (isOnShelf) {
+          await onlineService.addOrUpdateBookOnShelf(toOpen, chapters);
+          ref.read(booksProvider.notifier).addImportedBook(toOpen);
+        }
         if (!context.mounted) {
           return;
         }
-        _openBookReaderRoute(context, toOpen);
+        if (widget.args.openedFromReader) {
+          context.pop(
+            BookInfoPopResult(
+              book: toOpen,
+              chapters: chapters,
+              chapterIndex: chapterIndex,
+            ),
+          );
+          return;
+        }
+        if (isOnShelf) {
+          _openBookReaderRoute(context, toOpen);
+        } else {
+          _openBookReaderRoute(context, toOpen, null, chapters);
+        }
       },
     );
   }
@@ -1863,10 +2005,18 @@ class _LibraryReadingSettingsRouteState
 }
 
 class _ReaderRoute extends ConsumerStatefulWidget {
-  const _ReaderRoute({required this.bookId, this.bookmark, this.highlight});
+  const _ReaderRoute({
+    required this.bookId,
+    this.bookmark,
+    this.highlight,
+    this.transientBook,
+    this.transientChapters = const <BookChapter>[],
+  });
 
   final Bookmark? bookmark;
   final ReadingHighlight? highlight;
+  final Book? transientBook;
+  final List<BookChapter> transientChapters;
 
   final String bookId;
 
@@ -1876,9 +2026,12 @@ class _ReaderRoute extends ConsumerStatefulWidget {
 
 class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
   List<BookChapter> _chapters = const <BookChapter>[];
+  Book? _transientBook;
   bool _loadedChapters = false;
   bool _choosingSource = false;
   bool _verifyingChallenge = false;
+  int _externalJumpToken = 0;
+  ({int token, int chapterIndex})? _externalJump;
   String? _loadError;
   String? _challengeUrl;
   Map<String, String> _challengeHeaders = const <String, String>{};
@@ -1890,6 +2043,8 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
   void initState() {
     super.initState();
     _readRecordsNotifier = ref.read(readRecordsProvider.notifier);
+    _transientBook = widget.transientBook;
+    _chapters = widget.transientChapters;
     _sessionStartMs = DateTime.now().millisecondsSinceEpoch;
     unawaited(_loadMetadata());
   }
@@ -1914,7 +2069,8 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
 
   Future<void> _loadMetadata({bool allowAutoVerify = true}) async {
     final books = ref.read(booksProvider);
-    final book = _findBook(books, widget.bookId);
+    final shelfBook = _findBook(books, widget.bookId);
+    final book = shelfBook ?? _transientBook;
     if (book == null) {
       if (mounted) {
         setState(() => _loadedChapters = true);
@@ -1922,6 +2078,17 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       return;
     }
     _activeBook = book;
+    if (shelfBook == null && _chapters.isNotEmpty) {
+      if (mounted) {
+        setState(() {
+          _loadError = null;
+          _challengeUrl = null;
+          _challengeHeaders = const <String, String>{};
+          _loadedChapters = true;
+        });
+      }
+      return;
+    }
     if (mounted && (_loadedChapters || _loadError != null)) {
       setState(() {
         _loadedChapters = false;
@@ -1930,9 +2097,16 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
     }
     final onlineService = ref.read(onlineBookServiceProvider);
     try {
-      final chapters = await onlineService.ensureChaptersLoaded(book);
-      await ref.read(bookmarksMapProvider.notifier).loadForBook(book.id);
-      await ref.read(highlightsMapProvider.notifier).loadForBook(book.id);
+      final chapters = shelfBook != null
+          ? await onlineService.ensureChaptersLoaded(book)
+          : await onlineService.loadCatalogForDownload(
+              book,
+              isCancelled: () => !mounted,
+            );
+      if (shelfBook != null) {
+        await ref.read(bookmarksMapProvider.notifier).loadForBook(book.id);
+        await ref.read(highlightsMapProvider.notifier).loadForBook(book.id);
+      }
       if (!mounted) {
         return;
       }
@@ -1998,13 +2172,18 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         findCandidates: () => service.findChangeSourceCandidates(currentBook),
       );
       if (!mounted || candidate == null) return;
+      final saveOnShelf = _findBook(ref.read(booksProvider), currentBook.id) != null;
       final switched = await service.changeBookSource(
         currentBook,
         candidate,
-        saveOnShelf: true,
+        saveOnShelf: saveOnShelf,
       );
       if (!mounted) return;
-      ref.read(booksProvider.notifier).addImportedBook(switched.book);
+      if (saveOnShelf) {
+        ref.read(booksProvider.notifier).addImportedBook(switched.book);
+      } else {
+        _transientBook = switched.book;
+      }
       setState(() => _chapters = switched.chapters);
     } catch (error) {
       if (!mounted || !context.mounted) return;
@@ -2021,9 +2200,10 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
 
   @override
   Widget build(BuildContext context) {
-    final book = ref.watch(
+    final shelfBook = ref.watch(
       booksProvider.select((books) => _findBook(books, widget.bookId)),
     );
+    final book = shelfBook ?? _transientBook;
     if (book == null) {
       return Scaffold(
         backgroundColor: context.tokens.canvasBg,
@@ -2128,6 +2308,7 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       chapters: _chapters,
       initialChapterIndex: bookmark?.bookId == book.id ? bookmark?.chapterIndex : null,
       initialHighlight: highlight?.bookId == book.id ? highlight : null,
+      externalChapterJump: _externalJump,
       matchedSource: matchedSource,
       sourceHeaders: sourceHeaders,
       loadChapterContent: (chapter, {forceRefresh = false}) async {
@@ -2152,12 +2333,36 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       customAccentRgb: settings.activeAccentRgb,
       bookmarks: bookmarks,
       highlights: highlights,
-      onAddBookmark: (bm) =>
-          ref.read(bookmarksMapProvider.notifier).addBookmark(bm),
+      onAddBookmark: (bm) {
+        if (_findBook(ref.read(booksProvider), book.id) == null) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                behavior: SnackBarBehavior.floating,
+                content: Text('请先将书籍放入书架后再添加书签'),
+              ),
+            );
+          }
+          return;
+        }
+        ref.read(bookmarksMapProvider.notifier).addBookmark(bm);
+      },
       onRemoveBookmark: (id) =>
           ref.read(bookmarksMapProvider.notifier).removeBookmark(book.id, id),
-      onUpsertHighlight: (hl) =>
-          ref.read(highlightsMapProvider.notifier).upsertHighlight(hl),
+      onUpsertHighlight: (hl) async {
+        if (_findBook(ref.read(booksProvider), book.id) == null) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                behavior: SnackBarBehavior.floating,
+                content: Text('请先将书籍放入书架后再保存笔记'),
+              ),
+            );
+          }
+          return;
+        }
+        await ref.read(highlightsMapProvider.notifier).upsertHighlight(hl);
+      },
       onRemoveHighlight: (id) =>
           ref.read(highlightsMapProvider.notifier).removeHighlight(book.id, id),
       onSearchInBook: (query) =>
@@ -2166,14 +2371,52 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
           ? null
           : () => _openChangeSourceSheet(context, book),
       onOpenBookInfo: () async {
-        await context.push(
+        final result = await context.push<Object?>(
           '/book-info',
-          extra: BookInfoRouteArgs(initialBook: book),
+          extra: BookInfoRouteArgs(
+            initialBook: book,
+            initialChapters: _chapters,
+            openedFromReader: true,
+          ),
         );
-        final refreshedChapters =
-            await ref.read(chapterRepositoryProvider).listChapters(book.id);
-        if (mounted && refreshedChapters.isNotEmpty) {
-          setState(() => _chapters = refreshedChapters);
+        if (!mounted) {
+          return;
+        }
+        final isOnShelf = _findBook(ref.read(booksProvider), book.id) != null;
+        if (result is BookInfoPopResult) {
+          final nextChapters = result.chapters.isNotEmpty
+              ? result.chapters
+              : isOnShelf
+                  ? await ref
+                      .read(chapterRepositoryProvider)
+                      .listChapters(book.id)
+                  : _chapters;
+          if (!mounted) {
+            return;
+          }
+          setState(() {
+            if (!isOnShelf) {
+              _transientBook = result.book;
+            }
+            if (nextChapters.isNotEmpty) {
+              _chapters = nextChapters;
+            }
+            if (result.chapterIndex != null) {
+              _externalJumpToken++;
+              _externalJump = (
+                token: _externalJumpToken,
+                chapterIndex: result.chapterIndex!,
+              );
+            }
+          });
+          return;
+        }
+        if (isOnShelf) {
+          final refreshedChapters =
+              await ref.read(chapterRepositoryProvider).listChapters(book.id);
+          if (mounted && refreshedChapters.isNotEmpty) {
+            setState(() => _chapters = refreshedChapters);
+          }
         }
       },
       onOpenChapterDownload: book.isLocal || book.mediaType != BookMediaType.text
@@ -2360,11 +2603,15 @@ class _MediaBookChapterHost extends ConsumerStatefulWidget {
     required this.bookId,
     required this.fallbackTitle,
     required this.builder,
+    this.transientBook,
+    this.transientChapters = const <BookChapter>[],
     this.keepSnapshotWhenRemovedFromShelf = false,
   });
 
   final String bookId;
   final String fallbackTitle;
+  final Book? transientBook;
+  final List<BookChapter> transientChapters;
   final bool keepSnapshotWhenRemovedFromShelf;
   final Widget Function(
     BuildContext context,
@@ -2389,12 +2636,15 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
   @override
   void initState() {
     super.initState();
+    _cachedBook = widget.transientBook;
+    _chapters = widget.transientChapters;
     unawaited(_load());
   }
 
   Future<void> _load() async {
     final books = ref.read(booksProvider);
-    final book = _findBook(books, widget.bookId);
+    final shelfBook = _findBook(books, widget.bookId);
+    final book = shelfBook ?? _cachedBook;
     if (book == null) {
       if (mounted) {
         setState(() {
@@ -2405,6 +2655,15 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
       return;
     }
     _cachedBook = book;
+    if (shelfBook == null && _chapters.isNotEmpty) {
+      if (mounted) {
+        setState(() {
+          _loaded = true;
+          _loadError = null;
+        });
+      }
+      return;
+    }
     if (mounted && _loadError != null) {
       setState(() {
         _loaded = false;
@@ -2412,8 +2671,12 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
       });
     }
     try {
-      final chapters =
-          await ref.read(onlineBookServiceProvider).ensureChaptersLoaded(book);
+      final chapters = shelfBook != null
+          ? await ref.read(onlineBookServiceProvider).ensureChaptersLoaded(book)
+          : await ref.read(onlineBookServiceProvider).loadCatalogForDownload(
+                book,
+                isCancelled: () => !mounted,
+              );
       if (!mounted) {
         return;
       }
@@ -2442,7 +2705,10 @@ class _MediaBookChapterHostState extends ConsumerState<_MediaBookChapterHost> {
       _cachedBook = shelfBook;
     }
     final book = shelfBook ??
-        (widget.keepSnapshotWhenRemovedFromShelf ? _cachedBook : null);
+        ((widget.keepSnapshotWhenRemovedFromShelf ||
+                widget.transientBook != null)
+            ? _cachedBook
+            : null);
     if (book == null) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.fallbackTitle)),
@@ -2545,14 +2811,22 @@ Future<bool> _verifyMediaChallenge(
 }
 
 class _AudioRoute extends StatelessWidget {
-  const _AudioRoute({required this.bookId});
+  const _AudioRoute({
+    required this.bookId,
+    this.transientBook,
+    this.transientChapters = const <BookChapter>[],
+  });
 
   final String bookId;
+  final Book? transientBook;
+  final List<BookChapter> transientChapters;
 
   @override
   Widget build(BuildContext context) {
     return _MediaBookChapterHost(
       bookId: bookId,
+      transientBook: transientBook,
+      transientChapters: transientChapters,
       fallbackTitle: '有声听书',
       builder: (ctx, ref, book, chapters, headers, onChapterChanged) {
         return AudioPlayScreen(
@@ -2576,14 +2850,22 @@ class _AudioRoute extends StatelessWidget {
 }
 
 class _MangaRoute extends StatelessWidget {
-  const _MangaRoute({required this.bookId});
+  const _MangaRoute({
+    required this.bookId,
+    this.transientBook,
+    this.transientChapters = const <BookChapter>[],
+  });
 
   final String bookId;
+  final Book? transientBook;
+  final List<BookChapter> transientChapters;
 
   @override
   Widget build(BuildContext context) {
     return _MediaBookChapterHost(
       bookId: bookId,
+      transientBook: transientBook,
+      transientChapters: transientChapters,
       fallbackTitle: '漫画阅读',
       builder: (_, ref, book, chapters, headers, onChapterChanged) {
         return MangaReaderScreen(
@@ -2604,15 +2886,23 @@ class _MangaRoute extends StatelessWidget {
 }
 
 class _VideoRoute extends ConsumerWidget {
-  const _VideoRoute({required this.bookId});
+  const _VideoRoute({
+    required this.bookId,
+    this.transientBook,
+    this.transientChapters = const <BookChapter>[],
+  });
 
   final String bookId;
+  final Book? transientBook;
+  final List<BookChapter> transientChapters;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final shelfBooks = ref.watch(booksProvider);
     return _MediaBookChapterHost(
       bookId: bookId,
+      transientBook: transientBook,
+      transientChapters: transientChapters,
       fallbackTitle: '视频播放',
       keepSnapshotWhenRemovedFromShelf: true,
       builder: (_, innerRef, book, chapters, headers, onChapterChanged) {
@@ -2683,108 +2973,108 @@ class _SourceDebugRoute extends ConsumerWidget {
   }
 }
 
+Future<void> _openSourceLogin(
+  BuildContext context,
+  WidgetRef ref,
+  BookSource source,
+) async {
+  final onlineService = ref.read(onlineBookServiceProvider);
+  if (source.hasWebLoginUrl) {
+    final rawUrl = source.loginUrl?.trim() ?? '';
+    await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+      url: rawUrl,
+      title: '${source.name} - 登录',
+    );
+    return;
+  }
+
+  String? webLoginUrl;
+  if (source.isQysg || source.hasJsLoginUi || source.loginJs != null) {
+    try {
+      webLoginUrl = await onlineService.resolveLoginWebUrl(source);
+    } catch (_) {}
+  }
+
+  List<RowUiItem> fields = BookSource.parseLoginUi(source.loginUi);
+  if (fields.isEmpty && (source.hasJsLoginUi || source.isQysg)) {
+    try {
+      fields = await onlineService.resolveLoginUi(source);
+    } catch (_) {}
+  }
+
+  if (!context.mounted) return;
+  if (fields.isEmpty &&
+      webLoginUrl != null &&
+      (webLoginUrl.startsWith('http://') ||
+          webLoginUrl.startsWith('https://'))) {
+    await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+      url: webLoginUrl,
+      title: '${source.name} - 登录',
+    );
+    return;
+  }
+
+  if (fields.isEmpty &&
+      !source.isQysg &&
+      source.loginJs == null &&
+      !source.hasJsLoginUi) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text('该书源未配置登录功能'),
+      ),
+    );
+    return;
+  }
+
+  await showReaderSourceLoginUiSheet(
+    context: context,
+    source: source,
+    fields: fields,
+    webLoginUrl: webLoginUrl,
+    onSaveVariables: (variableJson) => ref
+        .read(sourcesProvider.notifier)
+        .saveSourceVariable(source, variableJson),
+    onOpenWebUrl: (url, title, headers) async {
+      final res = await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+        url: url,
+        title: title,
+        headers: headers,
+      );
+      return res.completed;
+    },
+    onExecuteAction: (action, formValues) async {
+      final res = await onlineService.executeLoginAction(
+        source,
+        action,
+        formValues: formValues,
+        onVariableChanged: (variable) {
+          unawaited(
+            ref
+                .read(sourcesProvider.notifier)
+                .saveSourceVariable(source, variable),
+          );
+        },
+      );
+      if (res.updatedVariable != null) {
+        await ref
+            .read(sourcesProvider.notifier)
+            .saveSourceVariable(source, res.updatedVariable!);
+      }
+      return ReaderLoginActionFeedback(
+        updatedVariable: res.updatedVariable,
+        updatedUiData: res.updatedUiData,
+        refreshUi: res.refreshUi,
+        toasts: res.toasts,
+        message: res.value?.toString(),
+      );
+    },
+    onRefreshFields: () => onlineService.resolveLoginUi(source),
+  );
+}
+
 class _SourcesRoute extends ConsumerWidget {
   const _SourcesRoute();
-
-  Future<void> _openSourceLogin(
-    BuildContext context,
-    WidgetRef ref,
-    BookSource source,
-  ) async {
-    final onlineService = ref.read(onlineBookServiceProvider);
-    if (source.hasWebLoginUrl) {
-      final rawUrl = source.loginUrl?.trim() ?? '';
-      await ref.read(webViewBridgeProvider).openInteractiveBrowser(
-        url: rawUrl,
-        title: '${source.name} - 登录',
-      );
-      return;
-    }
-
-    String? webLoginUrl;
-    if (source.isQysg || source.hasJsLoginUi || source.loginJs != null) {
-      try {
-        webLoginUrl = await onlineService.resolveLoginWebUrl(source);
-      } catch (_) {}
-    }
-
-    List<RowUiItem> fields = BookSource.parseLoginUi(source.loginUi);
-    if (fields.isEmpty && (source.hasJsLoginUi || source.isQysg)) {
-      try {
-        fields = await onlineService.resolveLoginUi(source);
-      } catch (_) {}
-    }
-
-    if (!context.mounted) return;
-    if (fields.isEmpty &&
-        webLoginUrl != null &&
-        (webLoginUrl.startsWith('http://') ||
-            webLoginUrl.startsWith('https://'))) {
-      await ref.read(webViewBridgeProvider).openInteractiveBrowser(
-        url: webLoginUrl,
-        title: '${source.name} - 登录',
-      );
-      return;
-    }
-
-    if (fields.isEmpty &&
-        !source.isQysg &&
-        source.loginJs == null &&
-        !source.hasJsLoginUi) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text('该书源未配置登录功能'),
-        ),
-      );
-      return;
-    }
-
-    await showReaderSourceLoginUiSheet(
-      context: context,
-      source: source,
-      fields: fields,
-      webLoginUrl: webLoginUrl,
-      onSaveVariables: (variableJson) => ref
-          .read(sourcesProvider.notifier)
-          .saveSourceVariable(source, variableJson),
-      onOpenWebUrl: (url, title, headers) async {
-        final res = await ref.read(webViewBridgeProvider).openInteractiveBrowser(
-          url: url,
-          title: title,
-          headers: headers,
-        );
-        return res.completed;
-      },
-      onExecuteAction: (action, formValues) async {
-        final res = await onlineService.executeLoginAction(
-          source,
-          action,
-          formValues: formValues,
-          onVariableChanged: (variable) {
-            unawaited(
-              ref
-                  .read(sourcesProvider.notifier)
-                  .saveSourceVariable(source, variable),
-            );
-          },
-        );
-        if (res.updatedVariable != null) {
-          await ref
-              .read(sourcesProvider.notifier)
-              .saveSourceVariable(source, res.updatedVariable!);
-        }
-        return ReaderLoginActionFeedback(
-          updatedVariable: res.updatedVariable,
-          updatedUiData: res.updatedUiData,
-          refreshUi: res.refreshUi,
-          toasts: res.toasts,
-          message: res.value?.toString(),
-        );
-      },
-      onRefreshFields: () => onlineService.resolveLoginUi(source),
-    );
-  }
 
   Future<void> _openSourceVariable(
     BuildContext context,

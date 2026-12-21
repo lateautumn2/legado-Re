@@ -24,29 +24,18 @@ class AppearancePanel extends StatelessWidget {
         return '护眼暖纸';
       case ThemePreset.inkDark:
         return '暗夜深色';
-    }
-  }
-
-  String _accentLabel(AccentPreset accent) {
-    switch (accent) {
-      case AccentPreset.slateTeal:
-        return '青黛';
-      case AccentPreset.terracotta:
-        return '陶土';
-      case AccentPreset.indigoInk:
-        return '靛蓝';
-      case AccentPreset.forestMoss:
-        return '苔绿';
+      case ThemePreset.mistBlue:
+        return '雾蓝';
+      case ThemePreset.softPink:
+        return '浅粉';
+      case ThemePreset.softOrange:
+        return '橘黄';
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isDark =
-        settings.themePreset == ThemePreset.inkDark ||
-        settings.themePreset == ThemePreset.system &&
-            MediaQuery.platformBrightnessOf(context) == Brightness.dark;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -93,10 +82,10 @@ class AppearancePanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('阅读纸张', style: Theme.of(context).textTheme.titleMedium),
+              Text('主题色', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 4),
               Text(
-                '用于「Re 原色」和不跟随应用风格的阅读页',
+                '应用风格与阅读页共用所选主题色',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
@@ -110,118 +99,57 @@ class AppearancePanel extends StatelessWidget {
                     if (i > 0) const SizedBox(height: 10),
                     Row(
                       children: <Widget>[
-                        for (
-                          var j = i;
-                          j < i + 2 && j < ThemePreset.values.length;
-                          j++
-                        ) ...<Widget>[
-                          if (j > i) const SizedBox(width: 10),
-                          Expanded(
-                            child: PaperThemeSwatch(
-                              preset: ThemePreset.values[j],
-                              accentPreset: settings.accentPreset,
-                              customAccentRgb: settings.activeAccentRgb,
-                              label: _themeLabel(ThemePreset.values[j]),
-                              selected:
-                                  settings.themePreset == ThemePreset.values[j],
-                              onTap: () => onUpdateSettings(
-                                settings.copyWith(
-                                  themePreset: ThemePreset.values[j],
-                                ),
+                        Expanded(
+                          child: PaperThemeSwatch(
+                            preset: ThemePreset.values[i],
+                            accentPreset: settings.accentPreset,
+                            label: _themeLabel(ThemePreset.values[i]),
+                            selected:
+                                settings.activeAccentRgb == null &&
+                                settings.themePreset == ThemePreset.values[i],
+                            onTap: () => onUpdateSettings(
+                              settings.copyWith(
+                                themePreset: ThemePreset.values[i],
+                                useCustomAccent: false,
                               ),
                             ),
                           ),
-                        ],
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: i + 1 < ThemePreset.values.length
+                              ? PaperThemeSwatch(
+                                  preset: ThemePreset.values[i + 1],
+                                  accentPreset: settings.accentPreset,
+                                  label: _themeLabel(ThemePreset.values[i + 1]),
+                                  selected:
+                                      settings.activeAccentRgb == null &&
+                                      settings.themePreset ==
+                                          ThemePreset.values[i + 1],
+                                  onTap: () => onUpdateSettings(
+                                    settings.copyWith(
+                                      themePreset: ThemePreset.values[i + 1],
+                                      useCustomAccent: false,
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                       ],
                     ),
                   ],
                 ],
               ),
-              const SizedBox(height: 14),
-              const HairlineDivider(),
               const SizedBox(height: 12),
-              Text('低饱和强调色', style: Theme.of(context).textTheme.titleSmall),
-              const SizedBox(height: 10),
-              Row(
-                children: AccentPreset.values
-                    .map((accent) {
-                      final selected =
-                          settings.activeAccentRgb == null &&
-                          settings.accentPreset == accent;
-                      final swatch = AppTokens.accentSwatchColor(
-                        accent,
-                        isDark: isDark,
-                      );
-                      return Expanded(
-                        child: AppPressInkWell(
-                          onTap: () => onUpdateSettings(
-                            settings.copyWith(
-                              accentPreset: accent,
-                              useCustomAccent: false,
-                            ),
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Column(
-                              children: <Widget>[
-                                Container(
-                                  width: 32,
-                                  height: 32,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: tokens.cardSurface,
-                                    border: Border.all(
-                                      color: selected
-                                          ? swatch
-                                          : tokens.hairlineBorder,
-                                      width: selected
-                                          ? 2.0
-                                          : tokens.hairlineWidth,
-                                    ),
-                                  ),
-                                  padding: const EdgeInsets.all(4),
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: swatch,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  _accentLabel(accent),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: selected
-                                        ? tokens.inkPrimary
-                                        : tokens.inkMuted,
-                                    fontWeight: selected
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    })
-                    .toList(growable: false),
-              ),
-              const SizedBox(height: 8),
               const HairlineDivider(),
               AppPressInkWell(
                 onTap: () async {
                   final rgb = await showFloatingSheet<int>(
                     context: context,
-                    title: '自定义强调色',
+                    title: '自定义主题色',
                     builder: (_) => CustomAccentPicker(
                       initialColor: settings.customAccentRgb == null
-                          ? AppTokens.accentSwatchColor(
-                              settings.accentPreset,
-                              isDark: isDark,
-                            )
+                          ? tokens.accent
                           : Color(0xff000000 | settings.customAccentRgb!),
                       paper: settings.themePreset,
                     ),
@@ -254,7 +182,7 @@ class AppearancePanel extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          '自定义强调色',
+                          '自定义主题色',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       ),

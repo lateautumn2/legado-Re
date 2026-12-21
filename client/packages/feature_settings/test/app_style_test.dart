@@ -43,11 +43,12 @@ void main() {
       appStyle: style,
       customAccentRgb: rgb,
     );
-    expect(resolve(0x673388).accent, resolve(null).accent);
+    expect(resolve(0x673388).accent, const Color(0xff673388));
+    expect(resolve(0x673388).canvasBg, isNot(resolve(null).canvasBg));
   });
 
   testWidgets(
-    'pick, validate and remember a custom accent alongside four presets',
+    'pick, validate and remember a custom theme color alongside presets',
     (tester) async {
       tester.view.physicalSize = const Size(320, 660);
       tester.view.devicePixelRatio = 1;
@@ -77,10 +78,12 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      for (final label in ['青黛', '陶土', '靛蓝', '苔绿']) {
+      expect(find.text('主题色'), findsOneWidget);
+      expect(find.text('强调色'), findsNothing);
+      for (final label in ['雾蓝', '浅粉', '橘黄']) {
         expect(find.text(label), findsOneWidget);
       }
-      await tap('自定义强调色');
+      await tap('自定义主题色');
       final field = find.byType(TextField);
       String code() => tester.widget<TextField>(field).controller!.text;
       final initial = code();
@@ -109,10 +112,10 @@ void main() {
         ).colorScheme.primary,
         const Color(0xff673388),
       );
-      await tap('苔绿');
-      expect(settings.accentPreset, AccentPreset.forestMoss);
+      await tap('雾蓝');
+      expect(settings.themePreset, ThemePreset.mistBlue);
       expect(settings.activeAccentRgb, isNull);
-      await tap('自定义强调色');
+      await tap('自定义主题色');
       expect(code(), '#673388');
       await tester.enterText(field, '115599');
       await tester.binding.handlePopRoute();
@@ -145,10 +148,11 @@ void main() {
     expect(migratedFloating.appStyle, AppStyle.aurora);
   });
 
-  test('every finish round trips with readable text and a distinct canvas', () {
+  test('every finish round trips with readable text and inherits theme color', () {
     expect(AppStyle.values, hasLength(4));
-    final backgrounds = <Color>{};
+    final radii = <double>{};
     const old = AppSettings(themePreset: ThemePreset.warmPaper);
+    final baseTokens = AppTokens.warmPaper();
     for (final style in AppStyle.values) {
       final saved = old.copyWith(appStyle: style);
       expect(AppSettings.fromJson(saved.toJson()), saved);
@@ -159,7 +163,9 @@ void main() {
       );
       final tokens = theme.extension<AppTokens>()!;
       expect(tokens.appStyle, style);
-      expect(backgrounds.add(tokens.canvasBg), isTrue, reason: style.name);
+      expect(tokens.canvasBg, baseTokens.canvasBg);
+      expect(tokens.accent, baseTokens.accent);
+      expect(radii.add(tokens.radiusCard), isTrue, reason: style.name);
       for (final bg in [
         tokens.canvasBg,
         tokens.cardSurface,

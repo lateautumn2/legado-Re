@@ -67,6 +67,7 @@ class BookshelfScreen extends StatefulWidget {
     this.onUpdateBook,
     this.onOpenChangeSource,
     this.onEditBookSource,
+    this.onLoginBookSource,
     this.onClearBookCache,
     this.onDownloadWholeBook,
     this.onDeleteBook,
@@ -99,6 +100,7 @@ class BookshelfScreen extends StatefulWidget {
   final Future<void> Function(Book updated)? onUpdateBook;
   final ValueChanged<Book>? onOpenChangeSource;
   final ValueChanged<Book>? onEditBookSource;
+  final ValueChanged<Book>? onLoginBookSource;
   final Future<int> Function(Book book)? onClearBookCache;
   final ValueChanged<Book>? onDownloadWholeBook;
   final ValueChanged<Book>? onDeleteBook;
@@ -832,14 +834,15 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                   );
                 },
               ),
-            (
-              icon: Icons.menu_book_outlined,
-              label: '开始阅读',
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                widget.onOpenBook(book);
-              },
-            ),
+            if (!book.isLocal && widget.onLoginBookSource != null)
+              (
+                icon: Icons.login_rounded,
+                label: '书源登录',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  widget.onLoginBookSource!(book);
+                },
+              ),
           ];
 
           final showCopyUrl = !book.isLocal && book.bookUrl.isNotEmpty;

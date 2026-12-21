@@ -72,6 +72,10 @@ class AppTokens extends ThemeExtension<AppTokens> {
 
   static Color accentSwatchColor(AccentPreset preset, {required bool isDark}) {
     switch (preset) {
+      case AccentPreset.pureWhite:
+        return isDark ? const Color(0xFFFFFFFF) : const Color(0xFF4F545A);
+      case AccentPreset.pureBlack:
+        return isDark ? const Color(0xFFB5BAC0) : const Color(0xFF000000);
       case AccentPreset.slateTeal:
         return isDark ? const Color(0xFF81C1B3) : const Color(0xFF315F57);
       case AccentPreset.terracotta:
@@ -83,8 +87,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     }
   }
 
-  factory AppTokens.paperLight(AccentPreset accentPreset) {
-    final accent = accentSwatchColor(accentPreset, isDark: false);
+  factory AppTokens.paperLight([AccentPreset accentPreset = AccentPreset.pureWhite]) {
+    const accent = Color(0xFF34567A);
     return AppTokens(
       canvasBg: const Color(0xFFF5F8FC),
       cardSurface: const Color(0xFFFFFFFF),
@@ -101,8 +105,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     );
   }
 
-  factory AppTokens.warmPaper(AccentPreset accentPreset) {
-    final accent = accentSwatchColor(accentPreset, isDark: false);
+  factory AppTokens.warmPaper([AccentPreset accentPreset = AccentPreset.pureWhite]) {
+    const accent = Color(0xFF7A5532);
     return AppTokens(
       canvasBg: const Color(0xFFEFE8DC),
       cardSurface: const Color(0xFFFAF6EE),
@@ -119,8 +123,8 @@ class AppTokens extends ThemeExtension<AppTokens> {
     );
   }
 
-  factory AppTokens.inkDark(AccentPreset accentPreset) {
-    final accent = accentSwatchColor(accentPreset, isDark: true);
+  factory AppTokens.inkDark([AccentPreset accentPreset = AccentPreset.pureWhite]) {
+    const accent = Color(0xFFA9C7C1);
     return AppTokens(
       canvasBg: const Color(0xFF0B0C0F),
       cardSurface: const Color(0xFF171A1C),
@@ -134,6 +138,87 @@ class AppTokens extends ThemeExtension<AppTokens> {
       shadowColor: const Color(0x4D000000),
       highlightPalette: ReaderHighlightPalette.inkDark,
       pageCurl: ReaderPageCurlTokens.inkDark,
+    );
+  }
+
+  factory AppTokens.mistBlue([AccentPreset accentPreset = AccentPreset.pureWhite]) {
+    const accent = Color(0xFF2D5D88);
+    const canvas = Color(0xFFE8F0F6);
+    const card = Color(0xFFF6FAFD);
+    return AppTokens(
+      canvasBg: canvas,
+      cardSurface: card,
+      cardSurfaceSubtle: const Color(0xFFDFEAF3),
+      hairlineBorder: const Color(0xFFCBD9E6),
+      inkPrimary: const Color(0xFF162536),
+      inkSecondary: const Color(0xFF3B5066),
+      inkMuted: const Color(0xFF4D647C),
+      accent: accent,
+      accentSoft: accent.withValues(alpha: 0.11),
+      shadowColor: const Color(0x14162536),
+      highlightPalette: ReaderHighlightPalette.paperLight,
+      pageCurl: const ReaderPageCurlTokens(
+        pageBgOpaque: canvas,
+        backBase: card,
+        backFold: Color(0xFFD5E2ED),
+        creaseHighlight: Color(0x5CFFFFFF),
+        shadowCast: Color(0x3F162536),
+        shadowInner: Color(0x1B162536),
+      ),
+    );
+  }
+
+  factory AppTokens.softPink([AccentPreset accentPreset = AccentPreset.pureWhite]) {
+    const accent = Color(0xFF8F3F58);
+    const canvas = Color(0xFFF7ECEF);
+    const card = Color(0xFFFDF7F8);
+    return AppTokens(
+      canvasBg: canvas,
+      cardSurface: card,
+      cardSurfaceSubtle: const Color(0xFFF2E2E7),
+      hairlineBorder: const Color(0xFFE5CFD6),
+      inkPrimary: const Color(0xFF331E25),
+      inkSecondary: const Color(0xFF61414B),
+      inkMuted: const Color(0xFF734F5B),
+      accent: accent,
+      accentSoft: accent.withValues(alpha: 0.11),
+      shadowColor: const Color(0x14331E25),
+      highlightPalette: ReaderHighlightPalette.warmPaper,
+      pageCurl: const ReaderPageCurlTokens(
+        pageBgOpaque: canvas,
+        backBase: card,
+        backFold: Color(0xFFEAD4DA),
+        creaseHighlight: Color(0x5CFFFFFF),
+        shadowCast: Color(0x3F331E25),
+        shadowInner: Color(0x1B331E25),
+      ),
+    );
+  }
+
+  factory AppTokens.softOrange([AccentPreset accentPreset = AccentPreset.pureWhite]) {
+    const accent = Color(0xFF995314);
+    const canvas = Color(0xFFF9EFE2);
+    const card = Color(0xFFFFF9F1);
+    return AppTokens(
+      canvasBg: canvas,
+      cardSurface: card,
+      cardSurfaceSubtle: const Color(0xFFF3E4D0),
+      hairlineBorder: const Color(0xFFE6D1B6),
+      inkPrimary: const Color(0xFF352312),
+      inkSecondary: const Color(0xFF66482D),
+      inkMuted: const Color(0xFF735336),
+      accent: accent,
+      accentSoft: accent.withValues(alpha: 0.11),
+      shadowColor: const Color(0x14352312),
+      highlightPalette: ReaderHighlightPalette.warmPaper,
+      pageCurl: const ReaderPageCurlTokens(
+        pageBgOpaque: canvas,
+        backBase: card,
+        backFold: Color(0xFFEBD6BA),
+        creaseHighlight: Color(0x5CFFFFFF),
+        shadowCast: Color(0x3F352312),
+        shadowInner: Color(0x1B352312),
+      ),
     );
   }
 

@@ -5,12 +5,12 @@ import 'package:core_domain/src/models/tts_settings.dart';
 import 'package:core_domain/src/models/txt_toc_rule.dart';
 import 'package:core_domain/src/models/webdav_sync_settings.dart';
 
-/// App chrome is independent of the paper the reader is using.
-/// Classic follows the existing paper/ink and accent preferences.
+/// App chrome geometry/material is independent of the chosen theme color.
+/// All styles inherit colors and brightness from the selected [ThemePreset].
 enum AppStyle {
-  liquidGlass(true),
-  aurora(true),
-  editorial(true),
+  liquidGlass(null),
+  aurora(null),
+  editorial(null),
   classic(null);
 
   const AppStyle(this.isDark);
@@ -18,9 +18,24 @@ enum AppStyle {
   final bool? isDark;
 }
 
-enum ThemePreset { system, paperLight, warmPaper, inkDark }
+enum ThemePreset {
+  system,
+  paperLight,
+  warmPaper,
+  inkDark,
+  mistBlue,
+  softPink,
+  softOrange,
+}
 
-enum AccentPreset { slateTeal, terracotta, indigoInk, forestMoss }
+enum AccentPreset {
+  pureWhite,
+  pureBlack,
+  slateTeal,
+  terracotta,
+  indigoInk,
+  forestMoss,
+}
 
 enum BookshelfLayout { grid, list }
 
@@ -564,7 +579,7 @@ class AppSettings {
   const AppSettings({
     this.appStyle = AppStyle.classic,
     this.themePreset = ThemePreset.paperLight,
-    this.accentPreset = AccentPreset.slateTeal,
+    this.accentPreset = AccentPreset.pureWhite,
     this.customAccentRgb,
     this.useCustomAccent = false,
     this.bookshelfLayout = BookshelfLayout.grid,
@@ -654,7 +669,7 @@ class AppSettings {
       accentPreset: _enumByName(
         AccentPreset.values,
         json['accentPreset'],
-        AccentPreset.slateTeal,
+        AccentPreset.pureWhite,
       ),
       customAccentRgb: switch (json['customAccentRgb']) {
         final int rgb when rgb >= 0 && rgb <= 0xffffff => rgb,

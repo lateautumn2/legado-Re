@@ -169,6 +169,11 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
           coverBytes = null;
         }
       }
+      final downloadConcurrency = ref
+          .read(appSettingsProvider)
+          .sourceSettings
+          .downloadConcurrency
+          .clamp(1, 8);
       setState(() => _downloading = true);
       final output = await ref
           .read(bookDirectoryMigrationProvider)
@@ -184,7 +189,7 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
               ),
               selectedSubset: subset,
               format: _format,
-              concurrency: 3,
+              concurrency: downloadConcurrency,
               maxRetries: 2,
               coverBytes: coverBytes,
               transformContent: activeRules.isEmpty

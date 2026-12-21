@@ -570,7 +570,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   }
 
   void setThemePreset(ThemePreset preset) {
-    updateSettings(state.copyWith(themePreset: preset));
+    updateSettings(state.copyWith(themePreset: preset, useCustomAccent: false));
   }
 
   void toggleBookshelfLayout() {

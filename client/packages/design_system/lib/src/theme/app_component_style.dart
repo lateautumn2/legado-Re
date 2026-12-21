@@ -135,9 +135,9 @@ class AppComponentStyle {
       AppStyle.liquidGlass => BorderSide.none,
       AppStyle.aurora => BorderSide(
         color: Color.lerp(
-          Colors.white.withValues(alpha: .10),
-          tokens.accent.withValues(alpha: .24),
-          .50,
+          tokens.hairlineBorder.withValues(alpha: .70),
+          tokens.accent.withValues(alpha: .28),
+          .45,
         )!,
         width: tokens.hairlineWidth,
       ),
@@ -241,7 +241,7 @@ class AppComponentStyle {
                 offset: const Offset(0, 12),
               ),
               BoxShadow(
-                color: Colors.black.withValues(alpha: .22),
+                color: tokens.shadowColor.withValues(alpha: .65),
                 blurRadius: 8,
                 spreadRadius: -2,
                 offset: const Offset(0, 3),
