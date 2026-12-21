@@ -19,7 +19,7 @@ void main() {
     ),
   ];
 
-  for (final layout in BookshelfLayout.values) {
+  for (final layout in const [BookshelfLayout.grid, BookshelfLayout.list]) {
     testWidgets('only the active book shows a top-right loader ($layout)', (
       tester,
     ) async {

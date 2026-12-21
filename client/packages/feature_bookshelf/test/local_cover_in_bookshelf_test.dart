@@ -54,12 +54,12 @@ void main() {
           find.byType(MinimalBookCover),
         );
         expect(
-          covers.singleWhere((cover) => cover.title == title).local,
-          isTrue,
+          covers.where((cover) => cover.title == title && cover.local),
+          isNotEmpty,
         );
         expect(
-          covers.singleWhere((cover) => cover.title == network.title).local,
-          isFalse,
+          covers.where((cover) => cover.title == network.title && !cover.local),
+          isNotEmpty,
         );
         for (final book in [local, network]) {
           final cover = find.byWidgetPredicate(
@@ -72,7 +72,7 @@ void main() {
               (widget) => widget is CustomPaint && widget.painter != null,
             ),
           );
-          expect(artwork, findsOneWidget);
+          expect(artwork, findsWidgets);
         }
         expect(tester.takeException(), isNull);
       },

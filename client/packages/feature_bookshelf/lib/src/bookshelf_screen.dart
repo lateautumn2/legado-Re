@@ -5,41 +5,10 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Geometry and the original fixed-layout cover for one shelf transition.
-class ShelfCoverOrigin {
-  ShelfCoverOrigin(this.bookId);
-  final String bookId;
-  final _key = GlobalKey();
-  final hidden = ValueNotifier(false);
+import 'archive_shelf/archive_cover_plane.dart';
+import 'archive_shelf/archive_shelf_carousel.dart';
 
-  Widget wrap(Widget cover) => ValueListenableBuilder<bool>(
-    valueListenable: hidden,
-    child: cover,
-    builder: (_, hide, child) =>
-        Opacity(key: _key, opacity: hide ? 0 : 1, child: child),
-  );
-
-  Widget? get cover => (_key.currentWidget as Opacity?)?.child;
-
-  Rect? get bounds {
-    final context = _key.currentContext;
-    if (context == null || !context.mounted) return null;
-    final box = context.findRenderObject();
-    if (box is! RenderBox || !box.attached || !box.hasSize || box.size.isEmpty) {
-      return null;
-    }
-    final rect = box.localToGlobal(Offset.zero) & box.size;
-    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
-    if (viewport is RenderBox &&
-        viewport.hasSize &&
-        !(viewport.localToGlobal(Offset.zero) & viewport.size).contains(
-          rect.center,
-        )) {
-      return null;
-    }
-    return rect.isFinite ? rect : null;
-  }
-}
+export 'archive_shelf/archive_cover_plane.dart' show ShelfCoverOrigin;
 
 class BookshelfScreen extends StatefulWidget {
   const BookshelfScreen({
@@ -55,6 +24,7 @@ class BookshelfScreen extends StatefulWidget {
     this.onOpenFromCover,
     required this.onOpenBookInfo,
     required this.onToggleLayout,
+    this.onSelectLayout,
     required this.onChangeSort,
     this.onChangeGridColumns,
     this.onImportLocalBook,
@@ -85,6 +55,7 @@ class BookshelfScreen extends StatefulWidget {
   final void Function(Book, ShelfCoverOrigin)? onOpenFromCover;
   final ValueChanged<Book> onOpenBookInfo;
   final VoidCallback onToggleLayout;
+  final ValueChanged<BookshelfLayout>? onSelectLayout;
   final ValueChanged<BookshelfSort> onChangeSort;
   final ValueChanged<int>? onChangeGridColumns;
   final VoidCallback? onImportLocalBook;
@@ -628,19 +599,48 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
             children: <Widget>[
               MinimalSettingRow(
                 title: '视图样式',
-                subtitle: widget.layout == BookshelfLayout.grid
-                    ? '当前为网格书架 (${widget.gridColumns} 列)'
-                    : '当前为列表书架',
-                trailing: MinimalPill(
-                  label:
-                      widget.layout == BookshelfLayout.grid ? '切换列表' : '切换网格',
-                  selected: true,
-                  onTap: () {
-                    widget.onToggleLayout();
-                    Navigator.of(sheetContext).pop();
-                  },
-                ),
+                subtitle: switch (widget.layout) {
+                  BookshelfLayout.grid => '当前为网格书架 (${widget.gridColumns} 列)',
+                  BookshelfLayout.list => '当前为列表书架',
+                  BookshelfLayout.shelf3d => '当前为立体书架列',
+                },
+                trailing: widget.onSelectLayout == null
+                    ? MinimalPill(
+                        label: switch (widget.layout) {
+                          BookshelfLayout.grid => '切换列表',
+                          BookshelfLayout.list => '切换书架列',
+                          BookshelfLayout.shelf3d => '切换网格',
+                        },
+                        selected: true,
+                        onTap: () {
+                          widget.onToggleLayout();
+                          Navigator.of(sheetContext).pop();
+                        },
+                      )
+                    : null,
               ),
+              if (widget.onSelectLayout != null) ...<Widget>[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <(BookshelfLayout, String)>[
+                    (BookshelfLayout.grid, '网格'),
+                    (BookshelfLayout.list, '列表'),
+                    (BookshelfLayout.shelf3d, '立体书架列'),
+                  ].map((entry) {
+                    final (mode, label) = entry;
+                    return MinimalPill(
+                      label: label,
+                      selected: widget.layout == mode,
+                      onTap: () {
+                        widget.onSelectLayout!(mode);
+                        Navigator.of(sheetContext).pop();
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
               if (widget.onChangeGridColumns != null) ...<Widget>[
                 const HairlineDivider(),
                 const SizedBox(height: 12),
@@ -1114,7 +1114,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     final visibleBooks = _visibleBooks;
     final resume = _lastReadBook(visibleBooks);
     _origins.removeWhere(
-      (_, origin) => origin._key.currentContext == null && !origin.hidden.value,
+      (_, origin) => !origin.isAttached && !origin.hidden.value,
     );
 
     return Column(
@@ -1192,18 +1192,23 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       ),
                     ),
                     Tooltip(
-                      message: widget.layout == BookshelfLayout.grid
-                          ? '切换列表视图'
-                          : '切换网格视图',
+                      message: switch (widget.layout) {
+                        BookshelfLayout.grid => '切换列表视图',
+                        BookshelfLayout.list => '切换立体书架列',
+                        BookshelfLayout.shelf3d => '切换网格视图',
+                      },
                       child: AppPressInkWell(
                         onTap: widget.onToggleLayout,
                         borderRadius: BorderRadius.circular(999),
                         child: SizedBox.square(
                           dimension: AppMetrics.tapTarget,
                           child: Icon(
-                            widget.layout == BookshelfLayout.grid
-                                ? Icons.view_list_rounded
-                                : Icons.grid_view_rounded,
+                            switch (widget.layout) {
+                              BookshelfLayout.grid => Icons.view_list_rounded,
+                              BookshelfLayout.list => Icons.view_column_rounded,
+                              BookshelfLayout.shelf3d =>
+                                Icons.grid_view_rounded,
+                            },
                             size: 19,
                             color: tokens.inkPrimary,
                           ),
@@ -1328,6 +1333,37 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                   ),
                 if (visibleBooks.isEmpty)
                   _emptyShelf(bottomPadding)
+                else if (widget.layout == BookshelfLayout.shelf3d)
+                  SliverLayoutBuilder(
+                    builder: (context, constraints) {
+                      final minHeight =
+                          (constraints.remainingPaintExtent - bottomPadding)
+                              .clamp(0.0, double.infinity);
+                      return SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            top: 6,
+                            bottom: bottomPadding,
+                          ),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: minHeight),
+                            child: Align(
+                              alignment: const Alignment(0, -0.18),
+                              child: ArchiveShelfCarousel(
+                                books: visibleBooks,
+                                coverBadgeLabel: _coverBadgeLabel,
+                                onOpenFromCover: (book, origin) => _batchMode
+                                    ? _toggleSelectBook(book.id)
+                                    : _openCover(book, origin),
+                                onOpenBookInfo: widget.onOpenBookInfo,
+                                onLongPressBook: _showBookActions,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  )
                 else if (widget.layout == BookshelfLayout.grid)
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),

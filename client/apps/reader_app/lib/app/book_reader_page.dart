@@ -3,9 +3,11 @@ import 'dart:math' as math;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
-import 'package:feature_bookshelf/feature_bookshelf.dart' show ShelfCoverOrigin;
+import 'package:feature_bookshelf/feature_bookshelf.dart'
+    show ShelfCoverOrigin, ShelfCoverPlane;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/paper_book_flight.dart';
 
 /// The reader stays mounted at its full layout size throughout the motion.
 /// Only its paint is transformed, so the chapter is not paginated repeatedly.
@@ -22,6 +24,8 @@ class BookReaderPage extends Page<void> {
 
   static const openDuration = Duration(milliseconds: 460);
   static const closeDuration = Duration(milliseconds: 360);
+  static const shelfOpenDuration = Duration(milliseconds: 680);
+  static const shelfCloseDuration = Duration(milliseconds: 520);
 
   final ShelfCoverOrigin? origin;
   final Book book;
@@ -42,11 +46,17 @@ class _BookReaderRoute extends PageRoute<void> {
   bool _coverWarmed = false;
   bool _disposed = false;
 
-  @override
-  Duration get transitionDuration => BookReaderPage.openDuration;
+  bool get _hasShelfPlane => _plane != null;
 
   @override
-  Duration get reverseTransitionDuration => BookReaderPage.closeDuration;
+  Duration get transitionDuration => _hasShelfPlane
+      ? BookReaderPage.shelfOpenDuration
+      : BookReaderPage.openDuration;
+
+  @override
+  Duration get reverseTransitionDuration => _hasShelfPlane
+      ? BookReaderPage.shelfCloseDuration
+      : BookReaderPage.closeDuration;
 
   @override
   bool get maintainState => true;
@@ -67,12 +77,18 @@ class _BookReaderRoute extends PageRoute<void> {
     _source = _page.origin;
     _anchor = _source?.bounds;
     _art = _source?.cover;
+    _plane = _source?.plane;
+    _faceSize = _source?.faceSize;
+    _occlusion = _source?.occlusion;
     if (_anchor != null && _art != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_disposed) _source!.hidden.value = true;
       });
     } else {
       _source = null;
+      _plane = null;
+      _faceSize = null;
+      _occlusion = null;
       _warmCoverImage();
     }
     animation!.addStatusListener(_trackReturn);
@@ -90,12 +106,18 @@ class _BookReaderRoute extends PageRoute<void> {
       if (_disposed || animation!.status != AnimationStatus.reverse) return;
       _anchor = _source!.bounds;
       _art = _source!.cover;
+      _plane = _source!.plane;
+      _faceSize = _source!.faceSize;
+      _occlusion = _source!.occlusion;
     });
   }
 
   ShelfCoverOrigin? _source;
   Rect? _anchor;
   Widget? _art;
+  ShelfCoverPlane? _plane;
+  Size? _faceSize;
+  Path? _occlusion;
 
   @override
   void dispose() {
@@ -251,15 +273,23 @@ class _BookReaderRoute extends PageRoute<void> {
             return _BookSurface(
               size: size,
               scrimColor: scrimColor,
+              inkColor: theme.colorScheme.onSurface,
+              paperColor: theme.colorScheme.surface,
               frame: frame,
+              rawProgress: reduced ? 1 : animation.value,
               interactive: settled || reduced,
               anchor: _anchor,
+              plane: _plane,
+              faceSize: _faceSize,
+              occlusion: _occlusion,
               coverWidget: DefaultTextStyle(
                 style: theme.textTheme.bodyMedium!,
                 child: _anchor == null || _art == null
                     ? fallbackCover
                     : SizedBox.fromSize(
-                        size: _anchor!.size,
+                        size: _plane != null && _faceSize != null
+                            ? _faceSize!
+                            : _anchor!.size,
                         child: RepaintBoundary(child: _art!),
                       ),
               ),
@@ -329,9 +359,15 @@ class _BookSurface extends StatelessWidget {
   const _BookSurface({
     required this.size,
     required this.scrimColor,
+    required this.inkColor,
+    required this.paperColor,
     required this.frame,
+    required this.rawProgress,
     required this.interactive,
     required this.anchor,
+    required this.plane,
+    required this.faceSize,
+    required this.occlusion,
     required this.coverWidget,
     required this.shadowWidget,
     required this.child,
@@ -347,9 +383,15 @@ class _BookSurface extends StatelessWidget {
 
   final Size size;
   final Color scrimColor;
+  final Color inkColor;
+  final Color paperColor;
   final _BookFrame frame;
+  final double rawProgress;
   final bool interactive;
   final Rect? anchor;
+  final ShelfCoverPlane? plane;
+  final Size? faceSize;
+  final Path? occlusion;
   final Widget coverWidget;
   final Widget shadowWidget;
   final Widget child;
@@ -365,19 +407,35 @@ class _BookSurface extends StatelessWidget {
           width: smallWidth,
           height: smallHeight,
         );
-    final book = Rect.lerp(start, Offset.zero & size, frame.size)!;
+    final travel = plane != null
+        ? PaperFlightPose.travel(rawProgress)
+        : frame.size;
+    final book = Rect.lerp(start, Offset.zero & size, travel)!;
     final width = book.width;
     final height = book.height;
-    final aspect = start.width / start.height;
+    final aspect = plane != null && faceSize != null && faceSize!.height > 0
+        ? faceSize!.width / faceSize!.height
+        : start.width / start.height;
     final coverHeight = math.min(height, width / aspect);
     final coverWidth = coverHeight * aspect;
-    final coverRect = Rect.fromLTWH(
-      book.left,
-      book.center.dy - coverHeight / 2,
-      coverWidth,
-      coverHeight,
-    );
-    final radius = Radius.circular(10 * (1 - frame.size));
+    final coverRect = plane != null && rawProgress < 0.25
+        ? Rect.lerp(
+            start,
+            Rect.fromLTWH(
+              book.left,
+              book.center.dy - coverHeight / 2,
+              coverWidth,
+              coverHeight,
+            ),
+            (rawProgress / 0.25).clamp(0.0, 1.0),
+          )!
+        : Rect.fromLTWH(
+            book.left,
+            book.center.dy - coverHeight / 2,
+            coverWidth,
+            coverHeight,
+          );
+    final radius = Radius.circular(10 * (1 - travel));
     final initialScale = size.isEmpty
         ? 1.0
         : math.max(start.width / size.width, start.height / size.height);
@@ -387,8 +445,15 @@ class _BookSurface extends StatelessWidget {
     final scale = size.width > 0 && size.height > 0
         ? math.max(width / size.width, height / size.height)
         : 1.0;
-    final appearance = anchor == null ? frame.appearance : 1.0;
+    final appearance = anchor == null
+        ? frame.appearance
+        : plane != null
+            ? Curves.easeOut.transform(((rawProgress - 0.12) / 0.22).clamp(0.0, 1.0))
+            : 1.0;
     final shadowOpacity = (frame.coverOpacity * appearance).clamp(0.0, 1.0);
+    final coverOpacity = plane != null
+        ? (1 - Curves.easeIn.transform(((rawProgress - 0.72) / 0.28).clamp(0.0, 1.0)))
+        : shadowOpacity;
     final padX = book.width * (shadowPad / shadowRefWidth);
     final padY = book.height * (shadowPad / shadowRefHeight);
     final shadowRect = Rect.fromLTRB(
@@ -397,6 +462,23 @@ class _BookSurface extends StatelessWidget {
       book.right + padX,
       book.bottom + padY,
     );
+
+    final hingeBody = Opacity(
+      opacity: coverOpacity.clamp(0.0, 1.0),
+      child: FittedBox(
+        fit: BoxFit.fill,
+        child: coverWidget,
+      ),
+    );
+
+    final hingeAngle = plane != null
+        ? -math.pi /
+            2 *
+            Curves.easeInOutCubic.transform(
+              ((rawProgress - 0.22) / 0.66).clamp(0.0, 1.0),
+            )
+        : -math.pi / 2 * frame.hinge;
+    final useBendMesh = plane != null;
 
     return AbsorbPointer(
       absorbing: !interactive,
@@ -439,10 +521,19 @@ class _BookSurface extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (!interactive)
+                  Positioned.fill(
+                    child: InkParticleVeil(
+                      progress: rawProgress,
+                      originRect: coverRect,
+                      color: inkColor,
+                      paperColor: paperColor,
+                    ),
+                  ),
                 if (size.width > 0 &&
                     size.height > 0 &&
-                    frame.hinge < 1 &&
-                    shadowOpacity > 0)
+                    hingeAngle.abs() < math.pi / 2 &&
+                    coverOpacity > 0)
                   Positioned.fromRect(
                     rect: coverRect,
                     child: ExcludeSemantics(
@@ -451,14 +542,17 @@ class _BookSurface extends StatelessWidget {
                         alignment: Alignment.centerLeft,
                         transform: Matrix4.identity()
                           ..setEntry(3, 2, -.0007)
-                          ..rotateY(-math.pi / 2 * frame.hinge),
-                        child: Opacity(
-                          opacity: shadowOpacity,
-                          child: FittedBox(
-                            fit: BoxFit.fill,
-                            child: coverWidget,
-                          ),
-                        ),
+                          ..rotateY(hingeAngle),
+                        child: useBendMesh
+                            ? PaperCoverBendSurface(
+                                progress: rawProgress,
+                                faceSize: faceSize ?? coverRect.size,
+                                beginPlane: plane!,
+                                backingColor: paperColor,
+                                occlusion: occlusion,
+                                child: hingeBody,
+                              )
+                            : hingeBody,
                       ),
                     ),
                   ),

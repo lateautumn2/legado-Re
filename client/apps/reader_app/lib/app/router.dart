@@ -753,6 +753,8 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       ),
       onToggleLayout: () =>
           ref.read(appSettingsProvider.notifier).toggleBookshelfLayout(),
+      onSelectLayout: (layout) =>
+          ref.read(appSettingsProvider.notifier).setBookshelfLayout(layout),
       onChangeSort: (sort) => ref
           .read(appSettingsProvider.notifier)
           .updateSettings(settings.copyWith(bookshelfSort: sort)),

@@ -573,10 +573,17 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
     updateSettings(state.copyWith(themePreset: preset, useCustomAccent: false));
   }
 
+  void setBookshelfLayout(BookshelfLayout layout) {
+    if (state.bookshelfLayout == layout) return;
+    updateSettings(state.copyWith(bookshelfLayout: layout));
+  }
+
   void toggleBookshelfLayout() {
-    final nextLayout = state.bookshelfLayout == BookshelfLayout.grid
-        ? BookshelfLayout.list
-        : BookshelfLayout.grid;
+    final nextLayout = switch (state.bookshelfLayout) {
+      BookshelfLayout.grid => BookshelfLayout.list,
+      BookshelfLayout.list => BookshelfLayout.shelf3d,
+      BookshelfLayout.shelf3d => BookshelfLayout.grid,
+    };
     updateSettings(state.copyWith(bookshelfLayout: nextLayout));
   }
 

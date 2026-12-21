@@ -37,7 +37,7 @@ enum AccentPreset {
   forestMoss,
 }
 
-enum BookshelfLayout { grid, list }
+enum BookshelfLayout { grid, list, shelf3d }
 
 enum BookshelfSort { recentRead, recentAdded, titleAsc }
 
