@@ -717,7 +717,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
                   title: widget.book.title,
                   author: widget.book.author,
                   mediaLabel: '听书',
-                  coverUrl: widget.book.coverUrl,
+                  coverUrl: widget.book.effectiveCoverUrl,
                   width: 120,
                   height: 164,
                 ),

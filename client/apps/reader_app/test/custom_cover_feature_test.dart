@@ -4,10 +4,13 @@ import 'dart:typed_data';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:reader_app/app/book_cover_cache.dart';
 import 'package:reader_app/app/custom_cover_storage.dart';
+import 'package:reader_app/app/providers.dart';
 
 // Minimal valid 1x1 transparent PNG.
 final Uint8List _validPng = Uint8List.fromList(
@@ -206,5 +209,64 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  test('clearCustomCoverForPath clears matching book overrides in state', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    const targetPath = '/app/custom_covers_v1/deleted.png';
+    const otherPath = '/app/custom_covers_v1/other.png';
+    final booksNotifier = container.read(booksProvider.notifier);
+    booksNotifier.addImportedBook(
+      const Book(
+        id: 'book-a',
+        title: 'A',
+        author: 'Author',
+        mediaType: BookMediaType.text,
+        coverUrl: 'https://example.com/a.jpg',
+        customCoverUrl: targetPath,
+      ),
+    );
+    booksNotifier.addImportedBook(
+      const Book(
+        id: 'book-b',
+        title: 'B',
+        author: 'Author',
+        mediaType: BookMediaType.text,
+        customCoverUrl: otherPath,
+      ),
+    );
+
+    await booksNotifier.clearCustomCoverForPath(targetPath);
+    final books = container.read(booksProvider);
+    final bookA = books.firstWhere((b) => b.id == 'book-a');
+    final bookB = books.firstWhere((b) => b.id == 'book-b');
+    expect(bookA.customCoverUrl, isNull);
+    expect(bookA.effectiveCoverUrl, 'https://example.com/a.jpg');
+    expect(bookB.customCoverUrl, otherPath);
+  });
+
+  test('BookCoverCache memoizes missing local file failures until invalidated', () async {
+    final tempDir = await Directory.systemTemp.createTemp('cover_cache_miss_');
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final missingPath = p.join(tempDir.path, 'cover.png');
+    final cache = BookCoverCache(baseDirectory: () async => tempDir);
+    addTearDown(cache.dispose);
+
+    expect(await cache.load(missingPath), isNull);
+
+    // Writing the file without invalidation should stay memoized as failed.
+    await File(missingPath).writeAsBytes(_validPng);
+    expect(await cache.load(missingPath), isNull);
+
+    // Invalidating clears the failure entry and loads the new file.
+    cache.invalidateLocal(missingPath);
+    expect(await cache.load(missingPath), _validPng);
   });
 }

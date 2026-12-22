@@ -2068,11 +2068,19 @@ class _CoverManageRoute extends ConsumerWidget {
     return CoverManageScreen(
       settings: settings,
       covers: covers,
+      autoSelectFirstUploaded: false,
       onUpdateSettings: ref.read(appSettingsProvider.notifier).updateSettings,
       onUploadCover: () async {
         final added =
             await ref.read(customCoversProvider.notifier).uploadFromPicker();
         if (added == null) return null;
+        final latest = ref.read(appSettingsProvider);
+        if (latest.unifiedCoverPath == null ||
+            latest.unifiedCoverPath!.trim().isEmpty) {
+          ref
+              .read(appSettingsProvider.notifier)
+              .updateSettings(latest.copyWith(unifiedCoverPath: added.path));
+        }
         return BookCoverAsset(
           path: added.path,
           fileName: added.fileName,

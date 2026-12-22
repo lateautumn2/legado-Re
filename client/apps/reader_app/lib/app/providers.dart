@@ -10,6 +10,8 @@ import 'package:feature_ai/feature_ai.dart';
 import 'package:feature_tts/feature_tts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/local_book_importer.dart';
@@ -660,6 +662,32 @@ class BooksNotifier extends Notifier<List<Book>> {
     await ref.read(bookRepositoryProvider).upsertBook(updated);
   }
 
+  Future<void> clearCustomCoverForPath(String path) async {
+    final target = p.normalize(path.trim());
+    if (target.isEmpty) return;
+    final affected = state
+        .where((book) {
+          final custom = book.customCoverUrl?.trim();
+          return custom != null &&
+              custom.isNotEmpty &&
+              p.equals(p.normalize(custom), target);
+        })
+        .toList(growable: false);
+    if (affected.isEmpty) return;
+    final affectedIds = affected.map((b) => b.id).toSet();
+    state = state
+        .map(
+          (book) => affectedIds.contains(book.id)
+              ? book.copyWith(clearCustomCover: true)
+              : book,
+        )
+        .toList(growable: false);
+    final repo = ref.read(bookRepositoryProvider);
+    for (final book in affected) {
+      await repo.upsertBook(book.copyWith(clearCustomCover: true));
+    }
+  }
+
   Future<void> removeBook(String bookId) async {
     Book? target;
     for (final book in state) {
@@ -687,6 +715,36 @@ class BooksNotifier extends Notifier<List<Book>> {
           }
         } catch (_) {
           // Ignore cleanup failure for local file cache.
+        }
+      }
+    }
+
+    // Clean up orphaned extracted EPUB cover/image directory if unused.
+    final coverPath = target?.coverUrl?.trim();
+    if (target != null &&
+        target.isLocal &&
+        target.mediaType == BookMediaType.epub &&
+        coverPath != null &&
+        coverPath.isNotEmpty) {
+      final stillReferenced = state.any(
+        (other) =>
+            other.coverUrl != null &&
+            p.equals(p.normalize(other.coverUrl!), p.normalize(coverPath)),
+      );
+      if (!stillReferenced) {
+        try {
+          final docs = await getApplicationDocumentsDirectory();
+          final epubImagesRoot = p.normalize(p.join(docs.path, 'epub_images'));
+          final coverDir = p.normalize(p.dirname(coverPath));
+          if (p.isWithin(epubImagesRoot, coverDir) &&
+              p.equals(p.dirname(coverDir), epubImagesRoot)) {
+            final dir = Directory(coverDir);
+            if (await dir.exists()) {
+              await dir.delete(recursive: true);
+            }
+          }
+        } catch (_) {
+          // Best-effort cleanup of extracted EPUB images.
         }
       }
     }
@@ -965,7 +1023,7 @@ class ReadRecordsNotifier extends Notifier<ReadRecordsState> {
       bookId: book.id,
       bookTitle: book.title,
       author: book.author,
-      coverUrl: book.coverUrl,
+      coverUrl: book.effectiveCoverUrl,
       deltaMs: deltaMs,
       startedAtEpochMs: startedAtEpochMs,
       nowEpochMs: endedAtEpochMs,

@@ -144,9 +144,12 @@ class BookCoverCache extends BookCoverImages {
     }
     final generation = _generation;
     final localPath = _localFilePath(url);
+    if (localPath != null && _failed.contains(key)) {
+      return Future<Uint8List?>.value();
+    }
     late final Future<Uint8List?> job;
     job = (localPath != null
-            ? _loadLocal(localPath, generation)
+            ? _loadLocal(key, localPath, generation)
             : _load(key, generation, _refreshing[key]))
         .then((bytes) {
           if (generation != _generation || _disposed) return null;
@@ -159,11 +162,20 @@ class BookCoverCache extends BookCoverImages {
     return _inFlight[key] = job;
   }
 
-  Future<Uint8List?> _loadLocal(String filePath, int generation) async {
+  Future<Uint8List?> _loadLocal(
+    String key,
+    String filePath,
+    int generation,
+  ) async {
     if (generation != _generation || _disposed) return null;
     final file = File(filePath);
     final bytes = await _read(file);
     if (generation != _generation || _disposed) return null;
+    if (bytes == null) {
+      _rememberFailure(key, generation);
+    } else {
+      _failed.remove(key);
+    }
     return bytes;
   }
 

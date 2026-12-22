@@ -669,7 +669,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               title: widget.book.title,
               author: widget.book.author,
               mediaLabel: '视频',
-              coverUrl: widget.book.coverUrl,
+              coverUrl: widget.book.effectiveCoverUrl,
               width: 72,
               height: 98,
               compact: true,

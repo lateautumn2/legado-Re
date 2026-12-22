@@ -182,6 +182,9 @@ class WebDavSyncRepository implements SyncRepository {
     final copy = Map<String, Object?>.from(raw);
     copy.remove('webDavPassword');
     copy.remove('aiApiKey');
+    // Device-local cover image paths are meaningless on another device.
+    copy.remove('unifiedCoverPath');
+    copy['useUnifiedCover'] = false;
     final rawProviders = copy['aiProviders'];
     if (rawProviders is List) {
       copy['aiProviders'] = <Object?>[
@@ -366,6 +369,10 @@ class WebDavSyncRepository implements SyncRepository {
             originUrl: existing.originUrl,
             coverUrl: existing.coverUrl,
           );
+        }
+        // Preserve this device's individually assigned local cover override.
+        if (!book.hasCustomCover && existing.hasCustomCover) {
+          book = book.copyWith(customCoverUrl: existing.customCoverUrl);
         }
         if (existing.lastReadAtEpochMs >= book.lastReadAtEpochMs) {
           book = book.copyWith(

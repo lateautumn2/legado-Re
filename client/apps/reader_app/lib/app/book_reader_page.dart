@@ -142,8 +142,8 @@ class _BookReaderRoute extends PageRoute<void> {
   void _warmCoverImage() {
     if (_coverWarmed || _disposed) return;
     _coverWarmed = true;
-    final url = _page.book.coverUrl?.trim() ?? '';
-    if (!hasRemoteBookCover(url)) return;
+    final url = _page.book.effectiveCoverUrl?.trim() ?? '';
+    if (!hasAnyBookCover(url)) return;
     final ctx = navigator?.context;
     if (ctx == null) return;
     final scope = ctx.getInheritedWidgetOfExactType<BookCoverImageScope>();

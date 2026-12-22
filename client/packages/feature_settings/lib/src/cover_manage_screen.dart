@@ -9,16 +9,20 @@ class CoverManageScreen extends StatefulWidget {
     super.key,
     required this.settings,
     required this.covers,
-    required this.onUpdateSettings,
+    this.onUpdateSettings,
     required this.onUploadCover,
     required this.onDeleteCover,
+    this.autoSelectFirstUploaded = true,
   });
 
   final AppSettings settings;
   final List<BookCoverAsset> covers;
-  final ValueChanged<AppSettings> onUpdateSettings;
+  final ValueChanged<AppSettings>? onUpdateSettings;
   final Future<BookCoverAsset?> Function() onUploadCover;
   final Future<bool> Function(String path) onDeleteCover;
+  /// When false, the caller updates `unifiedCoverPath` using its latest state
+  /// inside [onUploadCover] to avoid overwriting concurrent setting changes.
+  final bool autoSelectFirstUploaded;
 
   @override
   State<CoverManageScreen> createState() => _CoverManageScreenState();
@@ -33,12 +37,14 @@ class _CoverManageScreenState extends State<CoverManageScreen> {
     try {
       final added = await widget.onUploadCover();
       if (!mounted || added == null) return;
-      final settings = widget.settings;
-      if (settings.unifiedCoverPath == null ||
-          settings.unifiedCoverPath!.trim().isEmpty) {
-        widget.onUpdateSettings(
-          settings.copyWith(unifiedCoverPath: added.path),
-        );
+      if (widget.autoSelectFirstUploaded) {
+        final settings = widget.settings;
+        if (settings.unifiedCoverPath == null ||
+            settings.unifiedCoverPath!.trim().isEmpty) {
+          widget.onUpdateSettings?.call(
+            settings.copyWith(unifiedCoverPath: added.path),
+          );
+        }
       }
       _showMessage('已上传封面图片（${added.formattedSize}）');
     } catch (error) {
@@ -139,7 +145,7 @@ class _CoverManageScreenState extends State<CoverManageScreen> {
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: () {
-                          widget.onUpdateSettings(
+                          widget.onUpdateSettings?.call(
                             widget.settings.copyWith(
                               unifiedCoverPath: asset.path,
                             ),
@@ -179,7 +185,7 @@ class _CoverManageScreenState extends State<CoverManageScreen> {
         _showMessage('请先上传一张图片作为统一默认书封');
         return;
       }
-      widget.onUpdateSettings(
+      widget.onUpdateSettings?.call(
         settings.copyWith(
           useUnifiedCover: true,
           unifiedCoverPath: widget.covers.first.path,
@@ -187,7 +193,7 @@ class _CoverManageScreenState extends State<CoverManageScreen> {
       );
       return;
     }
-    widget.onUpdateSettings(settings.copyWith(useUnifiedCover: enabled));
+    widget.onUpdateSettings?.call(settings.copyWith(useUnifiedCover: enabled));
   }
 
   void _showMessage(String text) {
@@ -224,15 +230,24 @@ class _CoverManageScreenState extends State<CoverManageScreen> {
                   ),
                 ),
                 const HairlineDivider(),
-                MinimalSettingRow(
-                  icon: Icons.explore_outlined,
-                  title: '应用于发现页与未入架书籍',
-                  subtitle: '关闭时仅对已加入书架的无封面书籍生效',
-                  trailing: Switch.adaptive(
-                    key: const ValueKey('unified-cover-unadded-switch'),
-                    value: settings.unifiedCoverApplyToUnadded,
-                    onChanged: (value) => widget.onUpdateSettings(
-                      settings.copyWith(unifiedCoverApplyToUnadded: value),
+                Opacity(
+                  opacity: settings.useUnifiedCover ? 1.0 : 0.48,
+                  child: MinimalSettingRow(
+                    icon: Icons.explore_outlined,
+                    title: '应用于发现页与未入架书籍',
+                    subtitle: settings.useUnifiedCover
+                        ? '关闭时仅对已加入书架的无封面书籍生效'
+                        : '请先开启上方「统一设置书封」开关',
+                    trailing: Switch.adaptive(
+                      key: const ValueKey('unified-cover-unadded-switch'),
+                      value: settings.unifiedCoverApplyToUnadded,
+                      onChanged: settings.useUnifiedCover
+                          ? (value) => widget.onUpdateSettings?.call(
+                              settings.copyWith(
+                                unifiedCoverApplyToUnadded: value,
+                              ),
+                            )
+                          : null,
                     ),
                   ),
                 ),
@@ -393,7 +408,7 @@ class _CoverManageScreenState extends State<CoverManageScreen> {
                         asset: asset,
                         selected: isSelected,
                         onTap: () {
-                          widget.onUpdateSettings(
+                          widget.onUpdateSettings?.call(
                             widget.settings.copyWith(
                               unifiedCoverPath: asset.path,
                             ),

@@ -2333,6 +2333,25 @@ class _EditBookSheetBodyState extends State<_EditBookSheetBody> {
         buildField('作者', _authorController),
         const SizedBox(height: 10),
         buildField('封面链接', _coverController),
+        if (widget.book.hasCustomCover) ...<Widget>[
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.info_outline_rounded,
+                size: 13.5,
+                color: tokens.inkMuted,
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  '当前已单独设置自定义封面，优先级高于此处链接',
+                  style: TextStyle(color: tokens.inkMuted, fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
         buildField('简介', _introController, maxLines: 3),
         const SizedBox(height: 14),

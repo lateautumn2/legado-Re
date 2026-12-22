@@ -159,11 +159,11 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
       const replaceEngine = ReplaceRuleEngine();
       Uint8List? coverBytes;
       if (_format == BookDownloadFormat.epub &&
-          (widget.book.coverUrl?.trim().isNotEmpty ?? false)) {
+          (widget.book.effectiveCoverUrl?.trim().isNotEmpty ?? false)) {
         try {
           coverBytes = await ref
               .read(bookCoverCacheProvider)
-              .load(widget.book.coverUrl!.trim())
+              .load(widget.book.effectiveCoverUrl!.trim())
               .timeout(const Duration(seconds: 4));
         } catch (_) {
           coverBytes = null;
@@ -406,16 +406,112 @@ class _ChapterDownloadScreenState extends ConsumerState<ChapterDownloadScreen> {
                         child: SelectableText(_result!),
                       ),
                     if (_downloading) ...[
-                      Text(
-                        _cancelled
-                            ? '正在取消…'
-                            : '${progress?.completed ?? 0} / ${progress?.total ?? _selectedIds.length} 章',
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: tokens.cardSurfaceSubtle,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: tokens.hairlineBorder,
+                            width: tokens.hairlineWidth,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _cancelled ? '正在取消…' : '正在下载章节…',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodyMedium
+                                            ?.copyWith(
+                                              color: tokens.inkPrimary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${progress?.completed ?? 0} / ${progress?.total ?? _selectedIds.length} 章',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: tokens.inkSecondary,
+                                              fontFeatures: const <FontFeature>[
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(
+                                  progress == null || progress.total <= 0
+                                      ? '--'
+                                      : '${((progress.completed / progress.total).clamp(0.0, 1.0) * 100).round()}%',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleLarge
+                                      ?.copyWith(
+                                        color: tokens.accent,
+                                        fontWeight: FontWeight.w700,
+                                        fontFeatures: const <FontFeature>[
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: progress == null || progress.total <= 0
+                                    ? null
+                                    : progress.completed / progress.total,
+                                minHeight: 6,
+                                backgroundColor: tokens.hairlineBorder,
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  tokens.accent,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.shield_outlined,
+                                  size: 13,
+                                  color: tokens.inkMuted,
+                                ),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    '取消时会自动清理未完成的临时文件，不影响已有文件',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: tokens.inkMuted,
+                                          fontSize: 11.5,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                      LinearProgressIndicator(
-                        value: progress == null || progress.total <= 0
-                            ? null
-                            : progress.completed / progress.total,
-                      ),
+                      const SizedBox(height: 6),
                       TextButton(
                         onPressed: _cancelled
                             ? null

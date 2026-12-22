@@ -285,10 +285,11 @@ class CustomCoversNotifier extends AsyncNotifier<List<CustomCoverEntry>> {
   Future<bool> delete(String path) async {
     final deleted = await ref.read(customCoverStorageProvider).deleteCover(path);
     if (deleted) {
+      final normalized = p.normalize(path);
       ref.read(bookCoverCacheProvider).invalidateLocal(path);
       final settings = ref.read(appSettingsProvider);
       if (settings.unifiedCoverPath != null &&
-          p.equals(p.normalize(settings.unifiedCoverPath!), p.normalize(path))) {
+          p.equals(p.normalize(settings.unifiedCoverPath!), normalized)) {
         ref
             .read(appSettingsProvider.notifier)
             .updateSettings(
@@ -298,6 +299,7 @@ class CustomCoversNotifier extends AsyncNotifier<List<CustomCoverEntry>> {
               ),
             );
       }
+      await ref.read(booksProvider.notifier).clearCustomCoverForPath(path);
       await refresh();
     }
     return deleted;
