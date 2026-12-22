@@ -72,6 +72,13 @@ class _BookReaderRoute extends PageRoute<void> {
   @override
   bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) => false;
 
+  ShelfCoverOrigin? _source;
+  Rect? _anchor;
+  Widget? _art;
+  ShelfCoverPlane? _plane;
+  Size? _faceSize;
+  Path? _occlusion;
+
   @override
   TickerFuture didPush() {
     _source = _page.origin;
@@ -111,13 +118,6 @@ class _BookReaderRoute extends PageRoute<void> {
       _occlusion = _source!.occlusion;
     });
   }
-
-  ShelfCoverOrigin? _source;
-  Rect? _anchor;
-  Widget? _art;
-  ShelfCoverPlane? _plane;
-  Size? _faceSize;
-  Path? _occlusion;
 
   @override
   void dispose() {
@@ -273,7 +273,6 @@ class _BookReaderRoute extends PageRoute<void> {
             return _BookSurface(
               size: size,
               scrimColor: scrimColor,
-              inkColor: theme.colorScheme.onSurface,
               paperColor: theme.colorScheme.surface,
               frame: frame,
               rawProgress: reduced ? 1 : animation.value,
@@ -359,7 +358,6 @@ class _BookSurface extends StatelessWidget {
   const _BookSurface({
     required this.size,
     required this.scrimColor,
-    required this.inkColor,
     required this.paperColor,
     required this.frame,
     required this.rawProgress,
@@ -383,7 +381,6 @@ class _BookSurface extends StatelessWidget {
 
   final Size size;
   final Color scrimColor;
-  final Color inkColor;
   final Color paperColor;
   final _BookFrame frame;
   final double rawProgress;
@@ -521,15 +518,6 @@ class _BookSurface extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (!interactive)
-                  Positioned.fill(
-                    child: InkParticleVeil(
-                      progress: rawProgress,
-                      originRect: coverRect,
-                      color: inkColor,
-                      paperColor: paperColor,
-                    ),
-                  ),
                 if (size.width > 0 &&
                     size.height > 0 &&
                     hingeAngle.abs() < math.pi / 2 &&
@@ -549,8 +537,12 @@ class _BookSurface extends StatelessWidget {
                                 faceSize: faceSize ?? coverRect.size,
                                 beginPlane: plane!,
                                 backingColor: paperColor,
+                                opacity: coverOpacity.clamp(0.0, 1.0),
                                 occlusion: occlusion,
-                                child: hingeBody,
+                                child: FittedBox(
+                                  fit: BoxFit.fill,
+                                  child: coverWidget,
+                                ),
                               )
                             : hingeBody,
                       ),

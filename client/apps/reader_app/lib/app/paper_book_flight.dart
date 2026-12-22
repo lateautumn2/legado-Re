@@ -61,6 +61,7 @@ class PaperCoverBendSurface extends StatefulWidget {
     required this.beginPlane,
     required this.backingColor,
     required this.child,
+    this.opacity = 1.0,
     this.occlusion,
   });
 
@@ -68,6 +69,7 @@ class PaperCoverBendSurface extends StatefulWidget {
   final Size faceSize;
   final ShelfCoverPlane beginPlane;
   final Color backingColor;
+  final double opacity;
   final Path? occlusion;
   final Widget child;
 
@@ -130,6 +132,7 @@ class _PaperCoverBendSurfaceState extends State<PaperCoverBendSurface> {
       faceSize: widget.faceSize,
       beginPlane: widget.beginPlane,
       backingColor: widget.backingColor,
+      opacity: widget.opacity,
       occlusion: widget.occlusion,
       child: child,
     );
@@ -143,6 +146,7 @@ class _PaperCoverMesh extends SingleChildRenderObjectWidget {
     required this.faceSize,
     required this.beginPlane,
     required this.backingColor,
+    required this.opacity,
     required this.occlusion,
     required super.child,
   });
@@ -152,6 +156,7 @@ class _PaperCoverMesh extends SingleChildRenderObjectWidget {
   final Size faceSize;
   final ShelfCoverPlane beginPlane;
   final Color backingColor;
+  final double opacity;
   final Path? occlusion;
 
   @override
@@ -335,6 +340,10 @@ class _PaperCoverMeshRender extends RenderProxyBox {
     _fallbackClipLayer.layer = null;
     _prepareMesh(image, pose);
 
+    final alpha = _config.opacity.clamp(0.0, 1.0);
+    if (alpha <= 0.004) return;
+    final needsLayer = mask != null || alpha < 0.995;
+
     final vertices = ui.Vertices.raw(
       ui.VertexMode.triangles,
       _positions,
@@ -342,7 +351,12 @@ class _PaperCoverMeshRender extends RenderProxyBox {
       indices: _indices,
     );
     final canvas = context.canvas;
-    if (mask != null) canvas.saveLayer(paintBounds.shift(offset), Paint());
+    if (needsLayer) {
+      canvas.saveLayer(
+        paintBounds.shift(offset),
+        Paint()..color = Color.fromARGB((alpha * 255).round(), 255, 255, 255),
+      );
+    }
     canvas.save();
     canvas.translate(
       offset.dx + size.width / 2,
@@ -359,8 +373,8 @@ class _PaperCoverMeshRender extends RenderProxyBox {
           ..blendMode = BlendMode.dstOut
           ..color = Colors.black.withValues(alpha: occlAlpha),
       );
-      canvas.restore();
     }
+    if (needsLayer) canvas.restore();
     vertices.dispose();
   }
 
@@ -371,124 +385,4 @@ class _PaperCoverMeshRender extends RenderProxyBox {
     _shader?.dispose();
     super.dispose();
   }
-}
-
-/// Deterministic halftone ink/paper stipple veil inspired by the reference
-/// video's book-open particle dissolve. Zero textures, zero state, fully
-/// reversible when closing the book (`progress` going 1 -> 0).
-class InkParticleVeil extends StatelessWidget {
-  const InkParticleVeil({
-    super.key,
-    required this.progress,
-    required this.originRect,
-    required this.color,
-    this.paperColor,
-  });
-
-  final double progress;
-  final Rect originRect;
-  final Color color;
-  final Color? paperColor;
-
-  @override
-  Widget build(BuildContext context) {
-    if (progress <= 0.04 || progress >= 0.96) {
-      return const SizedBox.shrink();
-    }
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: CustomPaint(
-          painter: _InkParticlePainter(
-            progress: progress,
-            originRect: originRect,
-            inkColor: color,
-            paperColor: paperColor ?? color,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _InkParticlePainter extends CustomPainter {
-  const _InkParticlePainter({
-    required this.progress,
-    required this.originRect,
-    required this.inkColor,
-    required this.paperColor,
-  });
-
-  final double progress;
-  final Rect originRect;
-  final Color inkColor;
-  final Color paperColor;
-
-  static double _hash(int seed) {
-    var x = seed ^ 0x45d9f3b;
-    x = ((x >> 16) ^ x) * 0x45d9f3b;
-    x = ((x >> 16) ^ x) * 0x45d9f3b;
-    x = (x >> 16) ^ x;
-    return (x & 0x7fffffff) / 0x7fffffff;
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final t = ((progress - 0.14) / 0.72).clamp(0.0, 1.0);
-    if (t <= 0 || t >= 1) return;
-
-    // Bell-shaped density envelope: dense right as the cover turns edge-on,
-    // clearing cleanly as text settles.
-    final envelope = math.sin(t * math.pi);
-    final inkPaint = Paint();
-    const count = 180;
-
-    for (var i = 0; i < count; i++) {
-      final rx = _hash(i * 3 + 1);
-      final ry = _hash(i * 3 + 2);
-      final rs = _hash(i * 3 + 3);
-      final birth = rs * 0.42;
-      final local = ((t - birth) / 0.58).clamp(0.0, 1.0);
-      if (local <= 0 || local >= 1) continue;
-
-      final ease = Curves.easeOutCubic.transform(local);
-      final startX = originRect.left + originRect.width * rx;
-      final startY = originRect.top + originRect.height * ry;
-      // Drift diagonally across the page like light stippled ink dust.
-      final driftX = (rx - 0.25) * size.width * 0.55 + 32 * (rs - 0.5);
-      final driftY = (ry - 0.55) * size.height * 0.42 - 18 * rs;
-      final x = startX + driftX * ease;
-      final y = startY + driftY * ease;
-
-      final radius = (1.1 + rs * 2.1) * (1 - ease * 0.55);
-      final alpha = (math.sin(local * math.pi) * envelope * (0.28 + 0.34 * rs))
-          .clamp(0.0, 0.55);
-      if (alpha < 0.02 || radius < 0.4) continue;
-
-      final tint = i % 5 == 0 ? paperColor : inkColor;
-      inkPaint.color = tint.withValues(alpha: alpha);
-      if (i % 7 == 0) {
-        // Tiny ink streak grain for editorial paper texture.
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromCenter(
-              center: Offset(x, y),
-              width: radius * 2.6,
-              height: radius * 0.85,
-            ),
-            const Radius.circular(0.8),
-          ),
-          inkPaint,
-        );
-      } else {
-        canvas.drawCircle(Offset(x, y), radius, inkPaint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_InkParticlePainter oldDelegate) =>
-      oldDelegate.progress != progress ||
-      oldDelegate.originRect != originRect ||
-      oldDelegate.inkColor != inkColor;
 }

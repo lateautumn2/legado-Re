@@ -50,8 +50,7 @@ const BookChapter _chapter = BookChapter(
 );
 
 void main() {
-  testWidgets('3D shelf opens book with curved plane flight and ink particles',
-      (tester) async {
+  testWidgets('3D shelf opens book with curved plane flight', (tester) async {
     tester.view.physicalSize = const Size(400, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -94,7 +93,6 @@ void main() {
     final route = ModalRoute.of(tester.element(find.byType(ReaderScreen)));
     expect(route?.transitionDuration, BookReaderPage.shelfOpenDuration);
     expect(find.byType(PaperCoverBendSurface), findsOneWidget);
-    expect(find.byType(InkParticleVeil), findsOneWidget);
 
     await tester.pumpAndSettle();
     expect(find.byType(ReaderScreen), findsOneWidget);
@@ -103,7 +101,7 @@ void main() {
     Navigator.of(tester.element(find.byType(ReaderScreen))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 220));
-    expect(find.byType(InkParticleVeil), findsOneWidget);
+    expect(find.byType(PaperCoverBendSurface), findsOneWidget);
 
     await tester.pumpAndSettle();
     expect(find.byType(ArchiveShelfCarousel), findsOneWidget);
