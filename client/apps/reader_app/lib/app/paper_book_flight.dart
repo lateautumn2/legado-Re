@@ -261,6 +261,17 @@ class _PaperCoverMeshRender extends RenderProxyBox {
     _colors.fillRange(0, _colors.length, _config.backingColor.toARGB32());
     final imgW = image.width.toDouble();
     final imgH = image.height.toDouble();
+    final input = Size(imgW, imgH);
+    final coverSource = Alignment.center.inscribe(
+      applyBoxFit(BoxFit.cover, input, size).source,
+      Offset.zero & input,
+    );
+    // Start at full uncropped shelf face (t = 0), blend smoothly to BoxFit.cover
+    // so the cover fills the expanding book body without stretching.
+    final cropT = Curves.easeInOutCubic.transform(
+      ((pose.progress - 0.08) / 0.34).clamp(0.0, 1.0),
+    );
+    final source = Rect.lerp(Offset.zero & input, coverSource, cropT)!;
     final plane = _currentPlane(pose.progress);
 
     for (var r = 0; r < _rows.length; r++) {
@@ -277,8 +288,8 @@ class _PaperCoverMeshRender extends RenderProxyBox {
         final pt = plane.point(0.5 + (u - 0.5) * scale, 0.5 + (v - 0.5) * scale);
         _positions[base] = size.width * pt.dx;
         _positions[base + 1] = size.height * pt.dy;
-        _texture[base] = imgW * u;
-        _texture[base + 1] = imgH * v;
+        _texture[base] = source.left + source.width * u;
+        _texture[base + 1] = source.top + source.height * v;
       }
     }
   }

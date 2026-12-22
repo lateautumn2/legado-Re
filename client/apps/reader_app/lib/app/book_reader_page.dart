@@ -410,28 +410,10 @@ class _BookSurface extends StatelessWidget {
     final book = Rect.lerp(start, Offset.zero & size, travel)!;
     final width = book.width;
     final height = book.height;
-    final aspect = plane != null && faceSize != null && faceSize!.height > 0
-        ? faceSize!.width / faceSize!.height
-        : start.width / start.height;
-    final coverHeight = math.min(height, width / aspect);
-    final coverWidth = coverHeight * aspect;
-    final coverRect = plane != null && rawProgress < 0.25
-        ? Rect.lerp(
-            start,
-            Rect.fromLTWH(
-              book.left,
-              book.center.dy - coverHeight / 2,
-              coverWidth,
-              coverHeight,
-            ),
-            (rawProgress / 0.25).clamp(0.0, 1.0),
-          )!
-        : Rect.fromLTWH(
-            book.left,
-            book.center.dy - coverHeight / 2,
-            coverWidth,
-            coverHeight,
-          );
+    // Keep the cover strictly locked to the book body bounds on every frame
+    // so it never renders smaller than the expanding page on tall portrait or
+    // wide landscape screens. `BoxFit.cover` prevents aspect distortion.
+    final coverRect = book;
     final radius = Radius.circular(10 * (1 - travel));
     final initialScale = size.isEmpty
         ? 1.0
@@ -462,9 +444,13 @@ class _BookSurface extends StatelessWidget {
 
     final hingeBody = Opacity(
       opacity: coverOpacity.clamp(0.0, 1.0),
-      child: FittedBox(
-        fit: BoxFit.fill,
-        child: coverWidget,
+      child: ClipRRect(
+        borderRadius: BorderRadius.all(radius),
+        child: FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: coverWidget,
+        ),
       ),
     );
 
@@ -539,9 +525,13 @@ class _BookSurface extends StatelessWidget {
                                 backingColor: paperColor,
                                 opacity: coverOpacity.clamp(0.0, 1.0),
                                 occlusion: occlusion,
-                                child: FittedBox(
-                                  fit: BoxFit.fill,
-                                  child: coverWidget,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.all(radius),
+                                  child: FittedBox(
+                                    fit: BoxFit.cover,
+                                    clipBehavior: Clip.hardEdge,
+                                    child: coverWidget,
+                                  ),
                                 ),
                               )
                             : hingeBody,

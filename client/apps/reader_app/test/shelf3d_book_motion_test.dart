@@ -93,6 +93,20 @@ void main() {
     final route = ModalRoute.of(tester.element(find.byType(ReaderScreen)));
     expect(route?.transitionDuration, BookReaderPage.shelfOpenDuration);
     expect(find.byType(PaperCoverBendSurface), findsOneWidget);
+    // Cover rect must strictly match the book body clip rect during opening.
+    final hingeSize = tester.getSize(find.byKey(const ValueKey('reader-book-hinge')));
+    final paperRect = tester
+        .widget<ClipRRect>(
+          find.descendant(
+            of: find.byKey(const ValueKey('reader-book-body-layer')),
+            matching: find.byType(ClipRRect),
+          ),
+        )
+        .clipper!
+        .getClip(tester.getSize(find.byKey(const ValueKey('reader-book-body-layer'))))
+        .outerRect;
+    expect(hingeSize.width, closeTo(paperRect.width, 0.5));
+    expect(hingeSize.height, closeTo(paperRect.height, 0.5));
 
     await tester.pumpAndSettle();
     expect(find.byType(ReaderScreen), findsOneWidget);
