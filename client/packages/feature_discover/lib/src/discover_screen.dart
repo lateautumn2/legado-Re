@@ -986,6 +986,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     final activeKindIdx = secondaryKinds.isEmpty
         ? 0
         : _selectedKindIdx.clamp(0, secondaryKinds.length - 1);
+    final topPadding = MediaQuery.paddingOf(context).top;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom +
         AdaptiveShell.floatingDockReserveHeight +
@@ -994,9 +995,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
-          child: Column(
+        ColoredBox(
+          color: context.tokens.canvasBg,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(20, topPadding + 10, 12, 10),
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Row(
@@ -1201,6 +1204,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               ],
             ],
           ),
+        ),
         ),
         const HairlineDivider(),
         Expanded(

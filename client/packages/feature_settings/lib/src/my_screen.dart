@@ -119,6 +119,7 @@ class MyScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final topPadding = MediaQuery.paddingOf(context).top;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom +
         AdaptiveShell.floatingDockReserveHeight +
@@ -134,13 +135,16 @@ class MyScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 12),
-          child: Text(
-            '设置',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+        ColoredBox(
+          color: context.tokens.canvasBg,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(gutter, topPadding + 12, gutter, 12),
+            child: Text(
+              '设置',
+              style: Theme.of(
+                context,
+              ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
           ),
         ),
         Expanded(

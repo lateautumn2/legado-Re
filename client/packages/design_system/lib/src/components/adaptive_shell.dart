@@ -5,6 +5,7 @@ import 'package:core_domain/core_domain.dart';
 import 'package:design_system/src/components/hairline_divider.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/theme/app_motion.dart';
+import 'package:design_system/src/theme/app_theme.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -827,21 +828,27 @@ class AdaptiveShell extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= wideBreakpoint;
+        final overlayStyle =
+            AppTheme.systemOverlayStyleFor(Theme.of(context).brightness);
         if (isWide) {
-          return Scaffold(
-            backgroundColor: tokens.canvasBg,
-            body: wrapBackdrop(
-              SafeArea(
-                child: Row(
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: overlayStyle,
+            child: Scaffold(
+              backgroundColor: tokens.canvasBg,
+              body: wrapBackdrop(
+                Row(
                   children: <Widget>[
-                    FloatingSideRail(
-                      items: items,
-                      currentIndex: currentIndex,
-                      onSelect: onSelect,
-                      onSearchTap: onSearchTap,
-                      onSearchLongPress: onSearchLongPress,
-                      searchTooltip: searchTooltip,
-                      footer: railFooter,
+                    SafeArea(
+                      right: false,
+                      child: FloatingSideRail(
+                        items: items,
+                        currentIndex: currentIndex,
+                        onSelect: onSelect,
+                        onSearchTap: onSearchTap,
+                        onSearchLongPress: onSearchLongPress,
+                        searchTooltip: searchTooltip,
+                        footer: railFooter,
+                      ),
                     ),
                     Expanded(child: body),
                   ],
@@ -851,43 +858,46 @@ class AdaptiveShell extends StatelessWidget {
           );
         }
 
-        return Scaffold(
-          backgroundColor: tokens.canvasBg,
-          extendBody: true,
-          body: wrapBackdrop(SafeArea(bottom: false, child: body)),
-          bottomNavigationBar: SafeArea(
-            top: false,
-            child: onSearchTap == null
-                ? Align(
-                    alignment: Alignment.bottomCenter,
-                    heightFactor: 1.0,
-                    child: FloatingBottomDock(
-                      items: items,
-                      currentIndex: currentIndex,
-                      onSelect: onSelect,
-                    ),
-                  )
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: FloatingBottomDock(
-                            items: items,
-                            currentIndex: currentIndex,
-                            onSelect: onSelect,
-                            embedded: true,
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlayStyle,
+          child: Scaffold(
+            backgroundColor: tokens.canvasBg,
+            extendBody: true,
+            body: wrapBackdrop(body),
+            bottomNavigationBar: SafeArea(
+              top: false,
+              child: onSearchTap == null
+                  ? Align(
+                      alignment: Alignment.bottomCenter,
+                      heightFactor: 1.0,
+                      child: FloatingBottomDock(
+                        items: items,
+                        currentIndex: currentIndex,
+                        onSelect: onSelect,
+                      ),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: FloatingBottomDock(
+                              items: items,
+                              currentIndex: currentIndex,
+                              onSelect: onSelect,
+                              embedded: true,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        _FloatingSearchOrb(
-                          onTap: onSearchTap!,
-                          onLongPress: onSearchLongPress,
-                          tooltip: searchTooltip,
-                        ),
-                      ],
+                          const SizedBox(width: 10),
+                          _FloatingSearchOrb(
+                            onTap: onSearchTap!,
+                            onLongPress: onSearchLongPress,
+                            tooltip: searchTooltip,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+            ),
           ),
         );
       },

@@ -395,12 +395,15 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
       ),
     );
 
+    final topPadding = MediaQuery.paddingOf(context).top;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-          child: Row(
+        ColoredBox(
+          color: tokens.canvasBg,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(20, topPadding + 12, 12, 12),
+            child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Expanded(
@@ -430,6 +433,7 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
               ),
             ],
           ),
+        ),
         ),
         const HairlineDivider(),
         Expanded(

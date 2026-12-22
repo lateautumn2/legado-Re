@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
@@ -91,6 +92,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   String _searchQuery = '';
   bool _refreshingAll = false;
   bool _batchMode = false;
+  bool _headerElevated = false;
   final Set<String> _selectedBookIds = <String>{};
   String? _refreshingBookId;
   final Set<String> _refreshingCovers = <String>{};
@@ -1107,6 +1109,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final topPadding = MediaQuery.paddingOf(context).top;
     final bottomPadding =
         MediaQuery.paddingOf(context).bottom +
         AdaptiveShell.floatingDockReserveHeight +
@@ -1116,312 +1119,381 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     _origins.removeWhere(
       (_, origin) => !origin.isAttached && !origin.hidden.value,
     );
+    final headerContentTop = topPadding + 10.0;
+    final searchRowHeight = _searchingShelf ? 58.0 : 0.0;
+    final headerHeight =
+        headerContentTop + (AppMetrics.tapTarget + 2) + 12.0 + searchRowHeight;
+
+    final headerBar = ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(
+          sigmaX: _headerElevated ? 18 : 10,
+          sigmaY: _headerElevated ? 18 : 10,
+        ),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          decoration: BoxDecoration(
+            color: tokens.canvasBg.withValues(
+              alpha: _headerElevated ? 0.84 : 0.72,
+            ),
+            border: Border(
+              bottom: BorderSide(
+                color: _headerElevated
+                    ? tokens.hairlineBorder
+                    : tokens.hairlineBorder.withValues(alpha: 0.42),
+                width: tokens.hairlineWidth,
+              ),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: EdgeInsets.fromLTRB(20, headerContentTop, 16, 12),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    Text(
+                      '书架',
+                      style: Theme.of(context)
+                          .textTheme
+                          .headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    Container(
+                      height: AppMetrics.tapTarget + 2,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      decoration: BoxDecoration(
+                        color: tokens.cardSurface.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: tokens.hairlineBorder,
+                          width: tokens.hairlineWidth,
+                        ),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: tokens.shadowColor,
+                            blurRadius: 14,
+                            spreadRadius: -4,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          AppPressInkWell(
+                            key: _groupButtonKey,
+                            onTap: () => unawaited(_openGroupPopover()),
+                            borderRadius: BorderRadius.circular(999),
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  Center(
+                                    child: ConstrainedBox(
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 88),
+                                      child: Text(
+                                        _activeFilterLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: tokens.inkPrimary,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 17,
+                                    color: tokens.inkPrimary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Tooltip(
+                            message: switch (widget.layout) {
+                              BookshelfLayout.grid => '切换列表视图',
+                              BookshelfLayout.list => '切换立体书架列',
+                              BookshelfLayout.shelf3d => '切换网格视图',
+                            },
+                            child: AppPressInkWell(
+                              onTap: widget.onToggleLayout,
+                              borderRadius: BorderRadius.circular(999),
+                              child: SizedBox.square(
+                                dimension: AppMetrics.tapTarget,
+                                child: Icon(
+                                  switch (widget.layout) {
+                                    BookshelfLayout.grid =>
+                                      Icons.view_list_rounded,
+                                    BookshelfLayout.list =>
+                                      Icons.view_column_rounded,
+                                    BookshelfLayout.shelf3d =>
+                                      Icons.grid_view_rounded,
+                                  },
+                                  size: 19,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Tooltip(
+                            message: '筛选书架',
+                            child: AppPressInkWell(
+                              onTap: () {
+                                setState(() {
+                                  _searchingShelf = !_searchingShelf;
+                                  if (!_searchingShelf) {
+                                    _searchController.clear();
+                                    _searchQuery = '';
+                                  }
+                                });
+                              },
+                              borderRadius: BorderRadius.circular(999),
+                              child: SizedBox.square(
+                                dimension: AppMetrics.tapTarget,
+                                child: Icon(
+                                  _searchingShelf
+                                      ? Icons.search_off_rounded
+                                      : Icons.search,
+                                  size: 19,
+                                  color: _searchingShelf
+                                      ? tokens.accent
+                                      : tokens.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Tooltip(
+                            message: '书架菜单',
+                            child: AppPressInkWell(
+                              key: _moreButtonKey,
+                              onTap: () => unawaited(_openBookshelfMoreMenu()),
+                              borderRadius: BorderRadius.circular(999),
+                              child: SizedBox.square(
+                                dimension: AppMetrics.tapTarget,
+                                child: Icon(
+                                  Icons.more_vert_rounded,
+                                  size: 19,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_searchingShelf)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: FloatingCard(
+                    elevated: false,
+                    backgroundColor: tokens.cardSurfaceSubtle,
+                    borderRadius: 14,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.search, size: 17, color: tokens.inkMuted),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _searchController,
+                            autofocus: true,
+                            onChanged: (value) =>
+                                setState(() => _searchQuery = value),
+                            decoration: InputDecoration(
+                              hintText: '搜索书架书名或作者',
+                              hintStyle: TextStyle(
+                                color: tokens.inkMuted,
+                                fontSize: 13,
+                              ),
+                              border: InputBorder.none,
+                              isDense: true,
+                            ),
+                            style: TextStyle(
+                              color: tokens.inkPrimary,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 17,
+                            color: tokens.inkMuted,
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              if (_searchQuery.isNotEmpty) {
+                                _searchController.clear();
+                                _searchQuery = '';
+                              } else {
+                                _searchingShelf = false;
+                              }
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            runSpacing: 8,
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
             children: <Widget>[
-              Text(
-                '书架',
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              Container(
-                height: AppMetrics.tapTarget + 2,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                decoration: BoxDecoration(
-                  color: tokens.cardSurface,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: tokens.hairlineBorder,
-                    width: tokens.hairlineWidth,
-                  ),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: tokens.shadowColor,
-                      blurRadius: 14,
-                      spreadRadius: -4,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    AppPressInkWell(
-                      key: _groupButtonKey,
-                      onTap: () => unawaited(_openGroupPopover()),
-                      borderRadius: BorderRadius.circular(999),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 88),
-                                child: Text(
-                                  _activeFilterLabel,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: tokens.inkPrimary,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
+              NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification.depth != 0) return false;
+                  final next = notification.metrics.pixels > 6;
+                  if (next != _headerElevated && mounted) {
+                    setState(() => _headerElevated = next);
+                  }
+                  return false;
+                },
+                child: RefreshIndicator.noSpinner(
+                  onRefresh: _handleRefreshAllToc,
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: <Widget>[
+                      SliverToBoxAdapter(child: SizedBox(height: headerHeight)),
+                      if (resume != null)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                          sliver:
+                              SliverToBoxAdapter(child: _continueCard(resume)),
+                        ),
+                      if (visibleBooks.isEmpty)
+                        _emptyShelf(bottomPadding)
+                      else if (widget.layout == BookshelfLayout.shelf3d)
+                        SliverLayoutBuilder(
+                          builder: (context, constraints) {
+                            final minHeight =
+                                (constraints.remainingPaintExtent -
+                                        bottomPadding)
+                                    .clamp(0.0, double.infinity);
+                            return SliverToBoxAdapter(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  top: 2,
+                                  bottom: bottomPadding + 16,
+                                ),
+                                child: ConstrainedBox(
+                                  constraints:
+                                      BoxConstraints(minHeight: minHeight),
+                                  child: Align(
+                                    alignment: const Alignment(0, -0.35),
+                                    child: ArchiveShelfCarousel(
+                                      books: visibleBooks,
+                                      coverBadgeLabel: _coverBadgeLabel,
+                                      onOpenFromCover: (book, origin) =>
+                                          _batchMode
+                                              ? _toggleSelectBook(book.id)
+                                              : _openCover(book, origin),
+                                      onOpenBookInfo: widget.onOpenBookInfo,
+                                      onLongPressBook: _showBookActions,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 17,
-                              color: tokens.inkPrimary,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Tooltip(
-                      message: switch (widget.layout) {
-                        BookshelfLayout.grid => '切换列表视图',
-                        BookshelfLayout.list => '切换立体书架列',
-                        BookshelfLayout.shelf3d => '切换网格视图',
-                      },
-                      child: AppPressInkWell(
-                        onTap: widget.onToggleLayout,
-                        borderRadius: BorderRadius.circular(999),
-                        child: SizedBox.square(
-                          dimension: AppMetrics.tapTarget,
-                          child: Icon(
-                            switch (widget.layout) {
-                              BookshelfLayout.grid => Icons.view_list_rounded,
-                              BookshelfLayout.list => Icons.view_column_rounded,
-                              BookshelfLayout.shelf3d =>
-                                Icons.grid_view_rounded,
+                            );
+                          },
+                        )
+                      else if (widget.layout == BookshelfLayout.grid)
+                        SliverPadding(
+                          padding:
+                              EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),
+                          sliver: SliverLayoutBuilder(
+                            builder: (context, constraints) {
+                              final wideCols = constraints.crossAxisExtent >= 680
+                                  ? 5
+                                  : widget.gridColumns;
+                              return SliverGrid(
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: wideCols,
+                                  mainAxisSpacing: 10,
+                                  crossAxisSpacing: 10,
+                                  childAspectRatio: 0.62,
+                                ),
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) =>
+                                      _buildGridCard(visibleBooks[index]),
+                                  childCount: visibleBooks.length,
+                                ),
+                              );
                             },
-                            size: 19,
-                            color: tokens.inkPrimary,
+                          ),
+                        )
+                      else
+                        SliverPadding(
+                          padding:
+                              EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),
+                          sliver: SliverLayoutBuilder(
+                            builder: (context, constraints) {
+                              if (constraints.crossAxisExtent >= 600) {
+                                return SliverGrid(
+                                  gridDelegate:
+                                      const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 2,
+                                    mainAxisSpacing: 10,
+                                    crossAxisSpacing: 10,
+                                    mainAxisExtent: 118,
+                                  ),
+                                  delegate: SliverChildBuilderDelegate(
+                                    (context, index) =>
+                                        _buildListCard(visibleBooks[index]),
+                                    childCount: visibleBooks.length,
+                                  ),
+                                );
+                              }
+                              return SliverList.separated(
+                                itemCount: visibleBooks.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 10),
+                                itemBuilder: (context, index) =>
+                                    _buildListCard(visibleBooks[index]),
+                              );
+                            },
                           ),
                         ),
-                      ),
-                    ),
-                    Tooltip(
-                      message: '筛选书架',
-                      child: AppPressInkWell(
-                        onTap: () {
-                          setState(() {
-                            _searchingShelf = !_searchingShelf;
-                            if (!_searchingShelf) {
-                              _searchController.clear();
-                              _searchQuery = '';
-                            }
-                          });
-                        },
-                        borderRadius: BorderRadius.circular(999),
-                        child: SizedBox.square(
-                          dimension: AppMetrics.tapTarget,
-                          child: Icon(
-                            _searchingShelf
-                                ? Icons.search_off_rounded
-                                : Icons.search,
-                            size: 19,
-                            color: _searchingShelf
-                                ? tokens.accent
-                                : tokens.inkPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Tooltip(
-                      message: '书架菜单',
-                      child: AppPressInkWell(
-                        key: _moreButtonKey,
-                        onTap: () => unawaited(_openBookshelfMoreMenu()),
-                        borderRadius: BorderRadius.circular(999),
-                        child: SizedBox.square(
-                          dimension: AppMetrics.tapTarget,
-                          child: Icon(
-                            Icons.more_vert_rounded,
-                            size: 19,
-                            color: tokens.inkPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
-        if (_searchingShelf)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: FloatingCard(
-              elevated: false,
-              backgroundColor: tokens.cardSurfaceSubtle,
-              borderRadius: 14,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Row(
-                children: <Widget>[
-                  Icon(Icons.search, size: 17, color: tokens.inkMuted),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      autofocus: true,
-                      onChanged: (value) =>
-                          setState(() => _searchQuery = value),
-                      decoration: InputDecoration(
-                        hintText: '搜索书架书名或作者',
-                        hintStyle: TextStyle(
-                          color: tokens.inkMuted,
-                          fontSize: 13,
-                        ),
-                        border: InputBorder.none,
-                        isDense: true,
-                      ),
-                      style: TextStyle(
-                        color: tokens.inkPrimary,
-                        fontSize: 13.5,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      Icons.close_rounded,
-                      size: 17,
-                      color: tokens.inkMuted,
-                    ),
-                    onPressed: () {
-                      setState(() {
-                        if (_searchQuery.isNotEmpty) {
-                          _searchController.clear();
-                          _searchQuery = '';
-                        } else {
-                          _searchingShelf = false;
-                        }
-                      });
-                    },
-                  ),
-                ],
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: headerBar,
               ),
-            ),
-          ),
-        const HairlineDivider(),
-        Expanded(
-          child: RefreshIndicator.noSpinner(
-            onRefresh: _handleRefreshAllToc,
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: <Widget>[
-                if (resume != null)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                    sliver: SliverToBoxAdapter(child: _continueCard(resume)),
-                  ),
-                if (visibleBooks.isEmpty)
-                  _emptyShelf(bottomPadding)
-                else if (widget.layout == BookshelfLayout.shelf3d)
-                  SliverLayoutBuilder(
-                    builder: (context, constraints) {
-                      final minHeight =
-                          (constraints.remainingPaintExtent - bottomPadding)
-                              .clamp(0.0, double.infinity);
-                      return SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.only(
-                            top: 6,
-                            bottom: bottomPadding,
-                          ),
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(minHeight: minHeight),
-                            child: Align(
-                              alignment: const Alignment(0, -0.18),
-                              child: ArchiveShelfCarousel(
-                                books: visibleBooks,
-                                coverBadgeLabel: _coverBadgeLabel,
-                                onOpenFromCover: (book, origin) => _batchMode
-                                    ? _toggleSelectBook(book.id)
-                                    : _openCover(book, origin),
-                                onOpenBookInfo: widget.onOpenBookInfo,
-                                onLongPressBook: _showBookActions,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  )
-                else if (widget.layout == BookshelfLayout.grid)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),
-                    sliver: SliverLayoutBuilder(
-                      builder: (context, constraints) {
-                        final wideCols = constraints.crossAxisExtent >= 680
-                            ? 5
-                            : widget.gridColumns;
-                        return SliverGrid(
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: wideCols,
-                            mainAxisSpacing: 10,
-                            crossAxisSpacing: 10,
-                            childAspectRatio: 0.62,
-                          ),
-                          delegate: SliverChildBuilderDelegate(
-                            (context, index) =>
-                                _buildGridCard(visibleBooks[index]),
-                            childCount: visibleBooks.length,
-                          ),
-                        );
-                      },
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(14, 12, 14, bottomPadding),
-                    sliver: SliverLayoutBuilder(
-                      builder: (context, constraints) {
-                        if (constraints.crossAxisExtent >= 600) {
-                          return SliverGrid(
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 2,
-                              mainAxisSpacing: 10,
-                              crossAxisSpacing: 10,
-                              mainAxisExtent: 118,
-                            ),
-                            delegate: SliverChildBuilderDelegate(
-                              (context, index) =>
-                                  _buildListCard(visibleBooks[index]),
-                              childCount: visibleBooks.length,
-                            ),
-                          );
-                        }
-                        return SliverList.separated(
-                          itemCount: visibleBooks.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, index) =>
-                              _buildListCard(visibleBooks[index]),
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
         if (_batchMode)
