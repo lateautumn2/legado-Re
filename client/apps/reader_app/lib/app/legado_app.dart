@@ -100,13 +100,24 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
       routerConfig: router,
       builder: (context, child) {
         final theme = Theme.of(context);
+        final tokens = theme.extension<AppTokens>();
         final overlayStyle = AppTheme.systemOverlayStyleFor(theme.brightness);
+        // Key by resolved visual theme rather than raw ThemePreset so switching
+        // between "follow system" and the matching preset (e.g. paperLight on a
+        // light OS) does not sweep a phantom ring across an unchanged screen.
         final themeKey = (
           settings.appStyle,
-          settings.themePreset,
-          settings.accentPreset,
-          settings.activeAccentRgb,
           theme.brightness,
+          theme.scaffoldBackgroundColor.toARGB32(),
+          theme.colorScheme.primary.toARGB32(),
+          theme.colorScheme.surface.toARGB32(),
+          theme.colorScheme.onSurface.toARGB32(),
+          tokens?.canvasBg.toARGB32(),
+          tokens?.cardSurface.toARGB32(),
+          tokens?.cardSurfaceSubtle.toARGB32(),
+          tokens?.accent.toARGB32(),
+          tokens?.accentSoft.toARGB32(),
+          tokens?.hairlineBorder.toARGB32(),
         );
         return ThemeRevealHost(
           themeKey: themeKey,

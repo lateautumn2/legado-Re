@@ -629,4 +629,53 @@ void main() {
 
     expect(find.byKey(const ValueKey('theme-reveal-overlay')), findsNothing);
   });
+
+  testWidgets('ThemeRevealHost does not animate when system and matching preset resolve identically', (tester) async {
+    final preset = ValueNotifier<ThemePreset>(ThemePreset.system);
+    addTearDown(preset.dispose);
+
+    Object visualKey(ThemeData theme) {
+      final tokens = theme.extension<AppTokens>();
+      return (
+        theme.brightness,
+        theme.scaffoldBackgroundColor.toARGB32(),
+        theme.colorScheme.primary.toARGB32(),
+        theme.colorScheme.surface.toARGB32(),
+        theme.colorScheme.onSurface.toARGB32(),
+        tokens?.canvasBg.toARGB32(),
+        tokens?.cardSurface.toARGB32(),
+        tokens?.cardSurfaceSubtle.toARGB32(),
+        tokens?.accent.toARGB32(),
+        tokens?.accentSoft.toARGB32(),
+        tokens?.hairlineBorder.toARGB32(),
+      );
+    }
+
+    await tester.pumpWidget(
+      ValueListenableBuilder<ThemePreset>(
+        valueListenable: preset,
+        builder: (context, currentPreset, _) => MaterialApp(
+          themeAnimationDuration: Duration.zero,
+          theme: AppTheme.build(
+            currentPreset,
+            AccentPreset.pureWhite,
+            platformBrightness: Brightness.light,
+          ),
+          builder: (context, child) => ThemeRevealHost(
+            themeKey: visualKey(Theme.of(context)),
+            ringColor: Theme.of(context).colorScheme.primary,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: const Scaffold(body: Center(child: Text('Same visual theme'))),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    preset.value = ThemePreset.paperLight;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(find.byKey(const ValueKey('theme-reveal-overlay')), findsNothing);
+  });
 }
