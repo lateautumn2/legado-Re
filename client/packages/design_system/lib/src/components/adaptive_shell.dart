@@ -500,6 +500,20 @@ class FloatingBottomDock extends StatelessWidget {
   static const double collapsedWidth = 74.0;
   static const double collapsedHeight = 54.0;
 
+  static double expandedHeightFor(BuildContext context) {
+    final captionHeight =
+        MediaQuery.textScalerOf(context).scale(AppMetrics.caption) * 1.6;
+    // 12 (dock vertical pad) + 14 (lane vertical pad) + 20 (icon) + 5 (gap).
+    return math.max(expandedHeight, 51.0 + captionHeight);
+  }
+
+  static double collapsedHeightFor(BuildContext context) {
+    final captionHeight =
+        MediaQuery.textScalerOf(context).scale(AppMetrics.caption - 0.5) * 1.35;
+    // 8 (vertical breathing room) + 20 (icon) + 3 (gap).
+    return math.max(collapsedHeight, 31.0 + captionHeight);
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
@@ -510,10 +524,12 @@ class FloatingBottomDock extends StatelessWidget {
     final activeItem = items.isEmpty ? null : items[activeIndex];
     final dockRadius = finish.radius(tokens, AppSurfaceRole.nav);
     final t = (collapseProgress ?? (collapsed ? 1.0 : 0.0)).clamp(0.0, 1.0);
+    final resolvedExpandedHeight = expandedHeightFor(context);
+    final resolvedCollapsedHeight = collapsedHeightFor(context);
 
     Widget buildExpanded(double fullWidth) => SizedBox(
           width: fullWidth,
-          height: expandedHeight,
+          height: resolvedExpandedHeight,
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: embedded ? 4 : 6,
@@ -538,7 +554,7 @@ class FloatingBottomDock extends StatelessWidget {
       return SizedBox(
         key: const ValueKey('dock-collapsed-pill'),
         width: collapsedWidth,
-        height: collapsedHeight,
+        height: resolvedCollapsedHeight,
         child: Material(
           type: MaterialType.transparency,
           child: Semantics(
@@ -588,7 +604,8 @@ class FloatingBottomDock extends StatelessWidget {
         final targetWidth = collapsedWidth.clamp(0.0, fullWidth);
         final width = fullWidth + (targetWidth - fullWidth) * t;
         final height =
-            expandedHeight + (collapsedHeight - expandedHeight) * t;
+            resolvedExpandedHeight +
+            (resolvedCollapsedHeight - resolvedExpandedHeight) * t;
 
         // Smooth layered crossfade with zero abrupt switch or clipped pop-in:
         // - Expanded lane fades out fast on collapse and glides in gently as
@@ -624,9 +641,9 @@ class FloatingBottomDock extends StatelessWidget {
                     if (expandedOpacity > 0.005)
                       Positioned(
                         left: 0,
-                        top: (height - expandedHeight) * 0.5,
+                        top: (height - resolvedExpandedHeight) * 0.5,
                         width: fullWidth,
-                        height: expandedHeight,
+                        height: resolvedExpandedHeight,
                         child: IgnorePointer(
                           ignoring: t > 0.35,
                           child: ExcludeSemantics(
@@ -644,9 +661,9 @@ class FloatingBottomDock extends StatelessWidget {
                     if (collapsedOpacity > 0.005)
                       Positioned(
                         left: 0,
-                        top: (height - collapsedHeight) * 0.5,
+                        top: (height - resolvedCollapsedHeight) * 0.5,
                         width: targetWidth,
-                        height: collapsedHeight,
+                        height: resolvedCollapsedHeight,
                         child: IgnorePointer(
                           ignoring: t < 0.65,
                           child: ExcludeSemantics(
@@ -1137,47 +1154,51 @@ class _AdaptiveShellState extends State<AdaptiveShell>
                     )
                   : Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                      child: SizedBox(
-                        height: FloatingBottomDock.expandedHeight,
-                        child: LayoutBuilder(
-                          builder: (context, barConstraints) {
-                            final dockMaxWidth = math.max(
-                              0.0,
-                              barConstraints.maxWidth - 64.0,
-                            );
-                            return AnimatedBuilder(
-                              animation: _collapseCurve,
-                              builder: (context, orbChild) {
-                                final t = _collapseCurve.value.clamp(0.0, 1.0);
-                                final orbVisible = (1.0 - t).clamp(0.0, 1.0);
-                                return Stack(
-                                  clipBehavior: Clip.none,
-                                  children: <Widget>[
-                                    Positioned(
-                                      left: 0,
-                                      bottom: 0,
-                                      width: dockMaxWidth,
-                                      height: FloatingBottomDock.expandedHeight,
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: FloatingBottomDock(
-                                          items: widget.items,
-                                          currentIndex: widget.currentIndex,
-                                          onSelect: widget.onSelect,
-                                          embedded: true,
-                                          collapsed: _dockCollapsed,
-                                          collapseProgress: t,
-                                          onExpandRequested: _expandDock,
+                      child: Builder(
+                        builder: (context) {
+                          final dockHeight =
+                              FloatingBottomDock.expandedHeightFor(context);
+                          return SizedBox(
+                            height: dockHeight,
+                            child: LayoutBuilder(
+                              builder: (context, barConstraints) {
+                                final dockMaxWidth = math.max(
+                                  0.0,
+                                  barConstraints.maxWidth - 64.0,
+                                );
+                                return AnimatedBuilder(
+                                  animation: _collapseCurve,
+                                  builder: (context, orbChild) {
+                                    final t =
+                                        _collapseCurve.value.clamp(0.0, 1.0);
+                                    final orbVisible =
+                                        (1.0 - t).clamp(0.0, 1.0);
+                                    return Stack(
+                                      clipBehavior: Clip.none,
+                                      children: <Widget>[
+                                        Positioned(
+                                          left: 0,
+                                          bottom: 0,
+                                          width: dockMaxWidth,
+                                          height: dockHeight,
+                                          child: Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: FloatingBottomDock(
+                                              items: widget.items,
+                                              currentIndex: widget.currentIndex,
+                                              onSelect: widget.onSelect,
+                                              embedded: true,
+                                              collapsed: _dockCollapsed,
+                                              collapseProgress: t,
+                                              onExpandRequested: _expandDock,
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      right: 0,
-                                      top: (FloatingBottomDock.expandedHeight -
-                                              54.0) *
-                                          0.5,
-                                      width: 54.0 * orbVisible,
-                                      height: 54.0,
+                                        Positioned(
+                                          right: 0,
+                                          top: (dockHeight - 54.0) * 0.5,
+                                          width: 54.0 * orbVisible,
+                                          height: 54.0,
                                       child: KeyedSubtree(
                                         key: const ValueKey(
                                           'dock-search-orb-slot',
@@ -1224,8 +1245,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
                             );
                           },
                         ),
-                      ),
-                    ),
+                      );
+                    },
+                  ),
+                ),
             ),
           ),
         );
