@@ -588,6 +588,7 @@ class AppSettings {
     this.bookshelfGridColumns = 3,
     this.useUnifiedCover = false,
     this.unifiedCoverPath,
+    this.unifiedCoverApplyToUnadded = false,
     this.preloadChapterCount = 3,
     this.enableReplaceRules = true,
     this.autoChangeSource = true,
@@ -695,6 +696,7 @@ class AppSettings {
         final String path when path.trim().isNotEmpty => path.trim(),
         _ => null,
       },
+      unifiedCoverApplyToUnadded: json['unifiedCoverApplyToUnadded'] == true,
       libraryReading: LibraryReadingSettings.fromJson(json['libraryReading']),
       preloadChapterCount: (json['preloadChapterCount'] as num?)?.toInt() ?? 3,
       enableReplaceRules: (json['enableReplaceRules'] as bool?) ?? true,
@@ -745,6 +747,7 @@ class AppSettings {
   final int bookshelfGridColumns;
   final bool useUnifiedCover;
   final String? unifiedCoverPath;
+  final bool unifiedCoverApplyToUnadded;
   String? get activeUnifiedCoverPath =>
       (useUnifiedCover &&
           unifiedCoverPath != null &&
@@ -987,6 +990,7 @@ class AppSettings {
     'useUnifiedCover': useUnifiedCover,
     if (unifiedCoverPath != null && unifiedCoverPath!.trim().isNotEmpty)
       'unifiedCoverPath': unifiedCoverPath!.trim(),
+    'unifiedCoverApplyToUnadded': unifiedCoverApplyToUnadded,
     'preloadChapterCount': preloadChapterCount,
     'enableReplaceRules': enableReplaceRules,
     'autoChangeSource': autoChangeSource,
@@ -1034,6 +1038,7 @@ class AppSettings {
     bool? useUnifiedCover,
     String? unifiedCoverPath,
     bool clearUnifiedCoverPath = false,
+    bool? unifiedCoverApplyToUnadded,
     int? preloadChapterCount,
     bool? enableReplaceRules,
     bool? autoChangeSource,
@@ -1075,6 +1080,8 @@ class AppSettings {
       unifiedCoverPath: clearUnifiedCoverPath
           ? null
           : (unifiedCoverPath ?? this.unifiedCoverPath),
+      unifiedCoverApplyToUnadded:
+          unifiedCoverApplyToUnadded ?? this.unifiedCoverApplyToUnadded,
       preloadChapterCount: preloadChapterCount ?? this.preloadChapterCount,
       enableReplaceRules: enableReplaceRules ?? this.enableReplaceRules,
       autoChangeSource: autoChangeSource ?? this.autoChangeSource,
@@ -1121,6 +1128,7 @@ class AppSettings {
             other.bookshelfGridColumns == bookshelfGridColumns &&
             other.useUnifiedCover == useUnifiedCover &&
             other.unifiedCoverPath == unifiedCoverPath &&
+            other.unifiedCoverApplyToUnadded == unifiedCoverApplyToUnadded &&
             other.preloadChapterCount == preloadChapterCount &&
             other.enableReplaceRules == enableReplaceRules &&
             other.autoChangeSource == autoChangeSource &&
@@ -1159,6 +1167,7 @@ class AppSettings {
       libraryReading,
       useUnifiedCover,
       unifiedCoverPath,
+      unifiedCoverApplyToUnadded,
     ),
     preloadChapterCount,
     enableReplaceRules,

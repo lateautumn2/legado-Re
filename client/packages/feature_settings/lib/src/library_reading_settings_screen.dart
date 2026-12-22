@@ -47,6 +47,13 @@ class _LibraryReadingSettingsScreenState
     LibraryMediaType.audio: '听书',
   };
 
+  static const _mediaIcons = {
+    LibraryMediaType.novels: Icons.menu_book_outlined,
+    LibraryMediaType.manga: Icons.collections_bookmark_outlined,
+    LibraryMediaType.video: Icons.movie_outlined,
+    LibraryMediaType.audio: Icons.headphones_outlined,
+  };
+
   Future<void> _chooseSort() async {
     final result = await showFloatingMenu<BookshelfSort>(
       context: context,
@@ -97,6 +104,7 @@ class _LibraryReadingSettingsScreenState
                   ),
                   const HairlineDivider(),
                   MinimalSettingRow(
+                    icon: Icons.restore_outlined,
                     title: '使用默认目录',
                     onTap: widget.onUseDefaultBookStorage,
                   ),
@@ -118,6 +126,7 @@ class _LibraryReadingSettingsScreenState
                 ),
                 const HairlineDivider(),
                 MinimalSettingRow(
+                  icon: Icons.motion_photos_on_outlined,
                   title: '打开动画',
                   subtitle: '打开或退出书籍、漫画及播放器时显示过渡动画',
                   trailing: Switch.adaptive(
@@ -128,6 +137,7 @@ class _LibraryReadingSettingsScreenState
                 ),
                 const HairlineDivider(),
                 MinimalSettingRow(
+                  icon: Icons.bookmark_border_rounded,
                   title: '书架显示继续阅读',
                   subtitle: '在书架顶部显示最近读过的书和进度',
                   trailing: Switch.adaptive(
@@ -138,6 +148,7 @@ class _LibraryReadingSettingsScreenState
                 ),
                 const HairlineDivider(),
                 MinimalSettingRow(
+                  icon: Icons.play_circle_outline_rounded,
                   title: '启动时继续阅读',
                   subtitle: '启动应用时打开上次阅读的书籍，恢复阅读位置',
                   trailing: Switch.adaptive(
@@ -195,6 +206,7 @@ class _LibraryReadingSettingsScreenState
                 for (final type in LibraryMediaType.values) ...[
                   const HairlineDivider(),
                   MinimalSettingRow(
+                    icon: _mediaIcons[type],
                     title: _mediaLabels[type]!,
                     trailing: Switch.adaptive(
                       value: reading.shows(type),
@@ -228,33 +240,139 @@ class _LibraryReadingSettingsScreenState
                   ),
                 ),
                 const HairlineDivider(),
-                MinimalSettingRow(
-                  icon: Icons.cached_rounded,
-                  title: '朗读缓存',
-                  subtitle: '提前缓存后续 ${tts.cacheSegments} 段（默认 15 段）',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      MinimalPill(
-                        label: '-1',
-                        onTap: tts.cacheSegments > 0
-                            ? () => _updateTts(
-                                tts.copyWith(
-                                  cacheSegments: tts.cacheSegments - 1,
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.cached_rounded,
+                            size: 20,
+                            color: context.tokens.inkSecondary,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '朗读缓存',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyLarge
+                                      ?.copyWith(fontWeight: FontWeight.w500),
                                 ),
-                              )
-                            : null,
+                                const SizedBox(height: 2),
+                                Text(
+                                  '提前合成后续段落以减少停顿',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(color: context.tokens.inkMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: context.tokens.accentSoft,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: context.tokens.accent.withValues(
+                                  alpha: 0.22,
+                                ),
+                                width: context.tokens.hairlineWidth,
+                              ),
+                            ),
+                            child: Text(
+                              tts.cacheSegments == 0
+                                  ? '已关闭'
+                                  : '${tts.cacheSegments} 段',
+                              style: TextStyle(
+                                color: context.tokens.accent,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 6),
-                      MinimalPill(
-                        label: '+1',
-                        onTap: tts.cacheSegments < 50
-                            ? () => _updateTts(
-                                tts.copyWith(
-                                  cacheSegments: tts.cacheSegments + 1,
+                      const SizedBox(height: 6),
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 3.5,
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 7,
+                          ),
+                          overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 15,
+                          ),
+                          activeTrackColor: context.tokens.accent,
+                          inactiveTrackColor: context.tokens.hairlineBorder,
+                          thumbColor: context.tokens.accent,
+                        ),
+                        child: Slider(
+                          key: const ValueKey('tts-cache-segments-slider'),
+                          min: 0,
+                          max: 50,
+                          divisions: 50,
+                          value: tts.cacheSegments.clamp(0, 50).toDouble(),
+                          onChanged: (value) => _updateTts(
+                            tts.copyWith(cacheSegments: value.round()),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '0 段',
+                              style: TextStyle(
+                                color: context.tokens.inkMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: tts.cacheSegments == 15
+                                  ? null
+                                  : () => _updateTts(
+                                      tts.copyWith(cacheSegments: 15),
+                                    ),
+                              child: Text(
+                                tts.cacheSegments == 15
+                                    ? '当前为推荐 15 段'
+                                    : '点击恢复默认 15 段',
+                                style: TextStyle(
+                                  color: tts.cacheSegments == 15
+                                      ? context.tokens.inkMuted
+                                      : context.tokens.accent,
+                                  fontSize: 11,
+                                  fontWeight: tts.cacheSegments == 15
+                                      ? FontWeight.w400
+                                      : FontWeight.w500,
                                 ),
-                              )
-                            : null,
+                              ),
+                            ),
+                            Text(
+                              '50 段',
+                              style: TextStyle(
+                                color: context.tokens.inkMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),

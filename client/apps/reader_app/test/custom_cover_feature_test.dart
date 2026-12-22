@@ -110,18 +110,26 @@ void main() {
       unifiedCoverPath: '/data/unified.png',
     );
     expect(settings.activeUnifiedCoverPath, '/data/unified.png');
+    expect(settings.unifiedCoverApplyToUnadded, isFalse);
 
     final roundtrip = AppSettings.fromJson(settings.toJson());
     expect(roundtrip.useUnifiedCover, isTrue);
     expect(roundtrip.unifiedCoverPath, '/data/unified.png');
+    expect(roundtrip.unifiedCoverApplyToUnadded, isFalse);
     expect(roundtrip.activeUnifiedCoverPath, '/data/unified.png');
+    expect(
+      AppSettings.fromJson(
+        roundtrip.copyWith(unifiedCoverApplyToUnadded: true).toJson(),
+      ).unifiedCoverApplyToUnadded,
+      isTrue,
+    );
     expect(
       roundtrip.copyWith(useUnifiedCover: false).activeUnifiedCoverPath,
       isNull,
     );
   });
 
-  testWidgets('MinimalBookCover falls back to unified cover only when book has no cover', (tester) async {
+  testWidgets('MinimalBookCover falls back to unified cover only when allowed and book has no cover', (tester) async {
     const unifiedPath = '/app/custom_covers_v1/unified.png';
     const customPath = '/app/custom_covers_v1/book_custom.png';
     final cache = _FakeCoverImages(
@@ -152,6 +160,17 @@ void main() {
                 width: 80,
                 height: 110,
                 child: MinimalBookCover(
+                  key: ValueKey('discover-no-cover-book'),
+                  title: '发现未入架',
+                  author: '作者',
+                  mediaLabel: '发现',
+                  allowUnifiedCover: false,
+                ),
+              ),
+              SizedBox(
+                width: 80,
+                height: 110,
+                child: MinimalBookCover(
                   key: ValueKey('custom-cover-book'),
                   title: '单独封面',
                   author: '作者',
@@ -172,6 +191,13 @@ void main() {
         matching: find.byKey(const ValueKey(unifiedPath)),
       ),
       findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('discover-no-cover-book')),
+        matching: find.byKey(const ValueKey(unifiedPath)),
+      ),
+      findsNothing,
     );
     expect(
       find.descendant(

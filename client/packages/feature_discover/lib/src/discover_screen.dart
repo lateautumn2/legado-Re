@@ -1599,6 +1599,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             width: 64,
             height: 88,
             compact: true,
+            allowUnifiedCover:
+                BookCoverImageScope.maybeOf(context)
+                    ?.applyUnifiedCoverToUnadded ??
+                false,
           ),
           const SizedBox(width: 14),
           Expanded(

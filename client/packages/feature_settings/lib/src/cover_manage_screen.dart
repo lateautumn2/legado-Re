@@ -224,6 +224,19 @@ class _CoverManageScreenState extends State<CoverManageScreen> {
                   ),
                 ),
                 const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.explore_outlined,
+                  title: '应用于发现页与未入架书籍',
+                  subtitle: '关闭时仅对已加入书架的无封面书籍生效',
+                  trailing: Switch.adaptive(
+                    key: const ValueKey('unified-cover-unadded-switch'),
+                    value: settings.unifiedCoverApplyToUnadded,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      settings.copyWith(unifiedCoverApplyToUnadded: value),
+                    ),
+                  ),
+                ),
+                const HairlineDivider(),
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Row(

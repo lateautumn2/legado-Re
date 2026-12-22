@@ -75,10 +75,19 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
     final settings = ref.watch(appSettingsProvider);
     final router = ref.watch(goRouterProvider);
     final coverCache = ref.watch(bookCoverCacheProvider);
-    coverCache.setDefaultCoverUrl(settings.activeUnifiedCoverPath, notify: false);
-    ref.listen<String?>(
-      appSettingsProvider.select((s) => s.activeUnifiedCoverPath),
-      (_, next) => coverCache.setDefaultCoverUrl(next),
+    coverCache.setUnifiedCoverConfig(
+      path: settings.activeUnifiedCoverPath,
+      applyToUnadded: settings.unifiedCoverApplyToUnadded,
+      notify: false,
+    );
+    ref.listen<(String?, bool)>(
+      appSettingsProvider.select(
+        (s) => (s.activeUnifiedCoverPath, s.unifiedCoverApplyToUnadded),
+      ),
+      (_, next) => coverCache.setUnifiedCoverConfig(
+        path: next.$1,
+        applyToUnadded: next.$2,
+      ),
     );
 
     final reduceMotion = AppMotion.reduced(context);

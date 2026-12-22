@@ -52,18 +52,37 @@ class BookCoverCache extends BookCoverImages {
   int _generation = 0;
   bool _disposed = false;
   String? _defaultCoverUrl;
+  bool _applyUnifiedCoverToUnadded = false;
 
   @override
   String? get defaultCoverUrl => _defaultCoverUrl;
 
-  void setDefaultCoverUrl(String? path, {bool notify = true}) {
+  @override
+  bool get applyUnifiedCoverToUnadded => _applyUnifiedCoverToUnadded;
+
+  void setUnifiedCoverConfig({
+    required String? path,
+    required bool applyToUnadded,
+    bool notify = true,
+  }) {
     final normalized = (path != null && hasAnyBookCover(path))
         ? path.trim()
         : null;
-    if (_defaultCoverUrl == normalized) return;
+    if (_defaultCoverUrl == normalized &&
+        _applyUnifiedCoverToUnadded == applyToUnadded) {
+      return;
+    }
     _defaultCoverUrl = normalized;
+    _applyUnifiedCoverToUnadded = applyToUnadded;
     if (notify && !_disposed) notifyListeners();
   }
+
+  void setDefaultCoverUrl(String? path, {bool notify = true}) =>
+      setUnifiedCoverConfig(
+        path: path,
+        applyToUnadded: _applyUnifiedCoverToUnadded,
+        notify: notify,
+      );
 
   static String? _localFilePath(String raw) {
     final trimmed = raw.trim();

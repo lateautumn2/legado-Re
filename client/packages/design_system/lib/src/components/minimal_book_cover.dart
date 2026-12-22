@@ -23,6 +23,7 @@ class MinimalBookCover extends StatelessWidget {
     this.showMediaBadge = true,
     this.showEditorialText = true,
     this.decodeWidth,
+    this.allowUnifiedCover = true,
   });
 
   final String title;
@@ -37,6 +38,7 @@ class MinimalBookCover extends StatelessWidget {
   final bool showMediaBadge;
   final bool showEditorialText;
   final int? decodeWidth;
+  final bool allowUnifiedCover;
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +57,9 @@ class MinimalBookCover extends StatelessWidget {
     final cache = BookCoverImageScope.maybeOf(context);
     final ownUrl = coverUrl?.trim() ?? '';
     final ownValid = hasAnyBookCover(ownUrl);
-    final unifiedUrl = cache?.defaultCoverUrl?.trim() ?? '';
+    final unifiedUrl = allowUnifiedCover
+        ? (cache?.defaultCoverUrl?.trim() ?? '')
+        : '';
     final resolvedUrl = ownValid
         ? ownUrl
         : (hasAnyBookCover(unifiedUrl) ? unifiedUrl : '');

@@ -49,18 +49,52 @@ Future<bool> confirmBookDownloadDirectory(
       final availableWidth = MediaQuery.sizeOf(dialogContext).width - 128;
       final scaledLabel = MediaQuery.textScalerOf(dialogContext).scale(14);
       final stackActions = availableWidth < scaledLabel * 14;
+      final tokens = dialogContext.tokens;
       return AlertDialog(
         scrollable: true,
-        title: const Text('选择书籍存储目录'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: tokens.accentSoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Icons.folder_open_outlined,
+                size: 18,
+                color: tokens.accent,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: Text('选择书籍存储目录')),
+          ],
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              '建议选择公共目录，方便在文件管理器中找到下载的书籍。也可以继续用默认目录。',
-              style: Theme.of(dialogContext).textTheme.bodyMedium,
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: tokens.cardSurfaceSubtle,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: tokens.hairlineBorder,
+                  width: tokens.hairlineWidth,
+                ),
+              ),
+              child: Text(
+                '建议选择公共目录，方便在文件管理器中找到下载的书籍。也可以继续使用应用默认目录。',
+                style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                  color: tokens.inkSecondary,
+                  height: 1.45,
+                ),
+              ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             if (stackActions)
               OverflowBar(
                 alignment: MainAxisAlignment.end,
@@ -173,55 +207,143 @@ class _WholeBookDownloadDialogState extends State<_WholeBookDownloadDialog> {
   @override
   Widget build(BuildContext context) {
     final progress = _progress;
-    final colors = Theme.of(context).colorScheme;
+    final tokens = context.tokens;
     final text = Theme.of(context).textTheme;
     final fraction = progress == null || progress.total <= 0
         ? null
         : (progress.completed / progress.total).clamp(0.0, 1.0);
-    final status = _cancelled
+    final phaseTitle = _cancelled
         ? '正在取消…'
         : progress == null
         ? '正在准备目录…'
+        : '正在下载章节…';
+    final countText = progress == null
+        ? '正在获取章节列表'
         : '${progress.completed} / ${progress.total} 章';
+    final percentText = fraction == null ? '--' : '${(fraction * 100).round()}%';
 
     return PopScope(
       canPop: false,
       child: AlertDialog(
         scrollable: true,
-        title: const Text('全文下载'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: tokens.accentSoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                _cancelled ? Icons.hourglass_top_rounded : Icons.download_rounded,
+                size: 18,
+                color: tokens.accent,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: Text('全文下载')),
+          ],
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    liveRegion: _cancelled,
-                    child: Text(status, style: text.bodyMedium),
-                  ),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: tokens.cardSurfaceSubtle,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: tokens.hairlineBorder,
+                  width: tokens.hairlineWidth,
                 ),
-                if (fraction != null) ...[
-                  const SizedBox(width: 12),
-                  Text(
-                    '${(fraction * 100).round()}%',
-                    style: text.labelLarge?.copyWith(color: colors.primary),
-                    textAlign: TextAlign.end,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Semantics(
+                              liveRegion: _cancelled,
+                              child: Text(
+                                phaseTitle,
+                                style: text.bodyMedium?.copyWith(
+                                  color: tokens.inkPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              countText,
+                              style: text.bodySmall?.copyWith(
+                                color: tokens.inkSecondary,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        percentText,
+                        style: text.titleLarge?.copyWith(
+                          color: tokens.accent,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: fraction,
+                      minHeight: 6,
+                      backgroundColor: tokens.hairlineBorder,
+                      valueColor: AlwaysStoppedAnimation<Color>(tokens.accent),
+                      semanticsLabel: '下载进度',
+                    ),
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.shield_outlined, size: 14, color: tokens.inkMuted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '取消时会自动清理未完成的临时文件，不影响已有文件',
+                    style: text.bodySmall?.copyWith(
+                      color: tokens.inkMuted,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 12),
-            LinearProgressIndicator(value: fraction, semanticsLabel: '下载进度'),
           ],
         ),
         actions: [
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(side: BorderSide.none),
+          TextButton(
             onPressed: _cancelled
                 ? null
                 : () => setState(() => _cancelled = true),
-            child: const Text('取消下载'),
+            child: Text(_cancelled ? '正在清理…' : '取消下载'),
           ),
         ],
       ),

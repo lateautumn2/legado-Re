@@ -15,6 +15,10 @@ abstract class BookCoverImages extends ChangeNotifier {
   /// Optional unified fallback cover (local path or remote URL) applied only
   /// to books that have neither a custom cover nor a native cover.
   String? get defaultCoverUrl => null;
+
+  /// Whether [defaultCoverUrl] should also apply to discover results and books
+  /// that have not been added to the bookshelf.
+  bool get applyUnifiedCoverToUnadded => false;
 }
 
 class BookCoverImageScope extends InheritedNotifier<BookCoverImages> {

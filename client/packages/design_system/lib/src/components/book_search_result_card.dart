@@ -1,4 +1,5 @@
 import 'package:core_domain/core_domain.dart';
+import 'package:design_system/src/components/book_cover_images.dart';
 import 'package:design_system/src/components/floating_card.dart';
 import 'package:design_system/src/components/minimal_book_cover.dart';
 import 'package:design_system/src/components/minimal_pill.dart';
@@ -48,6 +49,10 @@ class BookSearchResultCard extends StatelessWidget {
             height: coverHeight,
             compact: true,
             showMediaBadge: false,
+            allowUnifiedCover:
+                BookCoverImageScope.maybeOf(context)
+                    ?.applyUnifiedCoverToUnadded ??
+                false,
           ),
           const SizedBox(width: 14),
           Expanded(

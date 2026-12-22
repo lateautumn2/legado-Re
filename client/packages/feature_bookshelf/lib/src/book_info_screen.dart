@@ -980,6 +980,10 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                             local: _book.isLocal,
                             width: 96,
                             height: 130,
+                            allowUnifiedCover: _inBookshelf ||
+                                (BookCoverImageScope.maybeOf(context)
+                                        ?.applyUnifiedCoverToUnadded ??
+                                    false),
                           ),
                           const SizedBox(width: 14),
                           Expanded(
