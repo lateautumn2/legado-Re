@@ -467,4 +467,70 @@ void main() {
     expect(tester.getSize(find.byKey(const ValueKey('dock-search-orb-slot'))).width, closeTo(54, 0.5));
     expect(find.text('书架'), findsOneWidget);
   });
+
+  testWidgets('AdaptiveShell ignores vertical scrolling inside modal sheets on nested navigators', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const items = <AdaptiveNavItem>[
+      AdaptiveNavItem(label: '书架', icon: Icons.book_outlined, selectedIcon: Icons.book),
+      AdaptiveNavItem(label: '发现', icon: Icons.explore_outlined, selectedIcon: Icons.explore),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.pureWhite),
+        home: AdaptiveShell(
+          items: items,
+          currentIndex: 1,
+          onSelect: (_) {},
+          onSearchTap: () {},
+          // Mimics StatefulShellBranch's nested Navigator inside AdaptiveShell.body.
+          body: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (context) => Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    showFloatingSheet<void>(
+                      context: context,
+                      title: '切换发现书源',
+                      builder: (_) => ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 300),
+                        child: ListView.builder(
+                          key: const ValueKey('source-picker-list'),
+                          itemCount: 30,
+                          itemBuilder: (_, i) => SizedBox(
+                            height: 48,
+                            child: Text('书源 $i'),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('打开书源'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final expandedWidth = tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width;
+
+    await tester.tap(find.text('打开书源'));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byKey(const ValueKey('source-picker-list')), const Offset(0, -240));
+    await tester.pumpAndSettle();
+
+    expect(tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width, closeTo(expandedWidth, 0.5));
+    expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
+    expect(tester.getSize(find.byKey(const ValueKey('dock-search-orb-slot'))).width, closeTo(54, 0.5));
+  });
 }

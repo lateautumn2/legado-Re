@@ -481,6 +481,7 @@ class FloatingBottomDock extends StatelessWidget {
     required this.onSelect,
     this.embedded = false,
     this.collapsed = false,
+    this.collapseProgress,
     this.onExpandRequested,
   });
 
@@ -489,6 +490,10 @@ class FloatingBottomDock extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final bool embedded;
   final bool collapsed;
+
+  /// Shared animated value in `[0, 1]` where `0` is expanded and `1` is
+  /// collapsed. Falls back to [collapsed] when rendered standalone.
+  final double? collapseProgress;
   final VoidCallback? onExpandRequested;
 
   static const double expandedHeight = 70.0;
@@ -499,21 +504,20 @@ class FloatingBottomDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final finish = AppComponentStyle.of(context);
-    final reduceMotion = AppMotion.reduced(context);
     final activeIndex = items.isEmpty
         ? 0
         : currentIndex.clamp(0, items.length - 1);
     final activeItem = items.isEmpty ? null : items[activeIndex];
     final dockRadius = finish.radius(tokens, AppSurfaceRole.nav);
+    final t = (collapseProgress ?? (collapsed ? 1.0 : 0.0)).clamp(0.0, 1.0);
 
-    Widget buildExpanded() => Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: embedded ? 4 : 6,
-            vertical: 6,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: embedded ? double.infinity : items.length * 84.0,
+    Widget buildExpanded(double fullWidth) => SizedBox(
+          width: fullWidth,
+          height: expandedHeight,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: embedded ? 4 : 6,
+              vertical: 6,
             ),
             child: Material(
               type: MaterialType.transparency,
@@ -581,61 +585,83 @@ class FloatingBottomDock extends StatelessWidget {
         final fullWidth = embedded
             ? maxAvailable
             : math.min(maxAvailable, items.length * 84.0 + 12.0);
-        final targetWidth = collapsed
-            ? math.min(collapsedWidth, fullWidth)
-            : fullWidth;
+        final targetWidth = collapsedWidth.clamp(0.0, fullWidth);
+        final width = fullWidth + (targetWidth - fullWidth) * t;
+        final height =
+            expandedHeight + (collapsedHeight - expandedHeight) * t;
+
+        // Smooth layered crossfade with zero abrupt switch or clipped pop-in:
+        // - Expanded lane fades out fast on collapse and glides in gently as
+        //   the pill finishes opening on expand.
+        // - Collapsed capsule holds left edge and fades cleanly across mid-arc.
+        final expandedOpacity = Curves.easeOutCubic.transform(
+          (1.0 - t / 0.52).clamp(0.0, 1.0),
+        );
+        final collapsedOpacity = Curves.easeOutCubic.transform(
+          ((t - 0.42) / 0.44).clamp(0.0, 1.0),
+        );
+        final expandedDx = -10.0 * t;
 
         return Align(
           alignment: Alignment.centerLeft,
-          child: TweenAnimationBuilder<double>(
-            duration: reduceMotion
-                ? Duration.zero
-                : const Duration(milliseconds: 280),
-            curve: AppMotion.settle,
-            tween: Tween<double>(end: collapsed ? 1.0 : 0.0),
-            builder: (context, t, _) {
-              final width = fullWidth + (targetWidth - fullWidth) * t;
-              final height =
-                  expandedHeight + (collapsedHeight - expandedHeight) * t;
-              final showCollapsed = t >= 0.55;
-              final innerOpacity = showCollapsed
-                  ? ((t - 0.55) / 0.45).clamp(0.0, 1.0)
-                  : ((0.55 - t) / 0.55).clamp(0.0, 1.0);
-
-              return Container(
-                key: const ValueKey('floating-bottom-dock'),
-                width: width.clamp(0.0, fullWidth),
-                height: height,
-                margin: embedded
-                    ? EdgeInsets.zero
-                    : const EdgeInsets.fromLTRB(22, 0, 22, 14),
-                decoration: finish.decoration(tokens, AppSurfaceRole.nav),
-                child: finish.adorn(
-                  tokens,
-                  AppSurfaceRole.nav,
-                  ClipRRect(
-                    borderRadius: dockRadius,
-                    child: Opacity(
-                      opacity: innerOpacity,
-                      child: showCollapsed
-                          ? Center(child: buildCollapsed())
-                          : OverflowBox(
-                              alignment: Alignment.centerLeft,
-                              minWidth: fullWidth,
-                              maxWidth: fullWidth,
-                              minHeight: expandedHeight,
-                              maxHeight: expandedHeight,
-                              child: SizedBox(
-                                width: fullWidth,
-                                height: expandedHeight,
-                                child: buildExpanded(),
+          child: Container(
+            key: const ValueKey('floating-bottom-dock'),
+            width: width.clamp(0.0, fullWidth),
+            height: height,
+            margin: embedded
+                ? EdgeInsets.zero
+                : const EdgeInsets.fromLTRB(22, 0, 22, 14),
+            decoration: finish.decoration(tokens, AppSurfaceRole.nav),
+            child: finish.adorn(
+              tokens,
+              AppSurfaceRole.nav,
+              ClipRRect(
+                borderRadius: dockRadius,
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  alignment: Alignment.centerLeft,
+                  children: <Widget>[
+                    if (expandedOpacity > 0.005)
+                      Positioned(
+                        left: 0,
+                        top: (height - expandedHeight) * 0.5,
+                        width: fullWidth,
+                        height: expandedHeight,
+                        child: IgnorePointer(
+                          ignoring: t > 0.35,
+                          child: ExcludeSemantics(
+                            excluding: t > 0.35,
+                            child: Opacity(
+                              opacity: expandedOpacity,
+                              child: Transform.translate(
+                                offset: Offset(expandedDx, 0),
+                                child: buildExpanded(fullWidth),
                               ),
                             ),
-                    ),
-                  ),
+                          ),
+                        ),
+                      ),
+                    if (collapsedOpacity > 0.005)
+                      Positioned(
+                        left: 0,
+                        top: (height - collapsedHeight) * 0.5,
+                        width: targetWidth,
+                        height: collapsedHeight,
+                        child: IgnorePointer(
+                          ignoring: t < 0.65,
+                          child: ExcludeSemantics(
+                            excluding: t < 0.65,
+                            child: Opacity(
+                              opacity: collapsedOpacity,
+                              child: buildCollapsed(),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              );
-            },
+              ),
+            ),
           ),
         );
       },
@@ -928,41 +954,79 @@ class AdaptiveShell extends StatefulWidget {
   State<AdaptiveShell> createState() => _AdaptiveShellState();
 }
 
-class _AdaptiveShellState extends State<AdaptiveShell> {
-  static const double _collapseThreshold = 22.0;
+class _AdaptiveShellState extends State<AdaptiveShell>
+    with SingleTickerProviderStateMixin {
+  static const double _collapseThreshold = 24.0;
   static const double _expandThreshold = 14.0;
+  static const Duration _collapseDuration = Duration(milliseconds: 260);
+  static const Duration _expandDuration = Duration(milliseconds: 340);
 
   bool _dockCollapsed = false;
   double _scrollAccumulator = 0.0;
+  late final AnimationController _collapseController = AnimationController(
+    vsync: this,
+    duration: _collapseDuration,
+    reverseDuration: _expandDuration,
+    value: 0.0,
+  );
+  late final Animation<double> _collapseCurve = CurvedAnimation(
+    parent: _collapseController,
+    curve: Curves.easeInOutCubic,
+    reverseCurve: const Cubic(0.16, 1.0, 0.30, 1.0),
+  );
+
+  @override
+  void dispose() {
+    _collapseController.dispose();
+    super.dispose();
+  }
+
+  void _setCollapsed(bool collapsed) {
+    if (_dockCollapsed == collapsed) return;
+    _dockCollapsed = collapsed;
+    final reduced = AppMotion.reduced(context);
+    if (reduced) {
+      _collapseController.value = collapsed ? 1.0 : 0.0;
+    } else if (collapsed) {
+      unawaited(_collapseController.forward());
+    } else {
+      unawaited(_collapseController.reverse());
+    }
+  }
 
   @override
   void didUpdateWidget(covariant AdaptiveShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.currentIndex != widget.currentIndex && _dockCollapsed) {
-      _dockCollapsed = false;
       _scrollAccumulator = 0.0;
+      _setCollapsed(false);
     }
   }
 
   void _expandDock() {
-    if (!_dockCollapsed) return;
-    setState(() {
-      _dockCollapsed = false;
-      _scrollAccumulator = 0.0;
-    });
+    _scrollAccumulator = 0.0;
+    _setCollapsed(false);
+  }
+
+  bool _isFromPopupRoute(BuildContext? notificationContext) {
+    if (notificationContext == null) return false;
+    final route = ModalRoute.of(notificationContext);
+    return route is PopupRoute<dynamic>;
   }
 
   bool _handleScroll(ScrollNotification notification) {
-    // Only vertical primary scroll views drive dock contraction; ignore
-    // horizontal carousels (e.g. 3D bookshelf) and nested tab strips.
+    // Only the primary vertical page scroll view drives dock contraction.
+    // Ignore horizontal carousels, nested scrollers, and modal bottom sheets
+    // (such as Discover's source picker mounted on a nested branch navigator).
     if (notification.metrics.axis != Axis.vertical) return false;
-    if (notification.depth > 1) return false;
+    if (notification.depth != 0) return false;
+    if (_isFromPopupRoute(notification.context)) return false;
 
     final pixels = notification.metrics.pixels;
     if (pixels <= 8.0) {
       _scrollAccumulator = 0.0;
       if (_dockCollapsed && mounted) {
-        setState(() => _dockCollapsed = false);
+        _setCollapsed(false);
       }
       return false;
     }
@@ -972,7 +1036,6 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
       final delta = notification.scrollDelta;
       if (delta == null || delta == 0) return false;
 
-      // Reset accumulator on direction reversal for crisp responsiveness.
       if ((delta > 0 && _scrollAccumulator < 0) ||
           (delta < 0 && _scrollAccumulator > 0)) {
         _scrollAccumulator = 0.0;
@@ -981,10 +1044,10 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
 
       if (!_dockCollapsed && _scrollAccumulator >= _collapseThreshold) {
         _scrollAccumulator = 0.0;
-        if (mounted) setState(() => _dockCollapsed = true);
+        if (mounted) _setCollapsed(true);
       } else if (_dockCollapsed && _scrollAccumulator <= -_expandThreshold) {
         _scrollAccumulator = 0.0;
-        if (mounted) setState(() => _dockCollapsed = false);
+        if (mounted) _setCollapsed(false);
       }
     }
     return false;
@@ -1057,73 +1120,98 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
             bottomNavigationBar: SafeArea(
               top: false,
               child: widget.onSearchTap == null
-                  ? Align(
-                      alignment: Alignment.bottomLeft,
-                      heightFactor: 1.0,
-                      child: FloatingBottomDock(
-                        items: widget.items,
-                        currentIndex: widget.currentIndex,
-                        onSelect: widget.onSelect,
-                        collapsed: _dockCollapsed,
-                        onExpandRequested: _expandDock,
+                  ? AnimatedBuilder(
+                      animation: _collapseCurve,
+                      builder: (context, _) => Align(
+                        alignment: Alignment.bottomLeft,
+                        heightFactor: 1.0,
+                        child: FloatingBottomDock(
+                          items: widget.items,
+                          currentIndex: widget.currentIndex,
+                          onSelect: widget.onSelect,
+                          collapsed: _dockCollapsed,
+                          collapseProgress: _collapseCurve.value,
+                          onExpandRequested: _expandDock,
+                        ),
                       ),
                     )
                   : Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                       child: SizedBox(
                         height: FloatingBottomDock.expandedHeight,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: <Widget>[
-                            Expanded(
-                              child: FloatingBottomDock(
-                                items: widget.items,
-                                currentIndex: widget.currentIndex,
-                                onSelect: widget.onSelect,
-                                embedded: true,
-                                collapsed: _dockCollapsed,
-                                onExpandRequested: _expandDock,
-                              ),
-                            ),
-                            TweenAnimationBuilder<double>(
-                              duration: AppMotion.reduced(context)
-                                  ? Duration.zero
-                                  : const Duration(milliseconds: 280),
-                              curve: AppMotion.settle,
-                              tween: Tween<double>(
-                                end: _dockCollapsed ? 1.0 : 0.0,
-                              ),
-                              builder: (context, t, child) {
-                                final visible = (1.0 - t).clamp(0.0, 1.0);
-                                return Row(
-                                  mainAxisSize: MainAxisSize.min,
+                        child: LayoutBuilder(
+                          builder: (context, barConstraints) {
+                            final dockMaxWidth = math.max(
+                              0.0,
+                              barConstraints.maxWidth - 64.0,
+                            );
+                            return AnimatedBuilder(
+                              animation: _collapseCurve,
+                              builder: (context, orbChild) {
+                                final t = _collapseCurve.value.clamp(0.0, 1.0);
+                                final orbVisible = (1.0 - t).clamp(0.0, 1.0);
+                                return Stack(
+                                  clipBehavior: Clip.none,
                                   children: <Widget>[
-                                    SizedBox(width: 10.0 * visible),
-                                    SizedBox(
-                                      key: const ValueKey('dock-search-orb-slot'),
-                                      width: 54.0 * visible,
+                                    Positioned(
+                                      left: 0,
+                                      bottom: 0,
+                                      width: dockMaxWidth,
+                                      height: FloatingBottomDock.expandedHeight,
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: FloatingBottomDock(
+                                          items: widget.items,
+                                          currentIndex: widget.currentIndex,
+                                          onSelect: widget.onSelect,
+                                          embedded: true,
+                                          collapsed: _dockCollapsed,
+                                          collapseProgress: t,
+                                          onExpandRequested: _expandDock,
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      right: 0,
+                                      top: (FloatingBottomDock.expandedHeight -
+                                              54.0) *
+                                          0.5,
+                                      width: 54.0 * orbVisible,
                                       height: 54.0,
-                                      child: visible <= 0.01
-                                          ? const SizedBox.shrink()
-                                          : IgnorePointer(
-                                              ignoring: _dockCollapsed,
-                                              child: ExcludeSemantics(
-                                                excluding: _dockCollapsed,
-                                                child: Opacity(
-                                                  opacity: visible,
-                                                  child: Transform.scale(
-                                                    scale: 0.65 + 0.35 * visible,
-                                                    child: OverflowBox(
-                                                      minWidth: 54,
-                                                      maxWidth: 54,
-                                                      minHeight: 54,
-                                                      maxHeight: 54,
-                                                      child: child,
+                                      child: KeyedSubtree(
+                                        key: const ValueKey(
+                                          'dock-search-orb-slot',
+                                        ),
+                                        child: orbVisible <= 0.01
+                                            ? const SizedBox.shrink()
+                                            : IgnorePointer(
+                                                ignoring: _dockCollapsed,
+                                                child: ExcludeSemantics(
+                                                  excluding: _dockCollapsed,
+                                                  child: Opacity(
+                                                    opacity: Curves.easeOutCubic
+                                                        .transform(orbVisible),
+                                                    child: Transform.translate(
+                                                      offset: Offset(
+                                                        14.0 * t,
+                                                        0,
+                                                      ),
+                                                      child: Transform.scale(
+                                                        scale: 0.72 +
+                                                            0.28 * orbVisible,
+                                                        child: OverflowBox(
+                                                          minWidth: 54,
+                                                          maxWidth: 54,
+                                                          minHeight: 54,
+                                                          maxHeight: 54,
+                                                          child: orbChild,
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
                                               ),
-                                            ),
+                                      ),
                                     ),
                                   ],
                                 );
@@ -1133,8 +1221,8 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
                                 onLongPress: widget.onSearchLongPress,
                                 tooltip: widget.searchTooltip,
                               ),
-                            ),
-                          ],
+                            );
+                          },
                         ),
                       ),
                     ),
