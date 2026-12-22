@@ -18,7 +18,7 @@ class ThemeRevealHost extends StatefulWidget {
     required this.themeKey,
     required this.child,
     this.ringColor,
-    this.duration = const Duration(milliseconds: 560),
+    this.duration = const Duration(milliseconds: 850),
   });
 
   final Object themeKey;
@@ -39,7 +39,7 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
   )..addStatusListener(_handleStatus);
   late final Animation<double> _progress = CurvedAnimation(
     parent: _controller,
-    curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+    curve: const Cubic(0.30, 0.20, 0.60, 0.96),
   );
 
   static const Duration _tapFreshnessWindow = Duration(milliseconds: 2500);
