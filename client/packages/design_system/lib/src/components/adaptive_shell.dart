@@ -586,7 +586,7 @@ class FloatingBottomDock extends StatelessWidget {
             : fullWidth;
 
         return Align(
-          alignment: Alignment.centerRight,
+          alignment: Alignment.centerLeft,
           child: TweenAnimationBuilder<double>(
             duration: reduceMotion
                 ? Duration.zero
@@ -620,7 +620,7 @@ class FloatingBottomDock extends StatelessWidget {
                       child: showCollapsed
                           ? Center(child: buildCollapsed())
                           : OverflowBox(
-                              alignment: Alignment.centerRight,
+                              alignment: Alignment.centerLeft,
                               minWidth: fullWidth,
                               maxWidth: fullWidth,
                               minHeight: expandedHeight,
@@ -1058,7 +1058,7 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
               top: false,
               child: widget.onSearchTap == null
                   ? Align(
-                      alignment: Alignment.bottomRight,
+                      alignment: Alignment.bottomLeft,
                       heightFactor: 1.0,
                       child: FloatingBottomDock(
                         items: widget.items,
@@ -1085,11 +1085,54 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
                                 onExpandRequested: _expandDock,
                               ),
                             ),
-                            const SizedBox(width: 10),
-                            _FloatingSearchOrb(
-                              onTap: widget.onSearchTap!,
-                              onLongPress: widget.onSearchLongPress,
-                              tooltip: widget.searchTooltip,
+                            TweenAnimationBuilder<double>(
+                              duration: AppMotion.reduced(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 280),
+                              curve: AppMotion.settle,
+                              tween: Tween<double>(
+                                end: _dockCollapsed ? 1.0 : 0.0,
+                              ),
+                              builder: (context, t, child) {
+                                final visible = (1.0 - t).clamp(0.0, 1.0);
+                                return Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    SizedBox(width: 10.0 * visible),
+                                    SizedBox(
+                                      key: const ValueKey('dock-search-orb-slot'),
+                                      width: 54.0 * visible,
+                                      height: 54.0,
+                                      child: visible <= 0.01
+                                          ? const SizedBox.shrink()
+                                          : IgnorePointer(
+                                              ignoring: _dockCollapsed,
+                                              child: ExcludeSemantics(
+                                                excluding: _dockCollapsed,
+                                                child: Opacity(
+                                                  opacity: visible,
+                                                  child: Transform.scale(
+                                                    scale: 0.65 + 0.35 * visible,
+                                                    child: OverflowBox(
+                                                      minWidth: 54,
+                                                      maxWidth: 54,
+                                                      minHeight: 54,
+                                                      maxHeight: 54,
+                                                      child: child,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                    ),
+                                  ],
+                                );
+                              },
+                              child: _FloatingSearchOrb(
+                                onTap: widget.onSearchTap!,
+                                onLongPress: widget.onSearchLongPress,
+                                tooltip: widget.searchTooltip,
+                              ),
                             ),
                           ],
                         ),

@@ -394,7 +394,7 @@ void main() {
     expect(zeroScroll.padding, EdgeInsets.zero);
   });
 
-  testWidgets('AdaptiveShell collapses dock to right on downward scroll and restores on upward scroll', (tester) async {
+  testWidgets('AdaptiveShell collapses dock to left and hides search orb on downward scroll', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -426,27 +426,33 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final expandedWidth = tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width;
+    final expandedRect = tester.getRect(find.byKey(const ValueKey('floating-bottom-dock')));
+    final expandedWidth = expandedRect.width;
     expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
+    expect(tester.getSize(find.byKey(const ValueKey('dock-search-orb-slot'))).width, closeTo(54, 0.5));
     expect(find.text('书架'), findsOneWidget);
     expect(find.text('发现'), findsOneWidget);
 
-    // Scroll down -> dock contracts right, showing only active item ('发现').
+    // Scroll down -> dock contracts LEFT, showing only active item ('发现') and hiding search orb.
     await tester.drag(find.byType(ListView), const Offset(0, -180));
     await tester.pumpAndSettle();
 
-    final collapsedWidth = tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width;
-    expect(collapsedWidth, lessThan(expandedWidth * 0.4));
+    final collapsedRect = tester.getRect(find.byKey(const ValueKey('floating-bottom-dock')));
+    expect(collapsedRect.width, lessThan(expandedWidth * 0.4));
+    expect(collapsedRect.left, closeTo(expandedRect.left, 0.5));
+    expect(collapsedRect.right, lessThan(expandedRect.right - 100));
+    expect(tester.getSize(find.byKey(const ValueKey('dock-search-orb-slot'))).width, closeTo(0, 0.5));
     expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsOneWidget);
     expect(find.text('发现'), findsOneWidget);
     expect(find.text('书架'), findsNothing);
     expect(find.text('设置'), findsNothing);
 
-    // Scroll up -> dock expands back to show all items.
+    // Scroll up -> dock and search orb expand back to show all items.
     await tester.drag(find.byType(ListView), const Offset(0, 120));
     await tester.pumpAndSettle();
 
     expect(tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width, closeTo(expandedWidth, 0.5));
+    expect(tester.getSize(find.byKey(const ValueKey('dock-search-orb-slot'))).width, closeTo(54, 0.5));
     expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
     expect(find.text('书架'), findsOneWidget);
     expect(find.text('设置'), findsOneWidget);
@@ -458,6 +464,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('dock-collapsed-pill')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
+    expect(tester.getSize(find.byKey(const ValueKey('dock-search-orb-slot'))).width, closeTo(54, 0.5));
     expect(find.text('书架'), findsOneWidget);
   });
 }
