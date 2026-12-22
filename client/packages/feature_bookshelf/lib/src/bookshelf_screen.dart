@@ -1124,23 +1124,32 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     final headerHeight =
         headerContentTop + (AppMetrics.tapTarget + 2) + 12.0 + searchRowHeight;
 
+    final isLiquid = tokens.appStyle == AppStyle.liquidGlass;
     final headerBar = ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(
-          sigmaX: _headerElevated ? 18 : 10,
-          sigmaY: _headerElevated ? 18 : 10,
+          sigmaX: isLiquid
+              ? (_headerElevated ? 10 : 6)
+              : (_headerElevated ? 18 : 10),
+          sigmaY: isLiquid
+              ? (_headerElevated ? 10 : 6)
+              : (_headerElevated ? 18 : 10),
         ),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           decoration: BoxDecoration(
             color: tokens.canvasBg.withValues(
-              alpha: _headerElevated ? 0.84 : 0.72,
+              alpha: isLiquid
+                  ? (_headerElevated ? 0.56 : 0.38)
+                  : (_headerElevated ? 0.84 : 0.72),
             ),
             border: Border(
               bottom: BorderSide(
                 color: _headerElevated
                     ? tokens.hairlineBorder
-                    : tokens.hairlineBorder.withValues(alpha: 0.42),
+                    : tokens.hairlineBorder.withValues(
+                        alpha: isLiquid ? 0.30 : 0.42,
+                      ),
                 width: tokens.hairlineWidth,
               ),
             ),

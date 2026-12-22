@@ -188,10 +188,17 @@ class AppComponentStyle {
                 AppSurfaceRole.row => tokens.cardSurfaceSubtle,
                 _ => tokens.cardSurface,
               });
+    final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+        Brightness.dark;
     final fill = isLiquid && !compact && !selected && color == null
-        ? baseFill.withValues(alpha: isFloatingOverlay ? .54 : .72)
+        ? baseFill.withValues(
+            alpha: isFloatingOverlay
+                ? (isDark ? .34 : .26)
+                : (isDark ? .32 : .40),
+          )
         : baseFill;
-    // Never put the glass sheen, Arc wash or ambient shadow on nested controls.
+    // Keep a single subtle directional tint on liquid glass instead of
+    // triple-stacking opaque fill + white wash + top sheen.
     final wash = compact || selected || color != null
         ? null
         : switch (style) {
@@ -200,16 +207,16 @@ class AppComponentStyle {
               end: Alignment.bottomRight,
               colors: isFloatingOverlay
                   ? <Color>[
-                      Colors.white.withValues(alpha: .20),
-                      Colors.white.withValues(alpha: .04),
-                      tokens.accent.withValues(alpha: .10),
+                      Colors.white.withValues(alpha: isDark ? .12 : .24),
+                      Colors.white.withValues(alpha: isDark ? .02 : .04),
+                      tokens.accent.withValues(alpha: isDark ? .08 : .06),
                     ]
                   : <Color>[
-                      Colors.white.withValues(alpha: .12),
+                      Colors.white.withValues(alpha: isDark ? .08 : .18),
                       Colors.transparent,
-                      tokens.accent.withValues(alpha: .06),
+                      tokens.accent.withValues(alpha: isDark ? .05 : .04),
                     ],
-              stops: const [0, .46, 1],
+              stops: const [0, .48, 1],
             ),
             AppStyle.aurora => LinearGradient(
               begin: Alignment.topLeft,
@@ -222,17 +229,12 @@ class AppComponentStyle {
             ),
             _ => null,
           };
-    final List<BoxShadow>? shadows = !elevated || compact
+    // Liquid glass renders its shadow strictly *outside* the glass body via
+    // _OuterGlassShadowPainter in adorn() so dark shadow ink never bleeds
+    // through translucent cards and makes them look muddy.
+    final List<BoxShadow>? shadows = !elevated || compact || isLiquid
         ? null
         : switch (style) {
-            AppStyle.liquidGlass => [
-              BoxShadow(
-                color: tokens.shadowColor,
-                blurRadius: isFloatingOverlay ? 28 : 18,
-                spreadRadius: -5,
-                offset: Offset(0, isFloatingOverlay ? 12 : 7),
-              ),
-            ],
             AppStyle.aurora => [
               BoxShadow(
                 color: tokens.shadowColor,
@@ -275,31 +277,47 @@ class AppComponentStyle {
       return child;
     }
     if (style == AppStyle.liquidGlass) {
+      final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+          Brightness.dark;
       final resolvedRadius = radius(tokens, role);
       final isOverlay =
           role == AppSurfaceRole.nav ||
           role == AppSurfaceRole.sheet ||
           role == AppSurfaceRole.menu;
-      final framed = CustomPaint(
+      final rim = CustomPaint(
         foregroundPainter: _LiquidGlassRimPainter(
           radius: resolvedRadius,
           accent: tokens.accent,
           intense: isOverlay,
+          isDark: isDark,
         ),
         child: child,
       );
+      final shadow = _OuterGlassShadowPainter(
+        radius: resolvedRadius,
+        color: tokens.shadowColor.withValues(
+          alpha: isOverlay ? (isDark ? .42 : .16) : (isDark ? .30 : .10),
+        ),
+        blurRadius: isOverlay ? 20 : 14,
+        offset: Offset(0, isOverlay ? 9 : 5),
+      );
       if (isOverlay) {
-        return RepaintBoundary(
-          child: ClipRRect(
-            borderRadius: resolvedRadius,
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-              child: framed,
+        // Keep the outer shadow strictly OUTSIDE ClipRRect + BackdropFilter so
+        // it actually paints around the glass and never triggers readback artifacts.
+        return CustomPaint(
+          painter: shadow,
+          child: RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: resolvedRadius,
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                child: rim,
+              ),
             ),
           ),
         );
       }
-      return ClipRRect(borderRadius: resolvedRadius, child: framed);
+      return CustomPaint(painter: shadow, child: rim);
     }
     if (style != AppStyle.aurora) {
       return child;
@@ -321,29 +339,31 @@ class AppComponentStyle {
 
   BoxDecoration tabDecoration(AppTokens tokens) {
     if (style == AppStyle.liquidGlass) {
+      final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+          Brightness.dark;
       return BoxDecoration(
         color: Color.alphaBlend(
-          tokens.accent.withValues(alpha: .16),
-          tokens.cardSurface.withValues(alpha: .82),
+          tokens.accent.withValues(alpha: isDark ? .20 : .12),
+          tokens.cardSurface.withValues(alpha: isDark ? .42 : .52),
         ),
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
-            Colors.white.withValues(alpha: .28),
-            Colors.white.withValues(alpha: .04),
-            tokens.accent.withValues(alpha: .14),
+            Colors.white.withValues(alpha: isDark ? .18 : .34),
+            Colors.white.withValues(alpha: .02),
+            tokens.accent.withValues(alpha: isDark ? .14 : .08),
           ],
           stops: const [0, .5, 1],
         ),
         borderRadius: radius(tokens, AppSurfaceRole.pill),
         border: Border.all(
-          color: Colors.white.withValues(alpha: .36),
-          width: .9,
+          color: Colors.white.withValues(alpha: isDark ? .28 : .68),
+          width: .95,
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: tokens.accent.withValues(alpha: .16),
+            color: tokens.accent.withValues(alpha: isDark ? .20 : .10),
             blurRadius: 10,
             spreadRadius: -2,
             offset: const Offset(0, 2),
@@ -360,52 +380,89 @@ class AppComponentStyle {
   }
 }
 
+class _OuterGlassShadowPainter extends CustomPainter {
+  const _OuterGlassShadowPainter({
+    required this.radius,
+    required this.color,
+    required this.blurRadius,
+    required this.offset,
+  });
+
+  final BorderRadius radius;
+  final Color color;
+  final double blurRadius;
+  final Offset offset;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || color.a == 0) return;
+    final rect = Offset.zero & size;
+    final rrect = radius.toRRect(rect);
+    final pad = blurRadius * 2 + offset.distance + 4;
+    final outer = rect.inflate(pad);
+    final clip = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(outer)
+      ..addRRect(rrect);
+
+    canvas.save();
+    canvas.clipPath(clip);
+    canvas.drawRRect(
+      rrect.shift(offset),
+      Paint()
+        ..color = color
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blurRadius * 0.55),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OuterGlassShadowPainter oldDelegate) =>
+      radius != oldDelegate.radius ||
+      color != oldDelegate.color ||
+      blurRadius != oldDelegate.blurRadius ||
+      offset != oldDelegate.offset;
+}
+
 class _LiquidGlassRimPainter extends CustomPainter {
   const _LiquidGlassRimPainter({
     required this.radius,
     required this.accent,
     required this.intense,
+    required this.isDark,
   });
 
   final BorderRadius radius;
   final Color accent;
   final bool intense;
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final rrect = radius.toRRect(rect);
-
-    // Subtle convex top-edge lens sheen.
-    final sheenPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[
-          Colors.white.withValues(alpha: intense ? .18 : .10),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.30],
-      ).createShader(rect);
-    canvas.drawRRect(rrect, sheenPaint);
-
-    // Directional Fresnel specular edge highlight.
     final rimRect = rect.deflate(.55);
     final rimRRect = radius.toRRect(rimRect);
+
+    // Crisp single-pixel specular edge line (avoid washing the glass interior).
+    final topAlpha = intense ? (isDark ? .46 : .86) : (isDark ? .30 : .68);
+    final midAlpha = isDark ? .05 : .14;
+    final accentAlpha = intense ? (isDark ? .30 : .22) : (isDark ? .18 : .14);
+    final bottomAlpha = intense ? (isDark ? .26 : .52) : (isDark ? .16 : .34);
+
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = intense ? 1.1 : .9
+      ..strokeWidth = intense ? 1.15 : 1.0
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          Colors.white.withValues(alpha: intense ? .60 : .38),
-          Colors.white.withValues(alpha: .07),
-          accent.withValues(alpha: intense ? .32 : .18),
-          Colors.white.withValues(alpha: intense ? .30 : .16),
+          Colors.white.withValues(alpha: topAlpha),
+          Colors.white.withValues(alpha: midAlpha),
+          accent.withValues(alpha: accentAlpha),
+          Colors.white.withValues(alpha: bottomAlpha),
         ],
-        stops: const [0.0, 0.36, 0.72, 1.0],
+        stops: const [0.0, 0.34, 0.72, 1.0],
       ).createShader(rect);
     canvas.drawRRect(rimRRect, rimPaint);
   }
@@ -414,5 +471,6 @@ class _LiquidGlassRimPainter extends CustomPainter {
   bool shouldRepaint(_LiquidGlassRimPainter oldDelegate) =>
       radius != oldDelegate.radius ||
       accent != oldDelegate.accent ||
-      intense != oldDelegate.intense;
+      intense != oldDelegate.intense ||
+      isDark != oldDelegate.isDark;
 }
