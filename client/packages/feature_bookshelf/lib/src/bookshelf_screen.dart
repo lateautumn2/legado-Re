@@ -1394,9 +1394,17 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       SliverToBoxAdapter(child: SizedBox(height: headerHeight)),
                       if (resume != null)
                         SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                          sliver:
-                              SliverToBoxAdapter(child: _continueCard(resume)),
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            widget.layout == BookshelfLayout.shelf3d ? 10 : 14,
+                            16,
+                            widget.layout == BookshelfLayout.shelf3d ? 0 : 4,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: widget.layout == BookshelfLayout.shelf3d
+                                ? _continueTicketCard(resume)
+                                : _continueCard(resume),
+                          ),
                         ),
                       if (visibleBooks.isEmpty)
                         _emptyShelf(bottomPadding)
@@ -1624,6 +1632,168 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
       }
     }
     return latest;
+  }
+
+  Widget _continueTicketCard(Book book) {
+    if (_resumeOrigin?.bookId != book.id) {
+      _resumeOrigin = ShelfCoverOrigin(book.id);
+    }
+    final origin = _resumeOrigin!;
+    final tokens = context.tokens;
+    final progress = book.progress.clamp(0.0, 1.0);
+    final percent = (progress * 100).round();
+    final chapter = book.currentChapterTitle.trim();
+    final subtitle = chapter.isNotEmpty
+        ? chapter
+        : (book.author.trim().isNotEmpty ? book.author.trim() : '继续阅读');
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final spineEdgeColor =
+        isDark ? const Color(0xFF2B2B2E) : const Color(0xFFE7E6E1);
+
+    return FloatingCard(
+      key: const ValueKey('shelf-continue-reading'),
+      elevated: true,
+      borderRadius: 18,
+      padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+      onTap: () => _openCover(book, origin),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          SizedBox(
+            width: 40,
+            height: 50,
+            child: Center(
+              child: Transform(
+                alignment: Alignment.centerLeft,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.0025)
+                  ..rotateY(-0.34)
+                  ..rotateZ(-0.05),
+                child: Container(
+                  width: 34,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(3),
+                    border: Border.all(
+                      color: tokens.hairlineBorder,
+                      width: 0.7,
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: spineEdgeColor,
+                        offset: const Offset(-2.5, 2.2),
+                      ),
+                      BoxShadow(
+                        color: tokens.shadowColor.withValues(
+                          alpha: isDark ? 0.55 : 0.24,
+                        ),
+                        blurRadius: 10,
+                        offset: const Offset(3, 5),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2.5),
+                    child: origin.wrap(
+                      MinimalBookCover(
+                        title: book.title,
+                        author: book.author,
+                        coverUrl: book.coverUrl,
+                        local: book.isLocal,
+                        compact: true,
+                        showMediaBadge: false,
+                        mediaLabel: '',
+                        borderRadius: 0,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Text(
+                      'LAST READ',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 9.5,
+                        letterSpacing: 1.0,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '$percent%',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  book.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    height: 1.25,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.2,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 2.5,
+                          color: tokens.inkPrimary,
+                          backgroundColor: tokens.hairlineBorder,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Icon(
+            Icons.arrow_forward_rounded,
+            size: 18,
+            color: tokens.inkPrimary,
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _continueCard(Book book) {
