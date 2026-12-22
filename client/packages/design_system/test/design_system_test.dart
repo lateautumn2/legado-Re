@@ -393,4 +393,71 @@ void main() {
     );
     expect(zeroScroll.padding, EdgeInsets.zero);
   });
+
+  testWidgets('AdaptiveShell collapses dock to right on downward scroll and restores on upward scroll', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const items = <AdaptiveNavItem>[
+      AdaptiveNavItem(label: '书架', icon: Icons.book_outlined, selectedIcon: Icons.book),
+      AdaptiveNavItem(label: '发现', icon: Icons.explore_outlined, selectedIcon: Icons.explore),
+      AdaptiveNavItem(label: '统计', icon: Icons.bar_chart_outlined, selectedIcon: Icons.bar_chart),
+      AdaptiveNavItem(label: '设置', icon: Icons.settings_outlined, selectedIcon: Icons.settings),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(ThemePreset.paperLight, AccentPreset.pureWhite),
+        home: AdaptiveShell(
+          items: items,
+          currentIndex: 1,
+          onSelect: (_) {},
+          onSearchTap: () {},
+          body: ListView.builder(
+            itemCount: 40,
+            itemBuilder: (_, i) => SizedBox(height: 60, child: Text('Item $i')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final expandedWidth = tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width;
+    expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
+    expect(find.text('书架'), findsOneWidget);
+    expect(find.text('发现'), findsOneWidget);
+
+    // Scroll down -> dock contracts right, showing only active item ('发现').
+    await tester.drag(find.byType(ListView), const Offset(0, -180));
+    await tester.pumpAndSettle();
+
+    final collapsedWidth = tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width;
+    expect(collapsedWidth, lessThan(expandedWidth * 0.4));
+    expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsOneWidget);
+    expect(find.text('发现'), findsOneWidget);
+    expect(find.text('书架'), findsNothing);
+    expect(find.text('设置'), findsNothing);
+
+    // Scroll up -> dock expands back to show all items.
+    await tester.drag(find.byType(ListView), const Offset(0, 120));
+    await tester.pumpAndSettle();
+
+    expect(tester.getSize(find.byKey(const ValueKey('floating-bottom-dock'))).width, closeTo(expandedWidth, 0.5));
+    expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
+    expect(find.text('书架'), findsOneWidget);
+    expect(find.text('设置'), findsOneWidget);
+
+    // Collapse again and tap the collapsed pill to restore immediately.
+    await tester.drag(find.byType(ListView), const Offset(0, -180));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dock-collapsed-pill')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
+    expect(find.text('书架'), findsOneWidget);
+  });
 }

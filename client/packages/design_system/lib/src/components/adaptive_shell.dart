@@ -480,27 +480,33 @@ class FloatingBottomDock extends StatelessWidget {
     required this.currentIndex,
     required this.onSelect,
     this.embedded = false,
+    this.collapsed = false,
+    this.onExpandRequested,
   });
 
   final List<AdaptiveNavItem> items;
   final int currentIndex;
   final ValueChanged<int> onSelect;
   final bool embedded;
+  final bool collapsed;
+  final VoidCallback? onExpandRequested;
+
+  static const double expandedHeight = 70.0;
+  static const double collapsedWidth = 74.0;
+  static const double collapsedHeight = 54.0;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-
     final finish = AppComponentStyle.of(context);
-    return Container(
-      margin: embedded
-          ? EdgeInsets.zero
-          : const EdgeInsets.fromLTRB(22, 0, 22, 14),
-      decoration: finish.decoration(tokens, AppSurfaceRole.nav),
-      child: finish.adorn(
-        tokens,
-        AppSurfaceRole.nav,
-        Padding(
+    final reduceMotion = AppMotion.reduced(context);
+    final activeIndex = items.isEmpty
+        ? 0
+        : currentIndex.clamp(0, items.length - 1);
+    final activeItem = items.isEmpty ? null : items[activeIndex];
+    final dockRadius = finish.radius(tokens, AppSurfaceRole.nav);
+
+    Widget buildExpanded() => Padding(
           padding: EdgeInsets.symmetric(
             horizontal: embedded ? 4 : 6,
             vertical: 6,
@@ -518,8 +524,121 @@ class FloatingBottomDock extends StatelessWidget {
               ),
             ),
           ),
+        );
+
+    Widget buildCollapsed() {
+      if (activeItem == null) return const SizedBox.shrink();
+      final activeColor = finish.underlinedTabs
+          ? tokens.accent
+          : finish.selectionInk(tokens);
+      return SizedBox(
+        key: const ValueKey('dock-collapsed-pill'),
+        width: collapsedWidth,
+        height: collapsedHeight,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Semantics(
+            button: true,
+            selected: true,
+            label: '${activeItem.label}，点按展开菜单栏',
+            child: AppPressInkWell(
+              borderRadius: dockRadius,
+              onTap: onExpandRequested,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    activeItem.selectedIcon,
+                    size: 20,
+                    color: activeColor,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    activeItem.shortLabel ?? activeItem.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: activeColor,
+                      fontSize: AppMetrics.caption - 0.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.05,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
-      ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxAvailable = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : items.length * 84.0;
+        final fullWidth = embedded
+            ? maxAvailable
+            : math.min(maxAvailable, items.length * 84.0 + 12.0);
+        final targetWidth = collapsed
+            ? math.min(collapsedWidth, fullWidth)
+            : fullWidth;
+
+        return Align(
+          alignment: Alignment.centerRight,
+          child: TweenAnimationBuilder<double>(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 280),
+            curve: AppMotion.settle,
+            tween: Tween<double>(end: collapsed ? 1.0 : 0.0),
+            builder: (context, t, _) {
+              final width = fullWidth + (targetWidth - fullWidth) * t;
+              final height =
+                  expandedHeight + (collapsedHeight - expandedHeight) * t;
+              final showCollapsed = t >= 0.55;
+              final innerOpacity = showCollapsed
+                  ? ((t - 0.55) / 0.45).clamp(0.0, 1.0)
+                  : ((0.55 - t) / 0.55).clamp(0.0, 1.0);
+
+              return Container(
+                key: const ValueKey('floating-bottom-dock'),
+                width: width.clamp(0.0, fullWidth),
+                height: height,
+                margin: embedded
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.fromLTRB(22, 0, 22, 14),
+                decoration: finish.decoration(tokens, AppSurfaceRole.nav),
+                child: finish.adorn(
+                  tokens,
+                  AppSurfaceRole.nav,
+                  ClipRRect(
+                    borderRadius: dockRadius,
+                    child: Opacity(
+                      opacity: innerOpacity,
+                      child: showCollapsed
+                          ? Center(child: buildCollapsed())
+                          : OverflowBox(
+                              alignment: Alignment.centerRight,
+                              minWidth: fullWidth,
+                              maxWidth: fullWidth,
+                              minHeight: expandedHeight,
+                              maxHeight: expandedHeight,
+                              child: SizedBox(
+                                width: fullWidth,
+                                height: expandedHeight,
+                                child: buildExpanded(),
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }
@@ -779,7 +898,7 @@ class _AdaptiveBranchTransitionState extends State<AdaptiveBranchTransition>
   }
 }
 
-class AdaptiveShell extends StatelessWidget {
+class AdaptiveShell extends StatefulWidget {
   const AdaptiveShell({
     super.key,
     required this.items,
@@ -806,6 +925,72 @@ class AdaptiveShell extends StatelessWidget {
   static const double floatingDockReserveHeight = 84.0;
 
   @override
+  State<AdaptiveShell> createState() => _AdaptiveShellState();
+}
+
+class _AdaptiveShellState extends State<AdaptiveShell> {
+  static const double _collapseThreshold = 22.0;
+  static const double _expandThreshold = 14.0;
+
+  bool _dockCollapsed = false;
+  double _scrollAccumulator = 0.0;
+
+  @override
+  void didUpdateWidget(covariant AdaptiveShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentIndex != widget.currentIndex && _dockCollapsed) {
+      _dockCollapsed = false;
+      _scrollAccumulator = 0.0;
+    }
+  }
+
+  void _expandDock() {
+    if (!_dockCollapsed) return;
+    setState(() {
+      _dockCollapsed = false;
+      _scrollAccumulator = 0.0;
+    });
+  }
+
+  bool _handleScroll(ScrollNotification notification) {
+    // Only vertical primary scroll views drive dock contraction; ignore
+    // horizontal carousels (e.g. 3D bookshelf) and nested tab strips.
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification.depth > 1) return false;
+
+    final pixels = notification.metrics.pixels;
+    if (pixels <= 8.0) {
+      _scrollAccumulator = 0.0;
+      if (_dockCollapsed && mounted) {
+        setState(() => _dockCollapsed = false);
+      }
+      return false;
+    }
+    if (notification.metrics.outOfRange) return false;
+
+    if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta;
+      if (delta == null || delta == 0) return false;
+
+      // Reset accumulator on direction reversal for crisp responsiveness.
+      if ((delta > 0 && _scrollAccumulator < 0) ||
+          (delta < 0 && _scrollAccumulator > 0)) {
+        _scrollAccumulator = 0.0;
+      }
+      _scrollAccumulator += delta;
+
+      if (!_dockCollapsed && _scrollAccumulator >= _collapseThreshold) {
+        _scrollAccumulator = 0.0;
+        if (mounted) setState(() => _dockCollapsed = true);
+      } else if (_dockCollapsed && _scrollAccumulator <= -_expandThreshold) {
+        _scrollAccumulator = 0.0;
+        if (mounted) setState(() => _dockCollapsed = false);
+      }
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final isLiquid = tokens.appStyle == AppStyle.liquidGlass;
@@ -827,7 +1012,7 @@ class AdaptiveShell extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= wideBreakpoint;
+        final isWide = constraints.maxWidth >= widget.wideBreakpoint;
         final overlayStyle =
             AppTheme.systemOverlayStyleFor(Theme.of(context).brightness);
         if (isWide) {
@@ -841,16 +1026,16 @@ class AdaptiveShell extends StatelessWidget {
                     SafeArea(
                       right: false,
                       child: FloatingSideRail(
-                        items: items,
-                        currentIndex: currentIndex,
-                        onSelect: onSelect,
-                        onSearchTap: onSearchTap,
-                        onSearchLongPress: onSearchLongPress,
-                        searchTooltip: searchTooltip,
-                        footer: railFooter,
+                        items: widget.items,
+                        currentIndex: widget.currentIndex,
+                        onSelect: widget.onSelect,
+                        onSearchTap: widget.onSearchTap,
+                        onSearchLongPress: widget.onSearchLongPress,
+                        searchTooltip: widget.searchTooltip,
+                        footer: widget.railFooter,
                       ),
                     ),
-                    Expanded(child: body),
+                    Expanded(child: widget.body),
                   ],
                 ),
               ),
@@ -863,38 +1048,51 @@ class AdaptiveShell extends StatelessWidget {
           child: Scaffold(
             backgroundColor: tokens.canvasBg,
             extendBody: true,
-            body: wrapBackdrop(body),
+            body: wrapBackdrop(
+              NotificationListener<ScrollNotification>(
+                onNotification: _handleScroll,
+                child: widget.body,
+              ),
+            ),
             bottomNavigationBar: SafeArea(
               top: false,
-              child: onSearchTap == null
+              child: widget.onSearchTap == null
                   ? Align(
-                      alignment: Alignment.bottomCenter,
+                      alignment: Alignment.bottomRight,
                       heightFactor: 1.0,
                       child: FloatingBottomDock(
-                        items: items,
-                        currentIndex: currentIndex,
-                        onSelect: onSelect,
+                        items: widget.items,
+                        currentIndex: widget.currentIndex,
+                        onSelect: widget.onSelect,
+                        collapsed: _dockCollapsed,
+                        onExpandRequested: _expandDock,
                       ),
                     )
                   : Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: FloatingBottomDock(
-                              items: items,
-                              currentIndex: currentIndex,
-                              onSelect: onSelect,
-                              embedded: true,
+                      child: SizedBox(
+                        height: FloatingBottomDock.expandedHeight,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            Expanded(
+                              child: FloatingBottomDock(
+                                items: widget.items,
+                                currentIndex: widget.currentIndex,
+                                onSelect: widget.onSelect,
+                                embedded: true,
+                                collapsed: _dockCollapsed,
+                                onExpandRequested: _expandDock,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          _FloatingSearchOrb(
-                            onTap: onSearchTap!,
-                            onLongPress: onSearchLongPress,
-                            tooltip: searchTooltip,
-                          ),
-                        ],
+                            const SizedBox(width: 10),
+                            _FloatingSearchOrb(
+                              onTap: widget.onSearchTap!,
+                              onLongPress: widget.onSearchLongPress,
+                              tooltip: widget.searchTooltip,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
             ),
