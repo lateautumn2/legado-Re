@@ -157,6 +157,7 @@ class MinimalReaderCanvas extends StatefulWidget {
     this.clearSelectionNonce = 0,
     this.onSelectionChanged,
     this.onTapHighlight,
+    this.onTapParagraphComment,
     this.onTapCenter,
     this.onTapPrevious,
     this.onTapNext,
@@ -192,6 +193,8 @@ class MinimalReaderCanvas extends StatefulWidget {
   final ValueChanged<ReaderSelectionInfo?>? onSelectionChanged;
   final void Function(ReadingHighlight highlight, Rect anchorRect)?
       onTapHighlight;
+  final void Function(String paragraphText, ParagraphCommentMarker marker)?
+      onTapParagraphComment;
   final VoidCallback? onTapCenter;
   final VoidCallback? onTapPrevious;
   final VoidCallback? onTapNext;
@@ -2219,8 +2222,26 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         .where((h) => h.end > pStart && h.start < pEnd)
         .toList(growable: false);
 
+    final showComments =
+        widget.settings.showParagraphComments &&
+        paragraph.commentMarkers.isNotEmpty &&
+        widget.onTapParagraphComment != null;
+
     if (!hasSel && overlappingHighlights.isEmpty) {
-      return TextSpan(text: paragraph.text, style: baseStyle);
+      if (!showComments) {
+        return TextSpan(text: paragraph.text, style: baseStyle);
+      }
+      return TextSpan(
+        style: baseStyle,
+        children: <InlineSpan>[
+          TextSpan(text: paragraph.text, style: baseStyle),
+          ..._buildParagraphCommentSpans(
+            tokens: tokens,
+            paragraphText: paragraph.text,
+            markers: paragraph.commentMarkers,
+          ),
+        ],
+      );
     }
 
     final cuts = <int>{0, paragraph.text.length};
@@ -2279,7 +2300,87 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       children.add(TextSpan(text: segText, style: segStyle));
     }
 
-    return TextSpan(style: baseStyle, children: children);
+    return TextSpan(
+      style: baseStyle,
+      children: <InlineSpan>[
+        ...children,
+        if (showComments)
+          ..._buildParagraphCommentSpans(
+            tokens: tokens,
+            paragraphText: paragraph.text,
+            markers: paragraph.commentMarkers,
+          ),
+      ],
+    );
+  }
+
+  List<InlineSpan> _buildParagraphCommentSpans({
+    required AppTokens tokens,
+    required String paragraphText,
+    required List<ParagraphCommentMarker> markers,
+  }) {
+    final handler = widget.onTapParagraphComment;
+    if (handler == null || markers.isEmpty) return const <InlineSpan>[];
+    final cleanSnippet = paragraphText.trim();
+    return <InlineSpan>[
+      for (final marker in markers)
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => handler(cleanSnippet, marker),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5.5,
+                  vertical: 1.5,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.cardSurfaceSubtle.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: tokens.inkMuted.withValues(alpha: 0.55),
+                    width: 0.75,
+                  ),
+                ),
+                child: marker.label == '本章说'
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            size: 11,
+                            color: tokens.inkSecondary,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            marker.label,
+                            style: TextStyle(
+                              inherit: false,
+                              color: tokens.inkSecondary,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              height: 1.15,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        marker.label,
+                        style: TextStyle(
+                          inherit: false,
+                          color: tokens.inkSecondary,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+    ];
   }
 
   Widget _buildInlineImage(AppTokens tokens, String target) {
@@ -2289,7 +2390,36 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     final comicMode = widget.scrollParagraphs.isNotEmpty &&
         widget.scrollParagraphs.every((p) => p.isHeading || p.isImageTag);
     Widget? imageWidget;
-    if (resolvedUrl.startsWith('http://') ||
+    if (DataImageUri.isDataImage(resolvedUrl)) {
+      if (DataImageUri.isSvgDataImage(resolvedUrl)) {
+        final extracted = DataImageUri.extractSvgText(resolvedUrl);
+        if (extracted != null && extracted.trim().isNotEmpty) {
+          return Text(
+            extracted,
+            style: TextStyle(
+              inherit: false,
+              color: tokens.inkPrimary,
+              fontSize: widget.settings.fontSize,
+              height: widget.settings.lineHeight,
+            ),
+          );
+        }
+        imageWidget = _imageFallback(tokens, 'SVG 图片暂不支持内联渲染');
+      } else {
+        final bytes = DataImageUri.decodeBase64Bytes(resolvedUrl);
+        if (bytes != null && bytes.isNotEmpty) {
+          imageWidget = Image.memory(
+            bytes,
+            fit: comicMode ? BoxFit.fitWidth : BoxFit.contain,
+            width: comicMode ? double.infinity : null,
+            height: comicMode ? null : 200,
+            errorBuilder: (_, _, _) => _imageFallback(tokens, '内嵌图片解码失败'),
+          );
+        } else {
+          imageWidget = _imageFallback(tokens, '内嵌图片数据无效');
+        }
+      }
+    } else if (resolvedUrl.startsWith('http://') ||
         resolvedUrl.startsWith('https://')) {
       imageWidget = Image.network(
         resolvedUrl,

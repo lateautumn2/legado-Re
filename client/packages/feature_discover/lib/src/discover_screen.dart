@@ -103,6 +103,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   String? _activeSourceKey;
   List<DiscoverSearchBook> _books = const <DiscoverSearchBook>[];
 
+  bool _isGridView = false;
   OverlayEntry? _tipEntry;
   Timer? _tipTimer;
 
@@ -1046,6 +1047,20 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   const SizedBox(width: 8),
                   if (selected != null)
                     IconButton(
+                      key: const ValueKey<String>('discover-view-toggle'),
+                      tooltip: _isGridView ? '切换为列表视图' : '切换为网格视图',
+                      onPressed: () =>
+                          setState(() => _isGridView = !_isGridView),
+                      icon: Icon(
+                        _isGridView
+                            ? Icons.view_list_rounded
+                            : Icons.grid_view_rounded,
+                        size: 20,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  if (selected != null)
+                    IconButton(
                       tooltip: '刷新当前分类',
                       onPressed: _loading || _resolvingKinds
                           ? null
@@ -1334,15 +1349,21 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     onTap: () => unawaited(_loadExplore(reset: true)),
                   )
                 else ...<Widget>[
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
-                    sliver: SliverList.separated(
-                      itemCount: _books.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                      itemBuilder: (context, index) =>
-                          _buildExploreBookCard(_books[index]),
+                  if (_isGridView)
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                      sliver: _buildExploreBookGrid(context),
+                    )
+                  else
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                      sliver: SliverList.separated(
+                        itemCount: _books.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (context, index) =>
+                            _buildExploreBookCard(_books[index]),
+                      ),
                     ),
-                  ),
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(20, 4, 20, bottomPadding),
                     sliver: SliverToBoxAdapter(
@@ -1575,6 +1596,88 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
+  Widget _buildExploreBookGrid(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final columns = screenWidth >= 900
+        ? 5
+        : (screenWidth >= 600 ? 4 : 3);
+    const crossSpacing = 12.0;
+    const horizontalPadding = 40.0;
+    final tileWidth =
+        ((screenWidth - horizontalPadding - (columns - 1) * crossSpacing) /
+                columns)
+            .clamp(72.0, 220.0);
+    final coverHeight = tileWidth * 1.38;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
+    final mainAxisExtent = coverHeight + 8 + 68 * textScale;
+
+    return SliverGrid.builder(
+      itemCount: _books.length,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        crossAxisSpacing: crossSpacing,
+        mainAxisSpacing: 16,
+        mainAxisExtent: mainAxisExtent,
+      ),
+      itemBuilder: (context, index) => _buildExploreBookGridCard(
+        _books[index],
+        width: tileWidth,
+        coverHeight: coverHeight,
+      ),
+    );
+  }
+
+  Widget _buildExploreBookGridCard(
+    DiscoverSearchBook item, {
+    required double width,
+    required double coverHeight,
+  }) {
+    final tokens = context.tokens;
+    return AppPressInkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: widget.onOpenBookInfo == null
+          ? null
+          : () => widget.onOpenBookInfo!(item),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          MinimalBookCover(
+            title: item.title,
+            author: item.author,
+            mediaLabel: item.sourceName,
+            coverUrl: item.coverUrl,
+            width: width,
+            height: coverHeight,
+            compact: true,
+            allowUnifiedCover:
+                BookCoverImageScope.maybeOf(context)
+                    ?.applyUnifiedCoverToUnadded ??
+                false,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            item.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            item.author,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: tokens.inkMuted,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildExploreBookCard(DiscoverSearchBook item) {
     final tags = item.kind
         .split(RegExp(r'[,，|/\s]+'))
@@ -1708,6 +1811,7 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
   late List<RowUiItem> _items;
   bool _loadingUi = false;
   bool _runningAction = false;
+  String? _runningActionLabel;
   bool _saving = false;
 
   @override
@@ -1843,6 +1947,7 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
 
     setState(() {
       _runningAction = true;
+      _runningActionLabel = btn.name;
     });
     try {
       final feedback = await executor(trimmedAction, _collectFormValues());
@@ -1857,6 +1962,7 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
           : '已执行「${btn.name}」';
       setState(() {
         _runningAction = false;
+        _runningActionLabel = null;
         if (feedback.updatedUiData != null) {
           _applyUpdatedUiData(feedback.updatedUiData!);
         }
@@ -1877,6 +1983,7 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
       }
       setState(() {
         _runningAction = false;
+        _runningActionLabel = null;
       });
       widget.onShowTip?.call('执行「${btn.name}」失败: $error', isError: true);
     }
@@ -2126,8 +2233,20 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
             ),
           ),
           const HairlineDivider(),
-          if (_loadingUi)
+          if (_loadingUi || _runningAction) ...<Widget>[
             const LinearProgressIndicator(minHeight: 2),
+            if (_runningAction)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                child: Text(
+                  '正在执行「${_runningActionLabel ?? '操作'}」…',
+                  style: TextStyle(
+                    color: tokens.accent,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+          ],
           Flexible(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),

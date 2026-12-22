@@ -11,3 +11,5 @@ export 'src/models/toc_refresh.dart';
 export 'src/models/tts_settings.dart';
 export 'src/models/txt_toc_rule.dart';
 export 'src/models/webdav_sync_settings.dart';
+export 'src/utils/data_image_uri.dart';
+export 'src/utils/paragraph_comment_marker.dart';

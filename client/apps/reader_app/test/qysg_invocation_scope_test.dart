@@ -146,4 +146,32 @@ void main() {
     await Future.wait([pending, work]);
     expect(metrics.http, 1);
   });
+
+  test('awaitWithPausableTimeout throws when idle and pauses during user interaction', () async {
+    // 1. Fails with TimeoutException when idle past timeout.
+    final never = Completer<int>();
+    await expectLater(
+      awaitWithPausableTimeout(
+        never.future,
+        const Duration(milliseconds: 60),
+        isPaused: () => false,
+        pollInterval: const Duration(milliseconds: 20),
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+
+    // 2. Pauses while interactive, then completes cleanly when task finishes.
+    final delayed = Completer<String>();
+    var paused = true;
+    final future = awaitWithPausableTimeout(
+      delayed.future,
+      const Duration(milliseconds: 60),
+      isPaused: () => paused,
+      pollInterval: const Duration(milliseconds: 20),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    paused = false;
+    delayed.complete('ok');
+    expect(await future, 'ok');
+  });
 }

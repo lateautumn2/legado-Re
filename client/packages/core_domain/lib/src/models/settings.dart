@@ -113,6 +113,7 @@ class ReaderSettings {
     ReaderScreenWakeMode? screenWakeMode,
     this.showProgress = true,
     this.showPageDividers = false,
+    this.showParagraphComments = false,
     this.titleAlignment = ReaderTitleAlignment.left,
     this.volumeKeyPageTurn = false,
     this.autoTurnSeconds = 5,
@@ -154,6 +155,10 @@ class ReaderSettings {
         json['showPageDividers'],
         defaults.showPageDividers,
       ),
+      showParagraphComments: _asBool(
+        json['showParagraphComments'],
+        defaults.showParagraphComments,
+      ),
       titleAlignment: _enumByName(
         ReaderTitleAlignment.values,
         json['titleAlignment'],
@@ -188,6 +193,7 @@ class ReaderSettings {
   bool get keepScreenOn => screenWakeMode == ReaderScreenWakeMode.always;
   final bool showProgress;
   final bool showPageDividers;
+  final bool showParagraphComments;
   final ReaderTitleAlignment titleAlignment;
   final bool volumeKeyPageTurn;
   final int autoTurnSeconds;
@@ -212,6 +218,7 @@ class ReaderSettings {
     'screenWakeMode': screenWakeMode.name,
     'showProgress': showProgress,
     'showPageDividers': showPageDividers,
+    'showParagraphComments': showParagraphComments,
     'titleAlignment': titleAlignment.name,
     'volumeKeyPageTurn': volumeKeyPageTurn,
     'autoTurnSeconds': autoTurnSeconds,
@@ -234,6 +241,7 @@ class ReaderSettings {
     ReaderScreenWakeMode? screenWakeMode,
     bool? showProgress,
     bool? showPageDividers,
+    bool? showParagraphComments,
     ReaderTitleAlignment? titleAlignment,
     bool? volumeKeyPageTurn,
     int? autoTurnSeconds,
@@ -261,6 +269,8 @@ class ReaderSettings {
               : ReaderScreenWakeMode.system),
       showProgress: showProgress ?? this.showProgress,
       showPageDividers: showPageDividers ?? this.showPageDividers,
+      showParagraphComments:
+          showParagraphComments ?? this.showParagraphComments,
       titleAlignment: titleAlignment ?? this.titleAlignment,
       volumeKeyPageTurn: volumeKeyPageTurn ?? this.volumeKeyPageTurn,
       autoTurnSeconds: autoTurnSeconds ?? this.autoTurnSeconds,
@@ -286,6 +296,7 @@ class ReaderSettings {
             other.screenWakeMode == screenWakeMode &&
             other.showProgress == showProgress &&
             other.showPageDividers == showPageDividers &&
+            other.showParagraphComments == showParagraphComments &&
             other.titleAlignment == titleAlignment &&
             other.volumeKeyPageTurn == volumeKeyPageTurn &&
             other.autoTurnSeconds == autoTurnSeconds &&
@@ -308,6 +319,7 @@ class ReaderSettings {
     screenWakeMode,
     showProgress,
     showPageDividers,
+    showParagraphComments,
     titleAlignment,
     volumeKeyPageTurn,
     autoTurnSeconds,

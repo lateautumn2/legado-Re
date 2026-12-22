@@ -159,6 +159,24 @@ class _LibraryReadingSettingsScreenState
                 ),
                 const HairlineDivider(),
                 MinimalSettingRow(
+                  key: const ValueKey('settings-paragraph-comments-row'),
+                  icon: Icons.chat_bubble_outline_rounded,
+                  title: '显示段评气泡',
+                  subtitle: '在支持的书源段落末尾显示段评数量，点按弹窗查看段评',
+                  trailing: Switch.adaptive(
+                    key: const ValueKey('settings-paragraph-comments-switch'),
+                    value: widget.settings.reader.showParagraphComments,
+                    onChanged: (value) => widget.onChanged(
+                      widget.settings.copyWith(
+                        reader: widget.settings.reader.copyWith(
+                          showParagraphComments: value,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
                   icon: Icons.cleaning_services_outlined,
                   title: '启用正文替换净化规则',
                   trailing: Switch.adaptive(

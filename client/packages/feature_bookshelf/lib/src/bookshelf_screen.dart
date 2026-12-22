@@ -1942,9 +1942,14 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     final selected = _batchMode && _selectedBookIds.contains(book.id);
     final unreadCount = (book.totalChapters - 1 - book.currentChapterIndex)
         .clamp(0, 9999);
+    final onAccent =
+        ThemeData.estimateBrightnessForColor(tokens.accent) == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF111111);
     final badgeBg = unreadCount > 20
-        ? tokens.accent
-        : tokens.inkPrimary.withValues(alpha: 0.72);
+        ? tokens.accent.withValues(alpha: 0.94)
+        : const Color(0xC2141414);
+    final badgeFg = unreadCount > 20 ? onAccent : Colors.white;
 
     return FloatingCard(
       padding: EdgeInsets.zero,
@@ -1991,13 +1996,13 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: tokens.accent.withValues(alpha: 0.90),
+                      color: tokens.accent.withValues(alpha: 0.92),
                       borderRadius: BorderRadius.circular(5),
                     ),
                     child: Text(
                       _coverBadgeLabel(book),
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: onAccent,
                         fontSize: 9,
                         fontWeight: FontWeight.w600,
                       ),
@@ -2021,8 +2026,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       ),
                       child: Text(
                         unreadCount > 99 ? '99+' : '$unreadCount',
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: badgeFg,
                           fontSize: 9.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -2056,6 +2061,10 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
     final tokens = context.tokens;
     final unreadCount = (book.totalChapters - 1 - book.currentChapterIndex)
         .clamp(0, 9999);
+    final onAccent =
+        ThemeData.estimateBrightnessForColor(tokens.accent) == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF111111);
     final authorChapters = book.author.isEmpty
         ? '共${book.totalChapters}章'
         : '${book.author}  共${book.totalChapters}章';
@@ -2108,13 +2117,13 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         vertical: 1.5,
                       ),
                       decoration: BoxDecoration(
-                        color: tokens.accent.withValues(alpha: 0.90),
+                        color: tokens.accent.withValues(alpha: 0.92),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         _coverBadgeLabel(book),
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: onAccent,
                           fontSize: 8.5,
                           fontWeight: FontWeight.w600,
                         ),

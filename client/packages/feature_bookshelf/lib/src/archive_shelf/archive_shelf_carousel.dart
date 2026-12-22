@@ -276,7 +276,7 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
         final maxW = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
-        final width = math.min(maxW, ArchiveShelfGeometry.maxViewportWidth);
+        final width = maxW;
         final spine = ArchiveShelfGeometry.spineFor(width);
         final pitch = ArchiveShelfGeometry.pitchFor(width);
         final cover = ArchiveShelfGeometry.coverFor(width);
@@ -291,13 +291,12 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
 
         return CustomPaint(
           painter: _PaperGridPainter(lineColor: gridColor),
-          child: Center(
-            child: SizedBox(
-              width: width,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
+          child: SizedBox(
+            width: width,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
                   SizedBox(
                     height: rowHeight,
                     child: NotificationListener<ScrollNotification>(
@@ -348,37 +347,43 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
                       ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: _active,
-                      builder: (context, activeIndex, _) {
-                        final safeIndex = activeIndex.clamp(
-                          0,
-                          widget.books.length - 1,
-                        );
-                        final book = widget.books[safeIndex];
-                        return _ArchiveShelfFooter(
-                          book: book,
-                          index: safeIndex,
-                          total: widget.books.length,
-                          repeatFill: _pose.repeatFill,
-                          reduced: _reduced,
-                          onOpen: _openFocusedBook,
-                          onOpenInfo: () => widget.onOpenBookInfo(book),
-                          onLongPress: widget.onLongPressBook == null
-                              ? null
-                              : () => widget.onLongPressBook!(book),
-                          onStep: _step,
-                        );
-                      },
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: ArchiveShelfGeometry.maxViewportWidth + 40,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _active,
+                          builder: (context, activeIndex, _) {
+                            final safeIndex = activeIndex.clamp(
+                              0,
+                              widget.books.length - 1,
+                            );
+                            final book = widget.books[safeIndex];
+                            return _ArchiveShelfFooter(
+                              book: book,
+                              index: safeIndex,
+                              total: widget.books.length,
+                              repeatFill: _pose.repeatFill,
+                              reduced: _reduced,
+                              onOpen: _openFocusedBook,
+                              onOpenInfo: () => widget.onOpenBookInfo(book),
+                              onLongPress: widget.onLongPressBook == null
+                                  ? null
+                                  : () => widget.onLongPressBook!(book),
+                              onStep: _step,
+                            );
+                          },
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-        );
+          );
       },
     );
   }

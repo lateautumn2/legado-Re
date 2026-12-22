@@ -519,6 +519,8 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
   final Map<String, String> _selectedChoices = <String, String>{};
   late List<RowUiItem> _fields;
   bool _runningAction = false;
+  String? _runningButtonName;
+  int _actionSeq = 0;
   bool _saving = false;
   String? _statusText;
 
@@ -601,13 +603,15 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
       setState(() => _statusText = '已点击「${btn.name}」');
       return;
     }
+    final seq = ++_actionSeq;
     setState(() {
       _runningAction = true;
-      _statusText = null;
+      _runningButtonName = btn.name;
+      _statusText = '正在执行「${btn.name}」…';
     });
     try {
       final feedback = await executor(action, _collectFormValues());
-      if (!mounted) {
+      if (!mounted || seq != _actionSeq) {
         return;
       }
       if (feedback.updatedVariable != null) {
@@ -628,7 +632,7 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
           refreshedFields = await widget.onRefreshFields!();
         } catch (_) {}
       }
-      if (!mounted) {
+      if (!mounted || seq != _actionSeq) {
         return;
       }
       final toast = feedback.toasts.isNotEmpty
@@ -636,6 +640,7 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
           : feedback.message;
       setState(() {
         _runningAction = false;
+        _runningButtonName = null;
         if (refreshedFields != null) {
           _fields = refreshedFields;
           _syncControls(_fields);
@@ -644,12 +649,22 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
             ? toast.trim()
             : '已执行「${btn.name}」';
       });
-    } catch (error) {
-      if (!mounted) {
+    } on TimeoutException {
+      if (!mounted || seq != _actionSeq) {
         return;
       }
       setState(() {
         _runningAction = false;
+        _runningButtonName = null;
+        _statusText = '执行「${btn.name}」超时，请检查网络或尝试「网页登录」';
+      });
+    } catch (error) {
+      if (!mounted || seq != _actionSeq) {
+        return;
+      }
+      setState(() {
+        _runningAction = false;
+        _runningButtonName = null;
         _statusText = '执行「${btn.name}」失败: $error';
       });
     }
@@ -758,13 +773,30 @@ class _SourceLoginUiSheetBodyState extends State<_SourceLoginUiSheetBody> {
                 ),
               const SizedBox(height: 12),
             ],
-            if (_statusText != null) ...<Widget>[
-              Text(
-                _statusText!,
-                style: TextStyle(
-                  color: tokens.accent,
-                  fontSize: 12.5,
-                ),
+            if (_statusText != null || _runningAction) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  if (_runningAction) ...<Widget>[
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: tokens.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: Text(
+                      _statusText ?? '正在执行「${_runningButtonName ?? '操作'}」…',
+                      style: TextStyle(
+                        color: tokens.accent,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
             ],

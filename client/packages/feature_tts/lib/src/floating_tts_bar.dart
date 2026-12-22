@@ -202,7 +202,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
   void _rebuildSegments({_TtsSegment? inFlight}) {
     // Preserve the paginator's UTF-16 offsets through indentation and images.
     final cleaned = widget.chapterText.replaceAllMapped(
-      RegExp(r'\[IMG:[^\]]+\]'),
+      RegExp(r'\[(?:IMG|DP):[^\]]+\]'),
       (match) => ' ' * (match.end - match.start),
     );
     final anchor = widget.initialStartText == null

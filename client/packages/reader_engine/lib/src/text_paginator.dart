@@ -70,8 +70,61 @@ class TextPaginator implements PageLayoutEngine {
         result.add(TextPageParagraph(text: trimmed));
         continue;
       }
+      // Gracefully expand already-cached bare `data:image/...` strings instead
+      // of rendering pages of raw base64 noise.
+      if (DataImageUri.isDataImage(trimmed)) {
+        if (DataImageUri.isSvgDataImage(trimmed)) {
+          final svgText = DataImageUri.extractSvgText(trimmed);
+          if (svgText != null && svgText.trim().isNotEmpty) {
+            for (final subLine in svgText.split('\n')) {
+              final clean = subLine.trim();
+              if (clean.isEmpty) continue;
+              final indentedSub =
+                  clean.startsWith('\u3000') ? clean : '\u3000\u3000$clean';
+              if (hasBodyParagraph) cursor += 1;
+              final start = cursor;
+              final end = start + indentedSub.length;
+              cursor = end;
+              hasBodyParagraph = true;
+              result.add(
+                TextPageParagraph(
+                  text: indentedSub,
+                  startOffset: start,
+                  endOffset: end,
+                ),
+              );
+            }
+            continue;
+          }
+        }
+        result.add(TextPageParagraph(text: '[IMG:$trimmed]'));
+        continue;
+      }
+      final extractedDp = ParagraphCommentMarker.extractMarkers(trimmed);
+      final cleanLine = extractedDp.text.trim();
+      if (cleanLine.isEmpty) {
+        // Attach standalone `[DP:...]` markers (e.g. `</p><img src="dp:..."/>`)
+        // to the preceding body paragraph instead of discarding them.
+        if (extractedDp.markers.isNotEmpty && result.isNotEmpty) {
+          final prev = result.last;
+          if (!prev.isHeading && !prev.isImageTag) {
+            result[result.length - 1] = TextPageParagraph(
+              text: prev.text,
+              isHeading: prev.isHeading,
+              isContinuation: prev.isContinuation,
+              startOffset: prev.startOffset,
+              endOffset: prev.endOffset,
+              commentMarkers: <ParagraphCommentMarker>[
+                ...prev.commentMarkers,
+                ...extractedDp.markers,
+              ],
+            );
+          }
+        }
+        continue;
+      }
       final indented =
-          trimmed.startsWith('\u3000') ? trimmed : '\u3000\u3000$trimmed';
+          cleanLine.startsWith('\u3000') ? cleanLine : '\u3000\u3000$cleanLine';
       if (hasBodyParagraph) {
         cursor += 1; // '\n' separator between selectable body paragraphs
       }
@@ -84,6 +137,7 @@ class TextPaginator implements PageLayoutEngine {
           text: indented,
           startOffset: start,
           endOffset: end,
+          commentMarkers: extractedDp.markers,
         ),
       );
     }
@@ -280,6 +334,7 @@ class TextPaginator implements PageLayoutEngine {
               isContinuation: isContinuation,
               startOffset: sliceStart,
               endOffset: sliceEnd,
+              commentMarkers: source.commentMarkers,
             ),
           );
           remainingHeight =
@@ -343,6 +398,7 @@ class TextPaginator implements PageLayoutEngine {
               isContinuation: isContinuation,
               startOffset: sliceStart,
               endOffset: sliceEnd,
+              commentMarkers: source.commentMarkers,
             ),
           );
           remainingHeight = 0.0;

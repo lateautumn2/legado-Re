@@ -19,6 +19,7 @@ class TextPageParagraph {
     this.isContinuation = false,
     this.startOffset = -1,
     this.endOffset = -1,
+    this.commentMarkers = const <ParagraphCommentMarker>[],
   });
 
   final String text;
@@ -26,6 +27,7 @@ class TextPageParagraph {
   final bool isContinuation;
   final int startOffset;
   final int endOffset;
+  final List<ParagraphCommentMarker> commentMarkers;
 
   bool get isImageTag {
     final trimmed = text.trim();

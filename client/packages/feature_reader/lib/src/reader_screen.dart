@@ -5,6 +5,7 @@ import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
 import 'package:feature_reader/src/chinese_converter.dart';
+import 'package:feature_reader/src/paragraph_comments_sheet.dart';
 import 'package:feature_reader/src/reader_dictionary_sheet.dart';
 import 'package:feature_reader/src/reader_overlays.dart';
 import 'package:feature_reader/src/reader_platform_controller.dart';
@@ -77,6 +78,8 @@ class ReaderScreen extends StatefulWidget {
     this.onResolveLoginUi,
     this.onResolveLoginWebUrl,
     this.onExecuteLoginAction,
+    this.paragraphCommentWebViewBuilder,
+    this.onRunParagraphCommentAction,
     this.dictRules = DictionaryRule.defaults,
     this.onLookupDictionary,
     this.onManageDictionaries,
@@ -134,6 +137,11 @@ class ReaderScreen extends StatefulWidget {
     String action,
     Map<String, String> formValues,
   )? onExecuteLoginAction;
+  final ParagraphCommentWebViewBuilder? paragraphCommentWebViewBuilder;
+  final Future<void> Function(
+    BookSource source,
+    ParagraphCommentMarker marker,
+  )? onRunParagraphCommentAction;
   final List<DictionaryRule> dictRules;
   final Future<String> Function(DictionaryRule rule, String word)? onLookupDictionary;
   final VoidCallback? onManageDictionaries;
@@ -540,6 +548,33 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return _pageIndex + step >= _pages.length;
   }
 
+  String? _resolveCommentBaseUrl(BookSource? source) {
+    // Prefer the origin of sibling absolute paragraph-comment URLs in the
+    // same chapter (e.g. `https://v1.qingtian618.com/get_para_review?...` when
+    // resolving relative `/get_review?...` for "本章说").
+    for (final p in _scrollParagraphs) {
+      for (final m in p.commentMarkers) {
+        final sibling = ParagraphCommentMarker.parseShowCmt(m.action);
+        final sUrl = sibling?.url.trim() ?? '';
+        if (sUrl.startsWith('http://') || sUrl.startsWith('https://')) {
+          return sUrl;
+        }
+      }
+    }
+    if (_chapterIndex >= 0 && _chapterIndex < widget.chapters.length) {
+      final chapterUrl = widget.chapters[_chapterIndex].url.trim();
+      if (chapterUrl.startsWith('http://') ||
+          chapterUrl.startsWith('https://')) {
+        return chapterUrl;
+      }
+    }
+    final bookUrl = widget.book.bookUrl.trim();
+    if (bookUrl.startsWith('http://') || bookUrl.startsWith('https://')) {
+      return bookUrl;
+    }
+    return source?.url;
+  }
+
   String _applyDisplayTransform(String text) {
     if (!widget.readerSettings.traditionalChinese) {
       return text;
@@ -551,7 +586,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
           if (t.startsWith('[IMG:') && t.endsWith(']')) {
             return line;
           }
-          return ChineseConverter.toTraditional(line);
+          if (!line.contains('[DP:')) {
+            return ChineseConverter.toTraditional(line);
+          }
+          final out = StringBuffer();
+          var cursor = 0;
+          for (final m in ParagraphCommentMarker.markerPattern.allMatches(line)) {
+            if (m.start > cursor) {
+              out.write(
+                ChineseConverter.toTraditional(line.substring(cursor, m.start)),
+              );
+            }
+            out.write(m.group(0));
+            cursor = m.end;
+          }
+          if (cursor < line.length) {
+            out.write(ChineseConverter.toTraditional(line.substring(cursor)));
+          }
+          return out.toString();
         })
         .join('\n');
   }
@@ -2023,6 +2075,34 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   setState(() => _activeSelection = info);
                 },
                 onTapHighlight: _handleTapExistingHighlight,
+                onTapParagraphComment: (paragraphText, marker) {
+                  final source = widget.matchedSource;
+                  final baseUrl = _resolveCommentBaseUrl(source);
+                  unawaited(
+                    showParagraphCommentsSheet(
+                      context: context,
+                      paragraphText: paragraphText,
+                      marker: marker,
+                      sourceUrl: baseUrl,
+                      headers: widget.sourceHeaders,
+                      webViewBuilder: widget.paragraphCommentWebViewBuilder,
+                      onOpenWebUrl: widget.onOpenBrowserUrl == null
+                          ? null
+                          : (url, title) async {
+                              await widget.onOpenBrowserUrl!(
+                                url,
+                                title: title,
+                              );
+                            },
+                      onRunSourceAction:
+                          source != null &&
+                              widget.onRunParagraphCommentAction != null
+                          ? (m) =>
+                              widget.onRunParagraphCommentAction!(source, m)
+                          : null,
+                    ),
+                  );
+                },
                 onTapCenter: () {
                   if (_isScreenLocked) {
                     return;

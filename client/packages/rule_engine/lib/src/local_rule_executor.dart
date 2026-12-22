@@ -1812,14 +1812,32 @@ class LocalRuleExecutor implements SourceExecutor {
     if (!rawHtml.contains('<img') && !rawHtml.contains('<IMG')) {
       return rawHtml;
     }
-    return rawHtml.replaceAllMapped(_imgTagPattern, (match) {
-      final rawSrc = _extractImgAttribute(match.group(1) ?? '');
-      if (rawSrc == null || rawSrc.startsWith('dp:')) {
+    return ParagraphCommentMarker.replaceImgTagsBraceAware(rawHtml, (rawSrc) {
+      final trimmedSrc = rawSrc.trim();
+      if (trimmedSrc.isEmpty) {
         return '';
       }
-      final resolved = _resolveMediaUrlPreservingOptions(baseUrl, rawSrc);
+      final dp = ParagraphCommentMarker.tryParseDpSrc(trimmedSrc) ??
+          ParagraphCommentMarker.tryParseSvgCommentSrc(trimmedSrc) ??
+          ParagraphCommentMarker.tryParseChapterReviewSrc(trimmedSrc);
+      if (dp != null) {
+        return dp.encode();
+      }
+      if (trimmedSrc.toLowerCase().startsWith('dp:') ||
+          ParagraphCommentMarker.isChapterReviewSrc(trimmedSrc) ||
+          (trimmedSrc.contains('showCmt(') &&
+              DataImageUri.isSvgDataImage(trimmedSrc))) {
+        return '';
+      }
+      final resolved = _resolveMediaUrlPreservingOptions(baseUrl, trimmedSrc);
       if (resolved.isEmpty) {
         return '';
+      }
+      if (DataImageUri.isSvgDataImage(resolved)) {
+        final svgText = DataImageUri.extractSvgText(resolved);
+        if (svgText != null && svgText.trim().isNotEmpty) {
+          return '\n$svgText\n';
+        }
       }
       return '\n[IMG:$resolved]\n';
     });

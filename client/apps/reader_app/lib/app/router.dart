@@ -35,6 +35,7 @@ import 'package:reader_app/app/custom_cover_storage.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
 import 'package:reader_app/app/external_url_launcher.dart';
 import 'package:reader_app/app/providers.dart';
+import 'package:reader_app/app/webview/paragraph_comment_webview.dart';
 import 'package:rule_engine/rule_engine.dart' show DictionaryLookup;
 
 const List<AdaptiveNavItem> _mainNavItems = <AdaptiveNavItem>[
@@ -2567,6 +2568,46 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
           toasts: res.toasts,
           message: res.value?.toString(),
         );
+      },
+      paragraphCommentWebViewBuilder:
+          (context, url, title, headers, reloadSignal) {
+        return ParagraphCommentWebView(
+          url: url,
+          title: title,
+          headers: headers,
+          reloadSignal: reloadSignal,
+          cookieStore: ref.read(cookieStoreProvider),
+        );
+      },
+      onRunParagraphCommentAction: (source, marker) async {
+        final cmt = ParagraphCommentMarker.parseShowCmt(marker.action);
+        String js = marker.action.trim();
+        if (js.startsWith('{')) {
+          try {
+            final decoded = jsonDecode(js);
+            if (decoded is Map) {
+              final script = decoded['js'] ?? decoded['click'];
+              if (script != null) {
+                js = script.toString().trim();
+              }
+            }
+          } catch (_) {}
+        }
+        if (source.isQysg && js.isNotEmpty) {
+          await onlineService.executeLoginAction(source, js);
+          return;
+        }
+        final resolvedUrl = resolveParagraphCommentUrl(source.url, cmt?.url);
+        if (resolvedUrl != null) {
+          await ref.read(webViewBridgeProvider).openInteractiveBrowser(
+                url: resolvedUrl,
+                title: cmt?.title ?? '段评',
+              );
+          return;
+        }
+        if (js.isNotEmpty) {
+          await onlineService.executeLoginAction(source, js);
+        }
       },
       dictRules: ref.watch(appSettingsProvider.select((s) => s.effectiveDictionaryRules)),
       onLookupDictionary: (rule, word) =>

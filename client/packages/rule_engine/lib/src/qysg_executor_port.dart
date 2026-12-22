@@ -133,6 +133,77 @@ class QysgBridgeHelpers {
     return buffer.toString();
   }
 
+  static final RegExp _introHtmlTagPattern = RegExp(r'<[a-zA-Z/][^>]*>');
+  static final RegExp _introHtmlEntityPattern = RegExp(
+    r'&(?:nbsp|amp|lt|gt|quot|apos|ldquo|rdquo|hellip|mdash|#\d+|#x[0-9a-fA-F]+);',
+    caseSensitive: false,
+  );
+  static final RegExp _escapedIntroTagPattern = RegExp(
+    r'&lt;\s*/?\s*(?:p|br|div|span|b|strong|i|em|font|a|li|ul|ol|h[1-6])\b',
+    caseSensitive: false,
+  );
+
+  static String _cleanIntroLines(String input) {
+    final normalized = input
+        .replaceAll('\u00A0', ' ')
+        .replaceAll('\u200B', '')
+        .replaceAll('\uFEFF', '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    final lines = <String>[];
+    var lastWasBlank = false;
+    for (final rawLine in normalized.split('\n')) {
+      final line = rawLine
+          .replaceAll(RegExp(r'^[ \t\u3000]+|[ \t\u3000]+$'), '')
+          .replaceAll(RegExp(r'[ \t]+'), ' ');
+      if (line.isEmpty) {
+        if (lines.isNotEmpty && !lastWasBlank) {
+          lines.add('');
+          lastWasBlank = true;
+        }
+      } else {
+        lines.add(line);
+        lastWasBlank = false;
+      }
+    }
+    while (lines.isNotEmpty && lines.last.isEmpty) {
+      lines.removeLast();
+    }
+    return lines.join('\n');
+  }
+
+  static String normalizeIntro(String raw) {
+    var text = raw.trim();
+    if (text.isEmpty) {
+      return '';
+    }
+    var forceHtml = false;
+    if (text.toLowerCase().startsWith('@html:')) {
+      text = text.substring(6).trim();
+      forceHtml = true;
+    }
+    // Some QYSG sources double-escape newlines as literal `\n`.
+    if (text.contains(r'\n') || text.contains(r'\r\n')) {
+      text = text.replaceAll(r'\r\n', '\n').replaceAll(r'\n', '\n');
+    }
+    if (_escapedIntroTagPattern.hasMatch(text)) {
+      text = text
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#39;', "'")
+          .replaceAll('&apos;', "'")
+          .replaceAll('&amp;', '&');
+      forceHtml = true;
+    }
+    if (forceHtml ||
+        _introHtmlTagPattern.hasMatch(text) ||
+        _introHtmlEntityPattern.hasMatch(text)) {
+      return htmlToText(text);
+    }
+    return _cleanIntroLines(text);
+  }
+
   static String htmlToText(String html) {
     final trimmed = html.trim();
     if (trimmed.isEmpty) {
@@ -146,21 +217,23 @@ class QysgBridgeHelpers {
         .replaceAll(
           RegExp(r'<style\b[^>]*>[\s\S]*?</style>', caseSensitive: false),
           '',
-        );
+        )
+        .replaceAll(RegExp(r'<img\b[^>]*>', caseSensitive: false), '');
     final withLineBreaks = sanitized
-        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'<br\s*/?>[ \t\r\n]*', caseSensitive: false), '\n')
         .replaceAll(
-          RegExp(r'</?(?:p|div|li|h[1-6]|tr)\b[^>]*>', caseSensitive: false),
+          RegExp(r'</(?:p|div|li|h[1-6]|tr)>[ \t\r\n]*', caseSensitive: false),
+          '\n\n',
+        )
+        .replaceAll(
+          RegExp(
+            r'<(?:p|div|li|h[1-6]|tr)\b[^>]*>[ \t\r\n]*',
+            caseSensitive: false,
+          ),
           '\n',
         );
     final doc = html_parser.parseFragment(withLineBreaks);
-    final rawText = doc.text ?? '';
-    return rawText
-        .replaceAll('\u00A0', ' ')
-        .replaceAll(RegExp(r'\r\n?'), '\n')
-        .replaceAll(RegExp(r'[ \t]+\n'), '\n')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-        .trim();
+    return _cleanIntroLines(doc.text ?? '');
   }
 
   static final RegExp _titleTagRegex = RegExp(
@@ -443,10 +516,7 @@ class QysgResultMapper {
       final resolvedCover =
           rawCover.isEmpty ? null : _resolveUrlIfPath(baseOrigin, rawCover);
       final author = _asStr(entry['author']);
-      var intro = _asStr(entry['intro']);
-      if (intro.startsWith('@html:')) {
-        intro = QysgBridgeHelpers.htmlToText(intro.substring(6));
-      }
+      final intro = QysgBridgeHelpers.normalizeIntro(_asStr(entry['intro']));
       final latestChapter = _asStr(entry['latestChapterTitle']).isNotEmpty
           ? _asStr(entry['latestChapterTitle'])
           : _asStr(entry['lastChapter']);
@@ -488,10 +558,7 @@ class QysgResultMapper {
         ? null
         : _resolveUrlIfPath(tocBase, rawCover);
 
-    var intro = _asStr(map['intro']);
-    if (intro.startsWith('@html:')) {
-      intro = QysgBridgeHelpers.htmlToText(intro.substring(6));
-    }
+    final intro = QysgBridgeHelpers.normalizeIntro(_asStr(map['intro']));
 
     final title = _asStr(map['name']).isNotEmpty
         ? _asStr(map['name'])
@@ -603,35 +670,47 @@ class QysgResultMapper {
       }
     }
 
-    // Preserve real <img> elements (including optional ,{"headers":{...}} suffixes)
-    // while stripping QYSG inline comment badges (dp:N).
-    final replacedImgs = rawText.replaceAllMapped(
-      RegExp(
-        r'''<img\b[^>]*src\s*=\s*(?:"([^"]*,\s*\{[\s\S]*?\})"|'([^']*,\s*\{[\s\S]*?\})'|"([^"]*)"|'([^']*)')[^>]*/?>''',
-        caseSensitive: false,
-      ),
-      (match) {
-        final rawSrc = (match.group(1) ??
-                match.group(2) ??
-                match.group(3) ??
-                match.group(4) ??
-                '')
-            .trim();
-        if (rawSrc.isEmpty || rawSrc.startsWith('dp:')) {
+    // Replace <img> elements via the shared brace-aware scanner so nested
+    // unescaped JSON attributes (`src="dp:99+,{"js":"showCmt(...)"}"/>`) cannot
+    // break tag matching or swallow chapter body text.
+    final replacedImgs = ParagraphCommentMarker.replaceImgTagsBraceAware(
+      rawText,
+      (rawSrc) {
+        final trimmedSrc = rawSrc.trim();
+        if (trimmedSrc.isEmpty) {
           return '';
         }
-        final target = MediaStreamTarget.parse(rawSrc);
+        final dp = ParagraphCommentMarker.tryParseDpSrc(trimmedSrc) ??
+            ParagraphCommentMarker.tryParseSvgCommentSrc(trimmedSrc) ??
+            ParagraphCommentMarker.tryParseChapterReviewSrc(trimmedSrc);
+        if (dp != null) {
+          return dp.encode();
+        }
+        if (trimmedSrc.toLowerCase().startsWith('dp:') ||
+            ParagraphCommentMarker.isChapterReviewSrc(trimmedSrc) ||
+            (trimmedSrc.contains('showCmt(') &&
+                DataImageUri.isSvgDataImage(trimmedSrc))) {
+          return '';
+        }
+        final target = MediaStreamTarget.parse(trimmedSrc);
         if (target.url.isEmpty) {
           return '';
         }
         final resolved = target.url.startsWith('data:')
             ? target.url
             : LegadoRuleAnalyzer.resolveUrl(resolveBase, target.url);
-        final commaIdx = rawSrc.indexOf(',{');
+        final commaIdx = trimmedSrc.indexOf(',{');
         final preserved =
             source.type == BookSourceType.manga && commaIdx > 0
-                ? '$resolved${rawSrc.substring(commaIdx)}'
+                ? '$resolved${trimmedSrc.substring(commaIdx)}'
                 : resolved;
+        if (source.type != BookSourceType.manga &&
+            DataImageUri.isSvgDataImage(resolved)) {
+          final svgText = DataImageUri.extractSvgText(resolved);
+          if (svgText != null && svgText.trim().isNotEmpty) {
+            return '\n$svgText\n';
+          }
+        }
         return '\n[IMG:$preserved]\n';
       },
     );
@@ -649,7 +728,7 @@ class QysgResultMapper {
       }
     }
 
-    return replacedImgs
+    final normalizedDataImages = replacedImgs
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
         .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
@@ -661,7 +740,22 @@ class QysgResultMapper {
         .replaceAll('&nbsp;', ' ')
         .replaceAll('&amp;', '&')
         .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
+        .replaceAll('&gt;', '>');
+
+    // Convert any bare `data:image/...` strings (e.g. QYSG SVG text payloads)
+    // into readable text or [IMG:...] tags instead of raw base64 blobs.
+    final resolvedBare = normalizedDataImages
+        .split('\n')
+        .map((line) {
+          final t = line.trim();
+          if (t.startsWith('[IMG:') && t.endsWith(']')) {
+            return line;
+          }
+          return DataImageUri.normalizeBareDataImages(line);
+        })
+        .join('\n');
+
+    return resolvedBare
         .replaceAll(RegExp(r'\n{3,}'), '\n\n')
         .trim();
   }

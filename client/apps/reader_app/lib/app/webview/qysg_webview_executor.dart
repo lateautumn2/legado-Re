@@ -21,6 +21,7 @@ class _QysgSessionState {
   bool refreshExplore = false;
   String? capturedVideoUrl;
   final List<String> toasts = <String>[];
+  int interactiveDepth = 0;
 }
 
 class _QysgRuntimeSession {
@@ -281,9 +282,12 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           );
           if (!initHookCalled) {
             initHookCalled = true;
-            await controller.callAsyncJavaScript(
-              functionBody: 'if (typeof init === "function") { await init(); }',
-            );
+            await controller
+                .callAsyncJavaScript(
+                  functionBody:
+                      'if (typeof init === "function") { await init(); }',
+                )
+                .timeout(const Duration(seconds: 15), onTimeout: () => null);
           }
         } catch (_) {
           // Non-fatal; complete readiness below so source calls can proceed.
@@ -295,6 +299,36 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       },
       onConsoleMessage: (controller, message) {
         onLog?.call('[qysg:console] ${message.message}');
+      },
+      onJsAlert: (controller, request) async {
+        final msg = request.message?.trim() ?? '';
+        if (msg.isNotEmpty) {
+          sessionState.toasts.add(msg);
+          _showSnackBar(msg, duration: const Duration(seconds: 4));
+          onLog?.call('[qysg:alert] $msg');
+        }
+        return JsAlertResponse(handledByClient: true);
+      },
+      onJsConfirm: (controller, request) async {
+        final msg = request.message?.trim() ?? '';
+        if (msg.isNotEmpty) {
+          sessionState.toasts.add(msg);
+          onLog?.call('[qysg:confirm] $msg');
+        }
+        return JsConfirmResponse(
+          handledByClient: true,
+          action: JsConfirmResponseAction.CONFIRM,
+        );
+      },
+      onJsPrompt: (controller, request) async {
+        final msg = request.message?.trim() ?? '';
+        if (msg.isNotEmpty) {
+          onLog?.call('[qysg:prompt] $msg');
+        }
+        return JsPromptResponse(
+          handledByClient: true,
+          action: JsPromptResponseAction.CANCEL,
+        );
       },
     );
 
@@ -546,7 +580,10 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         final val = args.length > 1 ? (args[1]?.toString() ?? '') : '';
         cacheMap[key] = val;
         if (key == 'LoginInfo' && onSaveSourceVariable != null) {
-          await onSaveSourceVariable!(source.url, val);
+          await onSaveSourceVariable!(source.url, val).timeout(
+            const Duration(seconds: 10),
+            onTimeout: () {},
+          );
         }
         await _persistSourceCache(source.url, cacheMap);
         return true;
@@ -949,14 +986,20 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           args.length > 2 ? args[2] : null,
         );
         sessionState.openedInteractiveBrowser = true;
-        final res = await _webViewBridge.openInteractiveBrowser(
-          url: rawUrl,
-          title: title,
-          headers: headers,
-          customJsHandlers: buildInlineHandlers(),
-        );
-        sessionState.lastChallenge = null;
-        return res.html;
+        sessionState.interactiveDepth++;
+        try {
+          final res = await _webViewBridge.openInteractiveBrowser(
+            url: rawUrl,
+            title: title,
+            headers: headers,
+            customJsHandlers: buildInlineHandlers(),
+          );
+          sessionState.lastChallenge = null;
+          return res.html;
+        } finally {
+          sessionState.interactiveDepth =
+              (sessionState.interactiveDepth - 1).clamp(0, 999);
+        }
       },
     );
 
@@ -972,26 +1015,32 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
           args.length > 2 ? args[2] : null,
         );
         sessionState.openedInteractiveBrowser = true;
-        final res = await _webViewBridge.openInteractiveBrowser(
-          url: rawUrl,
-          title: title,
-          headers: headers,
-          customJsHandlers: buildInlineHandlers(),
-          shouldOverrideUrlLoading: (navUrl) async {
-            final check = await controller.callAsyncJavaScript(
-              functionBody:
-                  'if (typeof shouldOverrideUrlLoading === "function") { return await shouldOverrideUrlLoading(navUrl); } return true;',
-              arguments: <String, dynamic>{'navUrl': navUrl},
-            );
-            final val = check?.value;
-            if (val is bool) {
-              return val;
-            }
-            return val?.toString().toLowerCase() != 'false';
-          },
-        );
-        sessionState.lastChallenge = null;
-        return res.html;
+        sessionState.interactiveDepth++;
+        try {
+          final res = await _webViewBridge.openInteractiveBrowser(
+            url: rawUrl,
+            title: title,
+            headers: headers,
+            customJsHandlers: buildInlineHandlers(),
+            shouldOverrideUrlLoading: (navUrl) async {
+              final check = await controller.callAsyncJavaScript(
+                functionBody:
+                    'if (typeof shouldOverrideUrlLoading === "function") { return await shouldOverrideUrlLoading(navUrl); } return true;',
+                arguments: <String, dynamic>{'navUrl': navUrl},
+              );
+              final val = check?.value;
+              if (val is bool) {
+                return val;
+              }
+              return val?.toString().toLowerCase() != 'false';
+            },
+          );
+          sessionState.lastChallenge = null;
+          return res.html;
+        } finally {
+          sessionState.interactiveDepth =
+              (sessionState.interactiveDepth - 1).clamp(0, 999);
+        }
       },
     );
 
@@ -1000,11 +1049,17 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       callback: (List<dynamic> args) async {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         final title = args.length > 1 ? (args[1]?.toString() ?? '段评') : '段评';
-        await _webViewBridge.openInteractiveBrowser(
-          url: rawUrl,
-          title: title,
-          customJsHandlers: buildInlineHandlers(),
-        );
+        sessionState.interactiveDepth++;
+        try {
+          await _webViewBridge.openInteractiveBrowser(
+            url: rawUrl,
+            title: title,
+            customJsHandlers: buildInlineHandlers(),
+          );
+        } finally {
+          sessionState.interactiveDepth =
+              (sessionState.interactiveDepth - 1).clamp(0, 999);
+        }
         return '';
       },
     );
@@ -1015,12 +1070,18 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         final rawUrl = args.isNotEmpty ? (args[0]?.toString() ?? '') : '';
         final html = args.length > 1 ? (args[1]?.toString() ?? '') : '';
         final title = args.length > 2 ? (args[2]?.toString() ?? '段评') : '段评';
-        await _webViewBridge.openInteractiveBrowser(
-          url: rawUrl,
-          title: title,
-          initialHtml: html,
-          customJsHandlers: buildInlineHandlers(),
-        );
+        sessionState.interactiveDepth++;
+        try {
+          await _webViewBridge.openInteractiveBrowser(
+            url: rawUrl,
+            title: title,
+            initialHtml: html,
+            customJsHandlers: buildInlineHandlers(),
+          );
+        } finally {
+          sessionState.interactiveDepth =
+              (sessionState.interactiveDepth - 1).clamp(0, 999);
+        }
         return '';
       },
     );
@@ -1032,7 +1093,13 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         final headers = QysgBridgeHelpers.unwrapHeadersJson(
           args.length > 1 ? args[1] : null,
         );
-        return _promptVerificationCode(imgUrl, headers);
+        sessionState.interactiveDepth++;
+        try {
+          return await _promptVerificationCode(imgUrl, headers);
+        } finally {
+          sessionState.interactiveDepth =
+              (sessionState.interactiveDepth - 1).clamp(0, 999);
+        }
       },
     );
 
@@ -1072,10 +1139,16 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             (parsed.scheme == 'http' || parsed.scheme == 'https') &&
             parsed.host.isNotEmpty) {
           sessionState.openedInteractiveBrowser = true;
-          await _webViewBridge.openInteractiveBrowser(
-            url: parsed.toString(),
-            title: source.name,
-          );
+          sessionState.interactiveDepth++;
+          try {
+            await _webViewBridge.openInteractiveBrowser(
+              url: parsed.toString(),
+              title: source.name,
+            );
+          } finally {
+            sessionState.interactiveDepth =
+                (sessionState.interactiveDepth - 1).clamp(0, 999);
+          }
           sessionState.lastChallenge = null;
         }
         return true;
@@ -1166,7 +1239,11 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             arguments: arguments,
           );
           final res = await (remaining == null
-              ? task
+              ? awaitWithPausableTimeout(
+                  task,
+                  const Duration(seconds: 30),
+                  isPaused: () => session.state.interactiveDepth > 0,
+                )
               : task.timeout(
                   remaining,
                   onTimeout: () =>
@@ -1220,7 +1297,7 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     }
     final call = await _callQysgFunction(
       source,
-      '''
+      r'''
       const __src = code;
       let __fn;
       try {
