@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 class LegadoDatabase {
   LegadoDatabase._(this._db);
 
-  static const int schemaVersion = 7;
+  static const int schemaVersion = 8;
 
   final Database _db;
 
@@ -56,6 +56,9 @@ class LegadoDatabase {
       }
       if (currentVersion < 7) {
         _migrateToV7();
+      }
+      if (currentVersion < 8) {
+        _migrateToV8();
       }
       _db.execute('PRAGMA user_version = $schemaVersion;');
       _db.execute('COMMIT;');
@@ -297,6 +300,22 @@ class LegadoDatabase {
       _db.execute(
         'UPDATE book_sources SET import_order = rowid WHERE import_order = 0;',
       );
+    }
+  }
+
+  void _migrateToV8() {
+    final tables = _db.select(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='books';",
+    );
+    if (tables.isEmpty) {
+      return;
+    }
+    final columns = _db.select('PRAGMA table_info(books);');
+    final hasCustomCover = columns.any(
+      (row) => row['name'] == 'custom_cover_url',
+    );
+    if (!hasCustomCover) {
+      _db.execute('ALTER TABLE books ADD COLUMN custom_cover_url TEXT;');
     }
   }
 

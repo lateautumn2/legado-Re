@@ -24,6 +24,7 @@ class SqliteBookRepository implements BookRepository {
       author: row['author'] as String,
       mediaType: _parseMediaType(row['media_type'] as String?),
       coverUrl: row['cover_url'] as String?,
+      customCoverUrl: row['custom_cover_url'] as String?,
       originUrl: row['origin_url'] as String,
       originName: row['origin_name'] as String,
       filePath: row['file_path'] as String?,
@@ -71,17 +72,18 @@ class SqliteBookRepository implements BookRepository {
   Future<void> upsertBook(Book book) async {
     final stmt = _database.raw.prepare('''
       INSERT INTO books (
-        id, title, author, media_type, cover_url, origin_url, origin_name,
+        id, title, author, media_type, cover_url, custom_cover_url, origin_url, origin_name,
         file_path, charset, group_id, latest_chapter_title,
         current_chapter_index, current_chapter_title, current_page_index,
         total_chapters, progress, last_read_at, word_count, is_local,
         intro, kind, book_url, source_url, toc_url, read_time_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
         author = excluded.author,
         media_type = excluded.media_type,
         cover_url = excluded.cover_url,
+        custom_cover_url = excluded.custom_cover_url,
         origin_url = excluded.origin_url,
         origin_name = excluded.origin_name,
         file_path = excluded.file_path,
@@ -110,6 +112,7 @@ class SqliteBookRepository implements BookRepository {
         book.author,
         book.mediaType.name,
         book.coverUrl,
+        book.customCoverUrl,
         book.originUrl,
         book.originName,
         book.filePath,

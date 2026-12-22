@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'archive_shelf/archive_cover_plane.dart';
 import 'archive_shelf/archive_shelf_carousel.dart';
+import 'book_cover_picker_sheet.dart';
 
 export 'archive_shelf/archive_cover_plane.dart' show ShelfCoverOrigin;
 
@@ -32,6 +33,9 @@ class BookshelfScreen extends StatefulWidget {
     this.onRefreshAllToc,
     this.onRefreshBookToc,
     this.onRefreshBookCover,
+    this.uploadedCovers = const <BookCoverAsset>[],
+    this.onUploadCover,
+    this.onSetBookCustomCover,
     this.onCreateGroup,
     this.onDeleteGroup,
     this.onChangeBookGroup,
@@ -66,6 +70,10 @@ class BookshelfScreen extends StatefulWidget {
   )? onRefreshAllToc;
   final Future<TocRefreshReport> Function(Book book)? onRefreshBookToc;
   final Future<bool> Function(Book book)? onRefreshBookCover;
+  final List<BookCoverAsset> uploadedCovers;
+  final Future<BookCoverAsset?> Function()? onUploadCover;
+  final Future<void> Function(Book book, String? customCoverPath)?
+      onSetBookCustomCover;
   final Future<void> Function(String name)? onCreateGroup;
   final Future<void> Function(String groupId)? onDeleteGroup;
   final Future<void> Function(Book book, String groupId)? onChangeBookGroup;
@@ -788,6 +796,24 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                   unawaited(_refreshSingleBook(book));
                 },
               ),
+            if (widget.onSetBookCustomCover != null)
+              (
+                icon: Icons.add_photo_alternate_outlined,
+                label: '设置封面',
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(
+                    showBookCoverPickerSheet(
+                      context: context,
+                      book: book,
+                      uploadedCovers: widget.uploadedCovers,
+                      onUploadCover: widget.onUploadCover,
+                      onSelectCover: (customPath) =>
+                          widget.onSetBookCustomCover!(book, customPath),
+                    ),
+                  );
+                },
+              ),
             if (hasRemoteBookCover(book.coverUrl) &&
                 widget.onRefreshBookCover != null)
               (
@@ -868,7 +894,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         title: book.title,
                         author: book.author,
                         mediaLabel: _coverBadgeLabel(book),
-                        coverUrl: book.coverUrl,
+                        coverUrl: book.effectiveCoverUrl,
                         local: book.isLocal,
                         compact: true,
                         borderRadius: 8,
@@ -1698,7 +1724,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       MinimalBookCover(
                         title: book.title,
                         author: book.author,
-                        coverUrl: book.coverUrl,
+                        coverUrl: book.effectiveCoverUrl,
                         local: book.isLocal,
                         compact: true,
                         showMediaBadge: false,
@@ -1821,7 +1847,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
               MinimalBookCover(
                 title: book.title,
                 author: book.author,
-                coverUrl: book.coverUrl,
+                coverUrl: book.effectiveCoverUrl,
                 local: book.isLocal,
                 compact: true,
                 showMediaBadge: false,
@@ -1938,7 +1964,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                   title: book.title,
                   author: book.author,
                   mediaLabel: _coverBadgeLabel(book),
-                  coverUrl: book.coverUrl,
+                  coverUrl: book.effectiveCoverUrl,
                   local: book.isLocal,
                   compact: true,
                   borderRadius: 0,
@@ -2067,7 +2093,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                     title: book.title,
                     author: book.author,
                     mediaLabel: _coverBadgeLabel(book),
-                    coverUrl: book.coverUrl,
+                    coverUrl: book.effectiveCoverUrl,
                     local: book.isLocal,
                     compact: true,
                     borderRadius: 0,

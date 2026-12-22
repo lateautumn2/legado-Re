@@ -51,10 +51,53 @@ class BookCoverCache extends BookCoverImages {
   int _active = 0;
   int _generation = 0;
   bool _disposed = false;
+  String? _defaultCoverUrl;
 
-  static String? _key(String raw) => hasRemoteBookCover(raw)
-      ? Uri.parse(raw.trim()).removeFragment().toString()
-      : null;
+  @override
+  String? get defaultCoverUrl => _defaultCoverUrl;
+
+  void setDefaultCoverUrl(String? path, {bool notify = true}) {
+    final normalized = (path != null && hasAnyBookCover(path))
+        ? path.trim()
+        : null;
+    if (_defaultCoverUrl == normalized) return;
+    _defaultCoverUrl = normalized;
+    if (notify && !_disposed) notifyListeners();
+  }
+
+  static String? _localFilePath(String raw) {
+    final trimmed = raw.trim();
+    if (!hasLocalBookCover(trimmed)) return null;
+    if (trimmed.startsWith('file://')) {
+      try {
+        return p.normalize(Uri.parse(trimmed).toFilePath());
+      } catch (_) {
+        return null;
+      }
+    }
+    return p.normalize(trimmed);
+  }
+
+  static String? _key(String raw) {
+    if (hasRemoteBookCover(raw)) {
+      return Uri.parse(raw.trim()).removeFragment().toString();
+    }
+    final localPath = _localFilePath(raw);
+    if (localPath != null) {
+      return 'local:$localPath';
+    }
+    return null;
+  }
+
+  void invalidateLocal(String path) {
+    final key = _key(path);
+    if (key == null || _disposed) return;
+    final old = _hot.remove(key);
+    _hotBytes -= old?.lengthInBytes ?? 0;
+    _failed.remove(key);
+    _revisions[key] = (_revisions[key] ?? 0) + 1;
+    notifyListeners();
+  }
 
   @override
   int revisionFor(String url) => _revisions[_key(url)] ?? 0;
@@ -81,8 +124,11 @@ class BookCoverCache extends BookCoverImages {
       return Future<Uint8List?>.value(recent);
     }
     final generation = _generation;
+    final localPath = _localFilePath(url);
     late final Future<Uint8List?> job;
-    job = _load(key, generation, _refreshing[key])
+    job = (localPath != null
+            ? _loadLocal(localPath, generation)
+            : _load(key, generation, _refreshing[key]))
         .then((bytes) {
           if (generation != _generation || _disposed) return null;
           if (bytes != null) _storeHot(key, bytes);
@@ -92,6 +138,14 @@ class BookCoverCache extends BookCoverImages {
           if (identical(_inFlight[key], job)) _inFlight.remove(key);
         });
     return _inFlight[key] = job;
+  }
+
+  Future<Uint8List?> _loadLocal(String filePath, int generation) async {
+    if (generation != _generation || _disposed) return null;
+    final file = File(filePath);
+    final bytes = await _read(file);
+    if (generation != _generation || _disposed) return null;
+    return bytes;
   }
 
   void _storeHot(String key, Uint8List bytes) {

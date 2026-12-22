@@ -408,7 +408,7 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
       title: book.title,
       author: book.author,
       mediaLabel: badge,
-      coverUrl: book.coverUrl,
+      coverUrl: book.effectiveCoverUrl,
       local: book.isLocal,
       compact: true,
       borderRadius: 0,

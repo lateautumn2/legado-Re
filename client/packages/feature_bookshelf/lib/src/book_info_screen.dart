@@ -976,7 +976,7 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
                             title: _book.title,
                             author: _book.author,
                             mediaLabel: _book.mediaType.name.toUpperCase(),
-                            coverUrl: _book.coverUrl,
+                            coverUrl: _book.effectiveCoverUrl,
                             local: _book.isLocal,
                             width: 96,
                             height: 130,

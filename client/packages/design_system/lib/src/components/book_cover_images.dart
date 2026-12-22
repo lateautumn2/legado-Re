@@ -11,6 +11,10 @@ abstract class BookCoverImages extends ChangeNotifier {
 
   /// Changes only after a replacement image has been saved successfully.
   int revisionFor(String url);
+
+  /// Optional unified fallback cover (local path or remote URL) applied only
+  /// to books that have neither a custom cover nor a native cover.
+  String? get defaultCoverUrl => null;
 }
 
 class BookCoverImageScope extends InheritedNotifier<BookCoverImages> {
@@ -31,4 +35,42 @@ bool hasRemoteBookCover(String? value) {
       (uri.scheme == 'http' || uri.scheme == 'https') &&
       uri.host.isNotEmpty &&
       uri.userInfo.isEmpty;
+}
+
+bool hasLocalBookCover(String? value) {
+  final raw = value?.trim() ?? '';
+  if (raw.isEmpty || hasRemoteBookCover(raw)) return false;
+  if (raw.startsWith('file://')) {
+    final uri = Uri.tryParse(raw);
+    return uri != null && uri.scheme == 'file' && uri.path.isNotEmpty;
+  }
+  // POSIX absolute path (/...) or Windows drive path (C:\... or C:/...).
+  return raw.startsWith('/') ||
+      RegExp(r'^[A-Za-z]:[\\/]').hasMatch(raw);
+}
+
+bool hasAnyBookCover(String? value) =>
+    hasRemoteBookCover(value) || hasLocalBookCover(value);
+
+/// Lightweight metadata describing one user-uploaded cover image in the app's
+/// managed cover library.
+@immutable
+class BookCoverAsset {
+  const BookCoverAsset({
+    required this.path,
+    required this.fileName,
+    required this.sizeBytes,
+  });
+
+  final String path;
+  final String fileName;
+  final int sizeBytes;
+
+  String get formattedSize {
+    if (sizeBytes < 1024) return '${sizeBytes}B';
+    if (sizeBytes < 1024 * 1024) {
+      return '${(sizeBytes / 1024).toStringAsFixed(sizeBytes < 10 * 1024 ? 1 : 0)} KB';
+    }
+    return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
 }

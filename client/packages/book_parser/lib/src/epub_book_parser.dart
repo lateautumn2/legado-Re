@@ -104,6 +104,12 @@ class EpubBookParser implements BookParser {
       manifest: manifest,
       tocId: spineInfo.tocId,
     );
+    final coverPath = _extractCoverImage(
+      opfXml: opfXml,
+      entryMap: entryMap,
+      manifest: manifest,
+      imageOutputDir: imageOutputDir,
+    );
 
     final chapters = <ParsedChapter>[];
     var totalWords = 0;
@@ -163,6 +169,7 @@ class EpubBookParser implements BookParser {
       title: title.isEmpty ? '未命名 EPUB' : title,
       author: author.isEmpty ? '未知作者' : author,
       mediaType: BookMediaType.epub,
+      coverUrl: coverPath,
       originUrl: filePath ?? 'local://$bookId',
       originName: '本地 EPUB',
       filePath: filePath,
@@ -302,6 +309,109 @@ class EpubBookParser implements BookParser {
       }
     }
     return null;
+  }
+
+  /// Extracts the EPUB cover image (EPUB 3 `cover-image` property, EPUB 2
+  /// `<meta name="cover" content="id">`, or manifest id/href heuristic) into
+  /// [imageOutputDir] and returns the saved file path if found.
+  String? _extractCoverImage({
+    required XmlDocument opfXml,
+    required Map<String, ArchiveFile> entryMap,
+    required Map<String, _ManifestItem> manifest,
+    required String? imageOutputDir,
+  }) {
+    if (imageOutputDir == null || imageOutputDir.isEmpty) {
+      return null;
+    }
+
+    _ManifestItem? coverItem;
+
+    // 1. EPUB 3: properties="cover-image"
+    for (final item in manifest.values) {
+      final props = item.properties.split(RegExp(r'\s+'));
+      if (props.contains('cover-image') && _isImageManifestItem(item)) {
+        coverItem = item;
+        break;
+      }
+    }
+
+    // 2. EPUB 2: <meta name="cover" content="manifest-id" />
+    if (coverItem == null) {
+      for (final element in opfXml.descendants.whereType<XmlElement>()) {
+        if (element.localName == 'meta' &&
+            (element.getAttribute('name') ?? '').toLowerCase() == 'cover') {
+          final coverId = (element.getAttribute('content') ?? '').trim();
+          if (coverId.isEmpty) continue;
+          final byId = manifest[coverId];
+          if (byId != null && _isImageManifestItem(byId)) {
+            coverItem = byId;
+            break;
+          }
+          for (final item in manifest.values) {
+            if (_isImageManifestItem(item) &&
+                (item.href == coverId ||
+                    p.posix.basename(item.href).toLowerCase() ==
+                        coverId.toLowerCase())) {
+              coverItem = item;
+              break;
+            }
+          }
+          if (coverItem != null) break;
+        }
+      }
+    }
+
+    // 3. Fallback heuristic: image item whose id or filename contains "cover".
+    if (coverItem == null) {
+      for (final item in manifest.values) {
+        if (!_isImageManifestItem(item)) continue;
+        final idLower = item.id.toLowerCase();
+        final baseLower = p.posix.basename(item.href).toLowerCase();
+        if (idLower.contains('cover') || baseLower.contains('cover')) {
+          coverItem = item;
+          break;
+        }
+      }
+    }
+
+    if (coverItem == null) return null;
+    final entry = _lookupEntry(entryMap, coverItem.href);
+    if (entry == null) return null;
+    final rawBytes = entry.readBytes();
+    if (rawBytes == null || rawBytes.isEmpty) return null;
+
+    // Cap extracted EPUB cover size to 6 MB to match BookCoverCache limit.
+    if (rawBytes.length > 6 * 1024 * 1024) return null;
+
+    var ext = p.posix.extension(coverItem.href).toLowerCase();
+    if (!const {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'}.contains(ext)) {
+      final media = coverItem.mediaType.toLowerCase();
+      ext = media.contains('png')
+          ? '.png'
+          : media.contains('webp')
+          ? '.webp'
+          : media.contains('gif')
+          ? '.gif'
+          : '.jpg';
+    }
+    try {
+      final dir = Directory(imageOutputDir);
+      dir.createSync(recursive: true);
+      final target = File(p.join(dir.path, 'cover$ext'));
+      target.writeAsBytesSync(rawBytes, flush: true);
+      return target.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _isImageManifestItem(_ManifestItem item) {
+    final media = item.mediaType.toLowerCase();
+    if (media.startsWith('image/') && !media.contains('svg')) {
+      return true;
+    }
+    final ext = p.posix.extension(item.href).toLowerCase();
+    return const {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'}.contains(ext);
   }
 
   Map<String, _ManifestItem> _parseManifest(

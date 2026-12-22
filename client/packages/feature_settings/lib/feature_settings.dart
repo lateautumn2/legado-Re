@@ -2,6 +2,7 @@ export 'src/about_screen.dart';
 export 'src/agent_manage_screen.dart';
 export 'src/all_bookmarks_screen.dart';
 export 'src/cache_manage_screen.dart';
+export 'src/cover_manage_screen.dart';
 export 'src/dict_rules_screen.dart';
 export 'src/library_reading_settings_screen.dart';
 export 'src/mcp_servers_screen.dart';

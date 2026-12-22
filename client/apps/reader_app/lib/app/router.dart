@@ -31,6 +31,7 @@ import 'package:reader_app/app/book_download_dialogs.dart';
 import 'package:reader_app/app/book_reader_page.dart';
 import 'package:reader_app/app/cache_management.dart';
 import 'package:reader_app/app/chapter_download_screen.dart';
+import 'package:reader_app/app/custom_cover_storage.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
 import 'package:reader_app/app/external_url_launcher.dart';
 import 'package:reader_app/app/providers.dart';
@@ -291,6 +292,10 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => _LibraryReadingSettingsRoute(
           configureStorage: state.uri.queryParameters['configureStorage'] == '1',
         ),
+      ),
+      _appRoute(
+        path: '/settings/covers',
+        builder: (context, state) => const _CoverManageRoute(),
       ),
       _appRoute(
         path: '/txt-toc-rules',
@@ -731,6 +736,19 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
     final groups = ref.watch(bookGroupsProvider);
     final settings = ref.watch(appSettingsProvider);
     final onlineService = ref.read(onlineBookServiceProvider);
+    final uploadedCovers = ref
+        .watch(customCoversProvider)
+        .asData
+        ?.value
+        .map(
+          (entry) => BookCoverAsset(
+            path: entry.path,
+            fileName: entry.fileName,
+            sizeBytes: entry.sizeBytes,
+          ),
+        )
+        .toList(growable: false) ??
+        const <BookCoverAsset>[];
 
     ref.watch(_onlineAutoUpdateProvider);
     final shelf = BookshelfScreen(
@@ -772,6 +790,24 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       },
       onRefreshBookCover: (book) =>
           ref.read(bookCoverCacheProvider).refresh(book.coverUrl ?? ''),
+      uploadedCovers: uploadedCovers,
+      onUploadCover: () async {
+        final added =
+            await ref.read(customCoversProvider.notifier).uploadFromPicker();
+        if (added == null) return null;
+        return BookCoverAsset(
+          path: added.path,
+          fileName: added.fileName,
+          sizeBytes: added.sizeBytes,
+        );
+      },
+      onSetBookCustomCover: (book, customCoverPath) async {
+        final latest = _findBook(ref.read(booksProvider), book.id) ?? book;
+        final updated = customCoverPath == null
+            ? latest.copyWith(clearCustomCover: true)
+            : latest.copyWith(customCoverUrl: customCoverPath);
+        await ref.read(booksProvider.notifier).updateBook(updated);
+      },
       onRefreshBookToc: (book) async {
         final updated = await onlineService.refreshAllOnlineBooksToc([book]);
         if (updated.succeeded > 0) {
@@ -2001,7 +2037,50 @@ class _LibraryReadingSettingsRouteState
         configuringBookStorage: widget.configureStorage &&
             ref.watch(bookFileStorageProvider).customPath == null,
         onUseDefaultBookStorage: _working ? null : _useDefaultDirectory,
+        uploadedCoverCount:
+            ref.watch(customCoversProvider).asData?.value.length ?? 0,
+        onOpenCoverManage: () => unawaited(context.push('/settings/covers')),
       ),
+    );
+  }
+}
+
+class _CoverManageRoute extends ConsumerWidget {
+  const _CoverManageRoute();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    final covers = ref
+        .watch(customCoversProvider)
+        .asData
+        ?.value
+        .map(
+          (entry) => BookCoverAsset(
+            path: entry.path,
+            fileName: entry.fileName,
+            sizeBytes: entry.sizeBytes,
+          ),
+        )
+        .toList(growable: false) ??
+        const <BookCoverAsset>[];
+
+    return CoverManageScreen(
+      settings: settings,
+      covers: covers,
+      onUpdateSettings: ref.read(appSettingsProvider.notifier).updateSettings,
+      onUploadCover: () async {
+        final added =
+            await ref.read(customCoversProvider.notifier).uploadFromPicker();
+        if (added == null) return null;
+        return BookCoverAsset(
+          path: added.path,
+          fileName: added.fileName,
+          sizeBytes: added.sizeBytes,
+        );
+      },
+      onDeleteCover: (path) =>
+          ref.read(customCoversProvider.notifier).delete(path),
     );
   }
 }

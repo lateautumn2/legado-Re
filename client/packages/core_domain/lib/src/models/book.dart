@@ -13,6 +13,7 @@ class Book {
     required this.author,
     required this.mediaType,
     this.coverUrl,
+    this.customCoverUrl,
     this.originUrl = 'local',
     this.originName = '本地导入',
     this.filePath,
@@ -40,6 +41,7 @@ class Book {
   final String author;
   final BookMediaType mediaType;
   final String? coverUrl;
+  final String? customCoverUrl;
   final String originUrl;
   final String originName;
   final String? filePath;
@@ -61,12 +63,35 @@ class Book {
   final String tocUrl;
   final int readTimeMs;
 
+  /// Effective cover source honoring individual user override over the book's
+  /// original cover (online URL or extracted EPUB cover). Unified fallback
+  /// covers are applied by the rendering layer when this is empty.
+  String? get effectiveCoverUrl {
+    final custom = customCoverUrl?.trim();
+    if (custom != null && custom.isNotEmpty) return custom;
+    final original = coverUrl?.trim();
+    if (original != null && original.isNotEmpty) return original;
+    return null;
+  }
+
+  bool get hasCustomCover {
+    final custom = customCoverUrl?.trim();
+    return custom != null && custom.isNotEmpty;
+  }
+
+  bool get hasNativeCover {
+    final original = coverUrl?.trim();
+    return original != null && original.isNotEmpty;
+  }
+
   Book copyWith({
     String? id,
     String? title,
     String? author,
     BookMediaType? mediaType,
     String? coverUrl,
+    String? customCoverUrl,
+    bool clearCustomCover = false,
     String? originUrl,
     String? originName,
     String? filePath,
@@ -94,6 +119,8 @@ class Book {
       author: author ?? this.author,
       mediaType: mediaType ?? this.mediaType,
       coverUrl: coverUrl ?? this.coverUrl,
+      customCoverUrl:
+          clearCustomCover ? null : (customCoverUrl ?? this.customCoverUrl),
       originUrl: originUrl ?? this.originUrl,
       originName: originName ?? this.originName,
       filePath: filePath ?? this.filePath,

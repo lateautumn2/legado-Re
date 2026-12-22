@@ -66,7 +66,7 @@ Future<void> showReaderMoreSheet({
                       title: book.title,
                       author: authorText,
                       mediaLabel: book.mediaType.name.toUpperCase(),
-                      coverUrl: book.coverUrl,
+                      coverUrl: book.effectiveCoverUrl,
                       local: book.isLocal,
                       width: 50,
                       height: 68,

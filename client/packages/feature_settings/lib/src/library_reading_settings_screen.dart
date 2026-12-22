@@ -11,6 +11,8 @@ class LibraryReadingSettingsScreen extends StatefulWidget {
     this.onBookStorageTap,
     this.configuringBookStorage = false,
     this.onUseDefaultBookStorage,
+    this.onOpenCoverManage,
+    this.uploadedCoverCount = 0,
   });
 
   final AppSettings settings;
@@ -18,6 +20,8 @@ class LibraryReadingSettingsScreen extends StatefulWidget {
   final ValueChanged<GlobalKey>? onBookStorageTap;
   final bool configuringBookStorage;
   final VoidCallback? onUseDefaultBookStorage;
+  final VoidCallback? onOpenCoverManage;
+  final int uploadedCoverCount;
   final ValueChanged<AppSettings> onChanged;
 
   @override
@@ -153,6 +157,18 @@ class _LibraryReadingSettingsScreenState
                     ),
                   ),
                 ),
+                if (widget.onOpenCoverManage != null) ...[
+                  const HairlineDivider(),
+                  MinimalSettingRow(
+                    key: const ValueKey('settings-cover-manage-row'),
+                    icon: Icons.photo_library_outlined,
+                    title: '书封管理',
+                    subtitle: widget.settings.activeUnifiedCoverPath != null
+                        ? '已开启统一默认书封 · 已上传 ${widget.uploadedCoverCount} 张'
+                        : '管理已上传封面图片与统一默认书封（共 ${widget.uploadedCoverCount} 张）',
+                    onTap: widget.onOpenCoverManage,
+                  ),
+                ],
                 if (!widget.configuringBookStorage &&
                     widget.onBookStorageTap != null) ...[
                   const HairlineDivider(),

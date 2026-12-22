@@ -75,6 +75,11 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
     final settings = ref.watch(appSettingsProvider);
     final router = ref.watch(goRouterProvider);
     final coverCache = ref.watch(bookCoverCacheProvider);
+    coverCache.setDefaultCoverUrl(settings.activeUnifiedCoverPath, notify: false);
+    ref.listen<String?>(
+      appSettingsProvider.select((s) => s.activeUnifiedCoverPath),
+      (_, next) => coverCache.setDefaultCoverUrl(next),
+    );
 
     final reduceMotion = AppMotion.reduced(context);
     return MaterialApp.router(

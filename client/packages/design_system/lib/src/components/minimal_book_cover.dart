@@ -52,8 +52,15 @@ class MinimalBookCover extends StatelessWidget {
     );
     final hasOuterBorder =
         this.borderRadius != 0 && finish.style == AppStyle.classic;
-    final url = coverUrl?.trim() ?? '';
-    final hasNetworkCover = hasRemoteBookCover(url);
+    final cache = BookCoverImageScope.maybeOf(context);
+    final ownUrl = coverUrl?.trim() ?? '';
+    final ownValid = hasAnyBookCover(ownUrl);
+    final unifiedUrl = cache?.defaultCoverUrl?.trim() ?? '';
+    final resolvedUrl = ownValid
+        ? ownUrl
+        : (hasAnyBookCover(unifiedUrl) ? unifiedUrl : '');
+    final hasCover = resolvedUrl.isNotEmpty;
+    final hasNetworkCover = hasRemoteBookCover(resolvedUrl);
     final fallback = ClothBookCover(
       title: title,
       author: author,
@@ -63,23 +70,23 @@ class MinimalBookCover extends StatelessWidget {
     );
 
     Widget body = fallback;
-    if (hasNetworkCover) {
+    if (hasCover) {
       body = ClipRRect(
         borderRadius: borderRadius,
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
             fallback,
-            if (BookCoverImageScope.maybeOf(context) case final cache?)
+            if (cache != null)
               _StoredCoverImage(
-                key: ValueKey(url),
+                key: ValueKey(resolvedUrl),
                 cache: cache,
-                url: url,
+                url: resolvedUrl,
                 decodeWidth: decodeWidth,
               )
-            else
+            else if (hasNetworkCover)
               Image.network(
-                url,
+                resolvedUrl,
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),

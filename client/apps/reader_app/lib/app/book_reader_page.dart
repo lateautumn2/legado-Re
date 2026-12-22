@@ -230,7 +230,7 @@ class _BookReaderRoute extends PageRoute<void> {
         child: MinimalBookCover(
           title: cover.title,
           author: cover.author,
-          coverUrl: cover.coverUrl,
+          coverUrl: cover.effectiveCoverUrl,
           mediaLabel: '',
           local: cover.isLocal,
           showMediaBadge: false,
