@@ -533,4 +533,100 @@ void main() {
     expect(find.byKey(const ValueKey('dock-collapsed-pill')), findsNothing);
     expect(tester.getSize(find.byKey(const ValueKey('dock-search-orb-slot'))).width, closeTo(54, 0.5));
   });
+
+  testWidgets('ThemeRevealHost plays circular reveal overlay on theme switch and handles rapid interruption', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final themeStep = ValueNotifier<int>(0);
+    addTearDown(themeStep.dispose);
+
+    await tester.pumpWidget(
+      ValueListenableBuilder<int>(
+        valueListenable: themeStep,
+        builder: (context, step, _) {
+          final isDark = step.isOdd;
+          return MaterialApp(
+            themeAnimationDuration: Duration.zero,
+            theme: isDark
+                ? AppTheme.build(ThemePreset.inkDark, AccentPreset.pureWhite)
+                : AppTheme.build(ThemePreset.paperLight, AccentPreset.pureWhite),
+            builder: (context, child) => ThemeRevealHost(
+              themeKey: step,
+              ringColor: isDark ? Colors.white : Colors.black,
+              child: child ?? const SizedBox.shrink(),
+            ),
+            home: Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  key: const ValueKey('switch-theme-btn'),
+                  onPressed: () => themeStep.value++,
+                  child: Text('Step $step'),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('theme-reveal-overlay')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('switch-theme-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(find.byKey(const ValueKey('theme-reveal-overlay')), findsOneWidget);
+    expect(find.text('Step 1'), findsOneWidget);
+
+    // Interrupt mid-animation with another switch.
+    themeStep.value = 2;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.byKey(const ValueKey('theme-reveal-overlay')), findsOneWidget);
+    expect(find.text('Step 2'), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('theme-reveal-overlay')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ThemeRevealHost skips circular reveal overlay when reduced motion is enabled', (tester) async {
+    final themeStep = ValueNotifier<int>(0);
+    addTearDown(themeStep.dispose);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(400, 800),
+          disableAnimations: true,
+        ),
+        child: ValueListenableBuilder<int>(
+          valueListenable: themeStep,
+          builder: (context, step, _) => Directionality(
+            textDirection: TextDirection.ltr,
+            child: ThemeRevealHost(
+              themeKey: step,
+              child: ColoredBox(
+                color: step.isOdd ? Colors.black : Colors.white,
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    themeStep.value = 1;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(find.byKey(const ValueKey('theme-reveal-overlay')), findsNothing);
+  });
 }

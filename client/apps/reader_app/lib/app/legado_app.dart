@@ -80,8 +80,9 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
     return MaterialApp.router(
       title: '阅读 Re',
       debugShowCheckedModeBanner: false,
-      themeAnimationDuration: reduceMotion ? Duration.zero : AppMotion.theme,
-      themeAnimationCurve: AppMotion.settle,
+      // Instant underlying theme swap so ThemeRevealHost's expanding circular
+      // wipe reveals crisp final colors without double crossfading.
+      themeAnimationDuration: Duration.zero,
       theme: AppTheme.build(
         settings.themePreset,
         settings.accentPreset,
@@ -100,18 +101,29 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
       builder: (context, child) {
         final theme = Theme.of(context);
         final overlayStyle = AppTheme.systemOverlayStyleFor(theme.brightness);
-        return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: overlayStyle,
-          child: Theme(
-            data: reduceMotion
-                ? theme.copyWith(
-                    pageTransitionsTheme: AppTheme.reducedMotionTransitions,
-                    splashFactory: NoSplash.splashFactory,
-                  )
-                : theme,
-            child: BookCoverImageScope(
-              images: coverCache,
-              child: child ?? const SizedBox.shrink(),
+        final themeKey = (
+          settings.appStyle,
+          settings.themePreset,
+          settings.accentPreset,
+          settings.activeAccentRgb,
+          theme.brightness,
+        );
+        return ThemeRevealHost(
+          themeKey: themeKey,
+          ringColor: theme.colorScheme.primary,
+          child: AnnotatedRegion<SystemUiOverlayStyle>(
+            value: overlayStyle,
+            child: Theme(
+              data: reduceMotion
+                  ? theme.copyWith(
+                      pageTransitionsTheme: AppTheme.reducedMotionTransitions,
+                      splashFactory: NoSplash.splashFactory,
+                    )
+                  : theme,
+              child: BookCoverImageScope(
+                images: coverCache,
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         );
