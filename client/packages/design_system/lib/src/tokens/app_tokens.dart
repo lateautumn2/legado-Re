@@ -88,18 +88,18 @@ class AppTokens extends ThemeExtension<AppTokens> {
   }
 
   factory AppTokens.paperLight([AccentPreset accentPreset = AccentPreset.pureWhite]) {
-    const accent = Color(0xFF34567A);
+    const accent = Color(0xFF000000);
     return AppTokens(
-      canvasBg: const Color(0xFFF5F8FC),
+      canvasBg: const Color(0xFFF7F7F7),
       cardSurface: const Color(0xFFFFFFFF),
-      cardSurfaceSubtle: const Color(0xFFEBF1F8),
-      hairlineBorder: const Color(0xFFDFE6F0),
-      inkPrimary: const Color(0xFF141E30),
-      inkSecondary: const Color(0xFF425068),
-      inkMuted: const Color(0xFF506179),
+      cardSurfaceSubtle: const Color(0xFFEFEFEF),
+      hairlineBorder: const Color(0xFFE2E2E2),
+      inkPrimary: const Color(0xFF000000),
+      inkSecondary: const Color(0xFF424242),
+      inkMuted: const Color(0xFF616161),
       accent: accent,
-      accentSoft: accent.withValues(alpha: 0.10),
-      shadowColor: const Color(0x12152A59),
+      accentSoft: accent.withValues(alpha: 0.08),
+      shadowColor: const Color(0x14000000),
       highlightPalette: ReaderHighlightPalette.paperLight,
       pageCurl: ReaderPageCurlTokens.paperLight,
     );
@@ -124,18 +124,18 @@ class AppTokens extends ThemeExtension<AppTokens> {
   }
 
   factory AppTokens.inkDark([AccentPreset accentPreset = AccentPreset.pureWhite]) {
-    const accent = Color(0xFFA9C7C1);
+    const accent = Color(0xFFFFFFFF);
     return AppTokens(
-      canvasBg: const Color(0xFF0B0C0F),
-      cardSurface: const Color(0xFF171A1C),
-      cardSurfaceSubtle: const Color(0xFF202525),
-      hairlineBorder: const Color(0xFF333A36),
-      inkPrimary: const Color(0xFFEEF0E9),
-      inkSecondary: const Color(0xFFBCC6BE),
-      inkMuted: const Color(0xFFA1AAA5),
+      canvasBg: const Color(0xFF000000),
+      cardSurface: const Color(0xFF141414),
+      cardSurfaceSubtle: const Color(0xFF1F1F1F),
+      hairlineBorder: const Color(0xFF2E2E2E),
+      inkPrimary: const Color(0xFFFFFFFF),
+      inkSecondary: const Color(0xFFC4C4C4),
+      inkMuted: const Color(0xFF9E9E9E),
       accent: accent,
-      accentSoft: accent.withValues(alpha: 0.16),
-      shadowColor: const Color(0x4D000000),
+      accentSoft: accent.withValues(alpha: 0.14),
+      shadowColor: const Color(0x66000000),
       highlightPalette: ReaderHighlightPalette.inkDark,
       pageCurl: ReaderPageCurlTokens.inkDark,
     );

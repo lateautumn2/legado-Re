@@ -145,8 +145,8 @@ class _SurfaceSample extends StatelessWidget {
                           center: const Alignment(-0.55, -0.45),
                           radius: 0.95,
                           colors: [
-                            tokens.accent.withValues(alpha: .32),
-                            const Color(0xFF4F7CFF).withValues(alpha: .14),
+                            tokens.accent.withValues(alpha: .14),
+                            tokens.inkMuted.withValues(alpha: .06),
                             Colors.transparent,
                           ],
                         ),

@@ -910,14 +910,22 @@ class _LiquidGlassBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = context.tokens.accent;
+    final tokens = context.tokens;
+    final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+        Brightness.dark;
+    final accent = tokens.accent;
+    final secondary = Color.lerp(
+      accent,
+      isDark ? Colors.white : Colors.black,
+      0.25,
+    )!;
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: RadialGradient(
           center: const Alignment(-0.75, -0.70),
           radius: 1.05,
           colors: <Color>[
-            accent.withValues(alpha: .13),
+            accent.withValues(alpha: isDark ? .09 : .055),
             Colors.transparent,
           ],
         ),
@@ -928,7 +936,7 @@ class _LiquidGlassBackdrop extends StatelessWidget {
             center: const Alignment(0.82, 0.78),
             radius: 0.95,
             colors: <Color>[
-              const Color(0xFF4F7CFF).withValues(alpha: .11),
+              secondary.withValues(alpha: isDark ? .07 : .045),
               Colors.transparent,
             ],
           ),

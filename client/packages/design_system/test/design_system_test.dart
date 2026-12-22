@@ -146,10 +146,10 @@ void main() {
       platformBrightness: Brightness.dark,
     );
 
-    expect(light.scaffoldBackgroundColor, const Color(0xFFF5F8FC));
+    expect(light.scaffoldBackgroundColor, const Color(0xFFF7F7F7));
     expect(warm.scaffoldBackgroundColor, const Color(0xFFEFE8DC));
-    expect(dark.scaffoldBackgroundColor, const Color(0xFF0B0C0F));
-    expect(sysDark.scaffoldBackgroundColor, const Color(0xFF0B0C0F));
+    expect(dark.scaffoldBackgroundColor, const Color(0xFF000000));
+    expect(sysDark.scaffoldBackgroundColor, const Color(0xFF000000));
 
     final lightTokens = light.extension<AppTokens>()!;
     final warmTokens = warm.extension<AppTokens>()!;
@@ -165,7 +165,7 @@ void main() {
     expect(lightTokens.pageCurl.backBase.a, 1.0);
     expect(lightTokens.pageCurl.backFold.a, 1.0);
     expect(warmTokens.pageCurl.backBase, const Color(0xFFE5DBC9));
-    expect(darkTokens.pageCurl.backFold, const Color(0xFF1E222B));
+    expect(darkTokens.pageCurl.backFold, const Color(0xFF202020));
   });
 
   testWidgets(

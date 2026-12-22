@@ -181,7 +181,7 @@ class AppTheme {
     final colorScheme = ColorScheme(
       brightness: brightness,
       primary: tokens.accent,
-      onPrimary: isDark ? const Color(0xFF0D0E10) : Colors.white,
+      onPrimary: isDark ? Colors.black : Colors.white,
       primaryContainer: accentSurface,
       onPrimaryContainer: finish.selectionInk(tokens),
       secondary: tokens.inkSecondary,
