@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/external_url_launcher.dart';
 import 'package:reader_app/app/webview/webview_cookie_sync.dart';
+import 'package:rule_engine/rule_engine.dart' show QysgBridgeHelpers;
 
 class InteractiveWebViewScreen extends StatefulWidget {
   const InteractiveWebViewScreen({
@@ -356,13 +357,24 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       }
     }
 
+    final currentCf = collectedCookies['cf_clearance']?.trim() ?? '';
+    final initCf = _initialCfClearance?.trim() ?? '';
+    final cfChanged = currentCf.isNotEmpty && currentCf != initCf;
+    final verifyCfReason = QysgBridgeHelpers.antiBotChallengeReason(
+      statusCode: 200,
+      body: html,
+    );
     CloudflareDiagnostics.instance.record('verify_finish', <String, Object?>{
       'origin': CloudflareDiagnostics.sanitizeOrigin(_currentUrl),
       'final': CloudflareDiagnostics.sanitizeOrigin(finalUrl),
       'btn': markCompleted,
       'ok': resolvedCompleted,
       'docCnt': documentCookies.length,
-      'hasCf': collectedCookies['cf_clearance']?.isNotEmpty ?? false,
+      'hasCf': currentCf.isNotEmpty,
+      'cfChg': cfChanged,
+      'htmlLen': html.length,
+      'title': QysgBridgeHelpers.classifyTitleForDiagnostics(html),
+      'reason': verifyCfReason ?? 'none',
       'savedHosts': byHostToSave.keys.join(','),
       'ua': CloudflareDiagnostics.summarizeUserAgent(safeUa ?? ua),
     });
@@ -515,7 +527,8 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
             domStorageEnabled: true,
             databaseEnabled: true,
             thirdPartyCookiesEnabled: true,
-            sharedCookiesEnabled: true,
+            // Avoid async HTTPCookieStorage.shared overwrite race on iOS/macOS.
+            sharedCookiesEnabled: !WebViewCookieSync.isApplePlatform,
             useHybridComposition: true,
             mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
             useShouldOverrideUrlLoading:

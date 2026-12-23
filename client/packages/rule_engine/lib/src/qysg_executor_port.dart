@@ -246,6 +246,30 @@ class QysgBridgeHelpers {
     caseSensitive: false,
   );
 
+  /// Classifies the HTML `<title>` into a safe diagnostic token without ever
+  /// leaking actual book or page titles.
+  static String classifyTitleForDiagnostics(String body) {
+    final prefix = body.length > 16384 ? body.substring(0, 16384) : body;
+    final titleLower =
+        (_titleTagRegex.firstMatch(prefix.toLowerCase())?.group(1) ?? '').trim();
+    if (titleLower.isEmpty) return 'empty';
+    if (titleLower.contains('just a moment') ||
+        titleLower.contains('verify yourself') ||
+        titleLower.contains('checking your browser') ||
+        titleLower.contains('attention required! | cloudflare') ||
+        titleLower.contains('please wait... | cloudflare') ||
+        titleLower == 'ddos-guard') {
+      return 'cf_en';
+    }
+    if (titleLower.contains('请稍候') ||
+        titleLower.contains('正在验证') ||
+        titleLower.contains('安全验证') ||
+        titleLower.contains('安全检查')) {
+      return 'cf_zh';
+    }
+    return 'normal';
+  }
+
   /// Returns `null` when the response is not an anti-bot challenge, or a short
   /// sanitized rule tag explaining why it was classified as one (safe for logs).
   static String? antiBotChallengeReason({
@@ -271,6 +295,10 @@ class QysgBridgeHelpers {
         titleLower.contains('checking your browser') ||
         titleLower.contains('attention required! | cloudflare') ||
         titleLower.contains('please wait... | cloudflare') ||
+        titleLower.contains('请稍候') ||
+        titleLower.contains('正在验证') ||
+        titleLower.contains('安全验证') ||
+        titleLower.contains('安全检查') ||
         titleLower == 'ddos-guard';
 
     final withoutJsd = lower.replaceAll(_jsdBeaconRegex, '');

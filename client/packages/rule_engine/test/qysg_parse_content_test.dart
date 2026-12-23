@@ -116,5 +116,17 @@ void main() {
       ),
       'platform',
     );
+    expect(
+      QysgBridgeHelpers.classifyTitleForDiagnostics(
+        '<html><head><title>请稍候…</title></head><body></body></html>',
+      ),
+      'cf_zh',
+    );
+    expect(
+      QysgBridgeHelpers.classifyTitleForDiagnostics(
+        '<html><head><title>第一章 正文</title></head><body></body></html>',
+      ),
+      'normal',
+    );
   });
 }

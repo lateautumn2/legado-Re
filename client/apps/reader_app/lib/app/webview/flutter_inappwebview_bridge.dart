@@ -213,7 +213,10 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         domStorageEnabled: true,
         databaseEnabled: true,
         thirdPartyCookiesEnabled: true,
-        sharedCookiesEnabled: true,
+        // On iOS/macOS all WKWebViews already share WKWebsiteDataStore.default().
+        // Enabling sharedCookiesEnabled triggers an async HTTPCookieStorage.shared
+        // copy with completionHandler: nil that can race/overwrite fresh cf_clearance.
+        sharedCookiesEnabled: !WebViewCookieSync.isApplePlatform,
         cacheMode: CacheMode.LOAD_NO_CACHE,
         mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
         useShouldOverrideUrlLoading: hasOverrideRegex,
@@ -386,6 +389,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
         'final': CloudflareDiagnostics.sanitizeOrigin(finalUrl),
         'htmlLen': resultHtml.length,
+        'title': QysgBridgeHelpers.classifyTitleForDiagnostics(resultHtml),
         'polls': pollAttempt,
         'cfPage': cfReason != null,
         'reason': cfReason ?? 'none',
