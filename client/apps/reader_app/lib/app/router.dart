@@ -65,9 +65,13 @@ const List<AdaptiveNavItem> _mainNavItems = <AdaptiveNavItem>[
 ];
 
 class SearchRouteArgs {
-  const SearchRouteArgs({this.initialSelectedSources});
+  const SearchRouteArgs({
+    this.initialSelectedSources,
+    this.initialQuery,
+  });
 
   final Set<String>? initialSelectedSources;
+  final String? initialQuery;
 }
 
 class BookInfoRouteArgs {
@@ -980,6 +984,34 @@ final _discoverKindsCacheProvider = Provider<DiscoverKindsCache>(
   (ref) => DiscoverKindsCache(ref.watch(databaseProvider)),
 );
 
+String _fallbackOnlineBookId(String sourceUrl, String bookUrl) {
+  final input = '$sourceUrl|$bookUrl';
+  var hash = 0x811C9DC5;
+  for (final unit in input.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0x7FFFFFFF;
+  }
+  return 'net-${hash.toRadixString(16)}';
+}
+
+Book _buildFallbackBookFromItem(DiscoverSearchBook item) => Book(
+  id: _fallbackOnlineBookId(item.sourceUrl, item.bookUrl),
+  title: item.title,
+  author: item.author,
+  mediaType: BookMediaType.text,
+  coverUrl: item.coverUrl,
+  originUrl: item.bookUrl,
+  originName: item.sourceName,
+  latestChapterTitle: item.latestChapter,
+  lastReadAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+  isLocal: false,
+  intro: item.intro,
+  kind: item.kind,
+  bookUrl: item.bookUrl,
+  sourceUrl: item.sourceUrl,
+  tocUrl: item.bookUrl,
+);
+
 class _DiscoverTab extends ConsumerWidget {
   const _DiscoverTab();
 
@@ -990,11 +1022,73 @@ class _DiscoverTab extends ConsumerWidget {
 
     final kindsCache = ref.watch(_discoverKindsCacheProvider);
     final selectedSourceUrl = ref.watch(discoverSelectedSourceUrlProvider);
+    final isGridView = ref.watch(discoverGridViewProvider);
+    final recentSourceUrls = ref.watch(discoverRecentSourcesProvider);
     return DiscoverScreen(
       sources: sources,
       initialSelectedSourceUrl: selectedSourceUrl,
-      onSelectedSourceChanged: (url) =>
-          ref.read(discoverSelectedSourceUrlProvider.notifier).select(url),
+      initialGridView: isGridView,
+      recentSourceUrls: recentSourceUrls,
+      onGridViewChanged: (isGrid) =>
+          ref.read(discoverGridViewProvider.notifier).setGridView(isGrid),
+      onSelectedSourceChanged: (url) {
+        ref.read(discoverSelectedSourceUrlProvider.notifier).select(url);
+        ref.read(discoverRecentSourcesProvider.notifier).record(url);
+      },
+      onAddToBookshelf: (item) => unawaited(() async {
+        final existing = ref.read(booksProvider).where(
+          (b) =>
+              !b.isLocal &&
+              b.sourceUrl == item.sourceUrl &&
+              b.bookUrl == item.bookUrl,
+        );
+        if (existing.isNotEmpty) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  content: Text('《${item.title}》已在书架中'),
+                ),
+              );
+          }
+          return;
+        }
+        final fallback = _buildFallbackBookFromItem(item);
+        try {
+          await service.addOrUpdateBookOnShelf(fallback, const <BookChapter>[]);
+          ref.read(booksProvider.notifier).addImportedBook(fallback);
+          AppLogStore.instance.event('加入书架《${fallback.title}》');
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  content: Text('已加入书架《${item.title}》'),
+                ),
+              );
+          }
+        } catch (error) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  content: Text('加入书架失败: $error'),
+                ),
+              );
+          }
+        }
+      }()),
+      onSearchSameTitle: (item) => unawaited(
+        context.push(
+          '/search',
+          extra: SearchRouteArgs(initialQuery: item.title),
+        ),
+      ),
       onOpenSources: () => unawaited(context.push('/sources')),
       onOpenSearch: () => unawaited(context.push('/search')),
       onResolveExploreKinds: (source) =>
@@ -1175,6 +1269,7 @@ class _SearchRoute extends ConsumerWidget {
       historyKeywords: keywords,
       availableSources: sources,
       initialSelectedSources: args?.initialSelectedSources,
+      initialQuery: args?.initialQuery,
       onSearchWithGuard: (keyword, {sourceUrls, required keepRunning}) =>
           onlineService.searchBookResults(
         keyword,
@@ -1223,33 +1318,8 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
     unawaited(_prepare());
   }
 
-  String _fallbackOnlineBookId(String sourceUrl, String bookUrl) {
-    final input = '$sourceUrl|$bookUrl';
-    var hash = 0x811C9DC5;
-    for (final unit in input.codeUnits) {
-      hash ^= unit;
-      hash = (hash * 0x01000193) & 0x7FFFFFFF;
-    }
-    return 'net-${hash.toRadixString(16)}';
-  }
-
-  Book _fallbackBookFromItem(DiscoverSearchBook item) => Book(
-        id: _fallbackOnlineBookId(item.sourceUrl, item.bookUrl),
-        title: item.title,
-        author: item.author,
-        mediaType: BookMediaType.text,
-        coverUrl: item.coverUrl,
-        originUrl: item.bookUrl,
-        originName: item.sourceName,
-        latestChapterTitle: item.latestChapter,
-        lastReadAtEpochMs: DateTime.now().millisecondsSinceEpoch,
-        isLocal: false,
-        intro: item.intro,
-        kind: item.kind,
-        bookUrl: item.bookUrl,
-        sourceUrl: item.sourceUrl,
-        tocUrl: item.bookUrl,
-      );
+  Book _fallbackBookFromItem(DiscoverSearchBook item) =>
+      _buildFallbackBookFromItem(item);
 
   Future<void> _prepare() async {
     final shelfBooks = ref.read(booksProvider);

@@ -336,6 +336,101 @@ class DiscoverSelectedSourceNotifier extends Notifier<String?> {
   }
 }
 
+final discoverGridViewProvider =
+    NotifierProvider<DiscoverGridViewNotifier, bool>(
+      DiscoverGridViewNotifier.new,
+    );
+
+class DiscoverGridViewNotifier extends Notifier<bool> {
+  static const String _key = 'discover_grid_view';
+
+  @override
+  bool build() {
+    final db = ref.watch(databaseProvider);
+    if (db == null) return false;
+    try {
+      final rows = db.raw.select(
+        'SELECT value FROM app_kv WHERE key = ? LIMIT 1;',
+        [_key],
+      );
+      if (rows.isEmpty) return false;
+      return (rows.first['value'] as String?) == '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void setGridView(bool isGrid) {
+    if (state == isGrid) return;
+    try {
+      ref.read(databaseProvider)?.raw.execute(
+        'INSERT INTO app_kv (key, value) VALUES (?, ?) '
+        'ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+        [_key, isGrid ? '1' : '0'],
+      );
+    } catch (_) {}
+    state = isGrid;
+  }
+}
+
+final discoverRecentSourcesProvider =
+    NotifierProvider<DiscoverRecentSourcesNotifier, List<String>>(
+      DiscoverRecentSourcesNotifier.new,
+    );
+
+class DiscoverRecentSourcesNotifier extends Notifier<List<String>> {
+  static const String _key = 'discover_recent_sources';
+  static const int _maxRecent = 6;
+
+  @override
+  List<String> build() {
+    final db = ref.watch(databaseProvider);
+    if (db == null) return const <String>[];
+    try {
+      final rows = db.raw.select(
+        'SELECT value FROM app_kv WHERE key = ? LIMIT 1;',
+        [_key],
+      );
+      if (rows.isEmpty) return const <String>[];
+      final raw = rows.first['value'] as String?;
+      if (raw == null || raw.isEmpty) return const <String>[];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <String>[];
+      return decoded
+          .whereType<String>()
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .take(_maxRecent)
+          .toList(growable: false);
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  void record(String sourceUrl) {
+    final clean = sourceUrl.trim();
+    if (clean.isEmpty) return;
+    final next = <String>[
+      clean,
+      ...state.where((u) => u != clean),
+    ].take(_maxRecent).toList(growable: false);
+    if (next.length == state.length &&
+        next.isNotEmpty &&
+        state.isNotEmpty &&
+        next.first == state.first) {
+      return;
+    }
+    try {
+      ref.read(databaseProvider)?.raw.execute(
+        'INSERT INTO app_kv (key, value) VALUES (?, ?) '
+        'ON CONFLICT(key) DO UPDATE SET value = excluded.value;',
+        [_key, jsonEncode(next)],
+      );
+    } catch (_) {}
+    state = next;
+  }
+}
+
 final bookFileStoragePathProvider = FutureProvider<String>(
   (ref) async => (await ref.watch(bookFileStorageProvider).directory()).path,
 );

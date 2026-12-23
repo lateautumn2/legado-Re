@@ -20,12 +20,14 @@ class SearchScreen extends StatefulWidget {
     this.onOpenBookshelfBook,
     this.onOpenResult,
     this.initialSelectedSources,
+    this.initialQuery,
   }) : assert(onSearch != null || onSearchWithGuard != null);
 
   final List<Book> bookshelfBooks;
   final List<SearchKeyword> historyKeywords;
   final List<BookSource> availableSources;
   final Set<String>? initialSelectedSources;
+  final String? initialQuery;
   final Future<List<DiscoverSearchBook>> Function(
     String keyword, {
     Set<String>? sourceUrls,
@@ -71,6 +73,15 @@ class _SearchScreenState extends State<SearchScreen> {
     final initial = widget.initialSelectedSources;
     if (initial != null && initial.isNotEmpty) {
       _selectedSources = Set<String>.unmodifiable(initial);
+    }
+    final query = widget.initialQuery?.trim() ?? '';
+    if (query.isNotEmpty) {
+      _controller.text = query;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_submit(query));
+        }
+      });
     }
   }
 
