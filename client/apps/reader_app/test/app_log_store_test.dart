@@ -81,6 +81,44 @@ void main() {
     expect(store.entries, isEmpty);
   });
 
+  test('AppLogStore drops stale async runtime load after clearRuntime and rotates error file across midnight', () async {
+    final docsDir = Directory.systemTemp.createTempSync('legado_log_race_');
+    final logsDir = Directory(p.join(docsDir.path, 'logs'))..createSync();
+    addTearDown(() {
+      if (docsDir.existsSync()) docsDir.deleteSync(recursive: true);
+    });
+
+    final seedFile = File(p.join(logsDir.path, 'runtime_log_2026-12-23.txt'));
+    seedFile.writeAsStringSync('[09:00:00] 旧启动记录\n');
+
+    var clock = DateTime(2026, 12, 23, 23, 59, 50);
+    final store = AppLogStore(now: () => clock);
+
+    // Kick off async load via configureDirectory and immediately clear before
+    // the file read completes.
+    store.configureDirectory(docsDir);
+    store.clearRuntime();
+    store.error('Day1', 'first day error');
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await store.flush();
+
+    expect(
+      store.formatRuntimeText(),
+      isNot(contains('旧启动记录')),
+    );
+
+    // Crossing midnight starts a new timestamped error log file.
+    clock = DateTime(2026, 12, 24, 0, 0, 15);
+    store.error('Day2', 'second day error');
+    await store.flush();
+
+    final files = await store.listErrorLogs();
+    expect(
+      files.map((f) => f.name).toList(),
+      <String>['20261224000015errorlog.txt', '20261223235950errorlog.txt'],
+    );
+  });
+
   testWidgets('showAppRuntimeLogSheet places icon actions next to close and clears in one tap', (tester) async {
     final store = AppLogStore(now: () => DateTime(2026, 12, 23, 21, 18, 0));
     store.event('打开书籍《夜读》');

@@ -1208,48 +1208,57 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                           .headlineMedium
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
-                    Container(
-                      height: AppMetrics.tapTarget + 2,
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    DecoratedBox(
                       decoration: BoxDecoration(
-                        color: isLiquid
-                            ? tokens.cardSurface.withValues(
-                                alpha:
-                                    ThemeData.estimateBrightnessForColor(
-                                          tokens.canvasBg,
-                                        ) ==
-                                        Brightness.dark
-                                    ? 0.42
-                                    : 0.46,
-                              )
-                            : tokens.cardSurface.withValues(alpha: 0.92),
                         borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: isLiquid
-                              ? Colors.white.withValues(
-                                  alpha:
-                                      ThemeData.estimateBrightnessForColor(
-                                            tokens.canvasBg,
-                                          ) ==
-                                          Brightness.dark
-                                      ? 0.26
-                                      : 0.68,
-                                )
-                              : tokens.hairlineBorder,
-                          width: tokens.hairlineWidth,
-                        ),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: tokens.shadowColor.withValues(
-                              alpha: isLiquid ? 0.12 : tokens.shadowColor.a,
-                            ),
-                            blurRadius: 14,
-                            spreadRadius: -4,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
+                        boxShadow: isLiquid
+                            ? null
+                            : <BoxShadow>[
+                                BoxShadow(
+                                  color: tokens.shadowColor,
+                                  blurRadius: 14,
+                                  spreadRadius: -4,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
                       ),
-                      child: Row(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: BackdropFilter(
+                          enabled: isLiquid,
+                          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                          child: Container(
+                            height: AppMetrics.tapTarget + 2,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            decoration: BoxDecoration(
+                              color: isLiquid
+                                  ? tokens.cardSurface.withValues(
+                                      alpha:
+                                          ThemeData.estimateBrightnessForColor(
+                                                tokens.canvasBg,
+                                              ) ==
+                                              Brightness.dark
+                                          ? 0.42
+                                          : 0.46,
+                                    )
+                                  : tokens.cardSurface.withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: isLiquid
+                                    ? Colors.white.withValues(
+                                        alpha:
+                                            ThemeData.estimateBrightnessForColor(
+                                                  tokens.canvasBg,
+                                                ) ==
+                                                Brightness.dark
+                                            ? 0.26
+                                            : 0.68,
+                                      )
+                                    : tokens.hairlineBorder,
+                                width: tokens.hairlineWidth,
+                              ),
+                            ),
+                            child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           AppPressInkWell(
@@ -1360,7 +1369,10 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                           ),
                         ],
                       ),
-                    ),
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

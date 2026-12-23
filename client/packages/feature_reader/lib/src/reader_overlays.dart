@@ -570,36 +570,53 @@ class ReaderRightEdgeDock extends StatelessWidget {
         ),
       ],
     );
-    return Container(
-      decoration: BoxDecoration(
-        color: isLiquid
-            ? tokens.cardSurface.withValues(alpha: isDark ? 0.44 : 0.36)
-            : tokens.cardSurface.withValues(alpha: 0.94),
-        borderRadius: dockRadius,
-        border: Border(
-          top: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
-          left: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
-          bottom: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
+    final glassBody = ClipRRect(
+      borderRadius: dockRadius,
+      child: BackdropFilter(
+        enabled: isLiquid,
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          decoration: BoxDecoration(
+            color: isLiquid
+                ? tokens.cardSurface.withValues(alpha: isDark ? 0.44 : 0.36)
+                : tokens.cardSurface.withValues(alpha: 0.94),
+            borderRadius: dockRadius,
+            border: Border(
+              top: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
+              left: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
+              bottom: BorderSide(
+                color: edgeBorder,
+                width: tokens.hairlineWidth,
+              ),
+            ),
+          ),
+          child: inner,
         ),
+      ),
+    );
+    if (isLiquid) {
+      return CustomPaint(
+        painter: _OuterOverlayShadowPainter(
+          radius: dockRadius,
+          color: tokens.shadowColor.withValues(alpha: isDark ? 0.40 : 0.14),
+          blurRadius: 18,
+          offset: const Offset(-2, 6),
+        ),
+        child: glassBody,
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: dockRadius,
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: tokens.shadowColor.withValues(
-              alpha: isLiquid ? (isDark ? 0.40 : 0.14) : tokens.shadowColor.a,
-            ),
+            color: tokens.shadowColor,
             blurRadius: 18,
             offset: const Offset(-2, 6),
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: dockRadius,
-        child: isLiquid
-            ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: inner,
-              )
-            : inner,
-      ),
+      child: glassBody,
     );
   }
 }
@@ -898,40 +915,51 @@ class ReaderSelectionActionBubble extends StatelessWidget {
         );
       }).toList(growable: false),
     );
-    final card = Container(
-      width: bubbleWidth,
-      height: bubbleHeight,
-      decoration: BoxDecoration(
-        color: bubbleFill,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: bubbleBorder,
-          width: tokens.hairlineWidth,
-        ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: tokens.shadowColor.withValues(alpha: isLiquid ? 0.16 : 0.22),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
+    const cardRadius = BorderRadius.all(Radius.circular(16));
+    final cardBody = ClipRRect(
+      borderRadius: cardRadius,
+      child: BackdropFilter(
+        enabled: isLiquid,
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          width: bubbleWidth,
+          height: bubbleHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            color: bubbleFill,
+            borderRadius: cardRadius,
+            border: Border.all(
+              color: bubbleBorder,
+              width: tokens.hairlineWidth,
+            ),
           ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: isLiquid
-            ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: bubbleRow,
-                ),
-              )
-            : Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: bubbleRow,
-              ),
+          child: bubbleRow,
+        ),
       ),
     );
+    final card = isLiquid
+        ? CustomPaint(
+            painter: _OuterOverlayShadowPainter(
+              radius: cardRadius,
+              color: tokens.shadowColor.withValues(alpha: isDark ? 0.34 : 0.14),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+            child: cardBody,
+          )
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: cardRadius,
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: tokens.shadowColor.withValues(alpha: 0.22),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: cardBody,
+          );
 
     final triangle = Transform.rotate(
       angle: math.pi / 4,
@@ -939,7 +967,9 @@ class ReaderSelectionActionBubble extends StatelessWidget {
         width: 10,
         height: 10,
         decoration: BoxDecoration(
-          color: bubbleFill,
+          color: isLiquid
+              ? tokens.cardSurface.withValues(alpha: isDark ? 0.72 : 0.78)
+              : bubbleFill,
           border: Border(
             top: flipBelow
                 ? BorderSide(color: bubbleBorder, width: tokens.hairlineWidth)
@@ -982,4 +1012,48 @@ class ReaderSelectionActionBubble extends StatelessWidget {
       ),
     );
   }
+}
+
+class _OuterOverlayShadowPainter extends CustomPainter {
+  const _OuterOverlayShadowPainter({
+    required this.radius,
+    required this.color,
+    required this.blurRadius,
+    required this.offset,
+  });
+
+  final BorderRadius radius;
+  final Color color;
+  final double blurRadius;
+  final Offset offset;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || color.a == 0) return;
+    final rect = Offset.zero & size;
+    final rrect = radius.toRRect(rect);
+    final pad = blurRadius * 2 + offset.distance + 4;
+    final outer = rect.inflate(pad);
+    final clip = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(outer)
+      ..addRRect(rrect);
+
+    canvas.save();
+    canvas.clipPath(clip);
+    canvas.drawRRect(
+      rrect.shift(offset),
+      Paint()
+        ..color = color
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blurRadius * 0.55),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OuterOverlayShadowPainter oldDelegate) =>
+      radius != oldDelegate.radius ||
+      color != oldDelegate.color ||
+      blurRadius != oldDelegate.blurRadius ||
+      offset != oldDelegate.offset;
 }

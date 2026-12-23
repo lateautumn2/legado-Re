@@ -97,7 +97,9 @@ class AppLogStore {
 
   Directory? _logsDir;
   String? _activeDateKey;
+  int _runtimeGeneration = 0;
   File? _currentErrorFile;
+  String? _currentErrorDateKey;
   bool _hooksInstalled = false;
   Future<void> _errorWriteChain = Future<void>.value();
   Future<void> _runtimeWriteChain = Future<void>.value();
@@ -136,13 +138,15 @@ class AppLogStore {
   File? _ensureErrorLogFile(DateTime timestamp) {
     final dir = _effectiveLogsDir;
     if (dir == null) return null;
+    final dateKey = _formatDateKey(timestamp);
     final existing = _currentErrorFile;
-    if (existing != null) {
+    if (existing != null && _currentErrorDateKey == dateKey) {
       return existing;
     }
     final name = '${_formatCompactTimestamp(timestamp)}errorlog.txt';
     final file = File(p.join(dir.path, name));
     _currentErrorFile = file;
+    _currentErrorDateKey = dateKey;
     return file;
   }
 
@@ -198,8 +202,9 @@ class AppLogStore {
   void _initRuntimeForToday() {
     final today = _formatDateKey(_now());
     _activeDateKey = today;
+    final generation = ++_runtimeGeneration;
     unawaited(_cleanupOldRuntimeFiles(today));
-    unawaited(_loadTodayRuntimeLog(today));
+    unawaited(_loadTodayRuntimeLog(today, generation));
   }
 
   void _rotateIfDayChanged(String today) {
@@ -212,6 +217,7 @@ class AppLogStore {
       return;
     }
     _activeDateKey = today;
+    _runtimeGeneration++;
     _runtime.clear();
     revision.value++;
     unawaited(_cleanupOldRuntimeFiles(today));
@@ -237,13 +243,13 @@ class AppLogStore {
     } catch (_) {}
   }
 
-  Future<void> _loadTodayRuntimeLog(String today) async {
+  Future<void> _loadTodayRuntimeLog(String today, int generation) async {
     final file = _runtimeFileFor(today);
     if (file == null) return;
     try {
       if (!await file.exists()) return;
       final content = await file.readAsString();
-      if (_activeDateKey != today) return;
+      if (_activeDateKey != today || _runtimeGeneration != generation) return;
       final lines = content
           .split('\n')
           .map((l) => l.trim())
@@ -390,6 +396,7 @@ class AppLogStore {
   void clearRuntime() {
     final today = _formatDateKey(_now());
     _activeDateKey = today;
+    _runtimeGeneration++;
     _runtime.clear();
     revision.value++;
     final file = _runtimeFileFor(today);
@@ -445,8 +452,12 @@ class AppLogStore {
     final dir = _effectiveLogsDir;
     if (dir == null) return false;
     final name = p.basename(filePath);
-    return _errorFilePattern.hasMatch(name) &&
-        p.equals(p.normalize(p.dirname(filePath)), p.normalize(dir.path));
+    if (!_errorFilePattern.hasMatch(name) ||
+        !p.equals(p.normalize(p.dirname(filePath)), p.normalize(dir.path))) {
+      return false;
+    }
+    final type = FileSystemEntity.typeSync(filePath, followLinks: false);
+    return type != FileSystemEntityType.link;
   }
 
   Future<String> readErrorLogFile(String filePath) async {
@@ -471,6 +482,7 @@ class AppLogStore {
         if (_currentErrorFile != null &&
             p.equals(_currentErrorFile!.path, filePath)) {
           _currentErrorFile = null;
+          _currentErrorDateKey = null;
         }
         return true;
       }

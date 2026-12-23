@@ -839,13 +839,15 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         );
         return updated;
       },
-      onCreateGroup: (name) {
+      onCreateGroup: (name) async {
+        final created =
+            await ref.read(bookGroupsProvider.notifier).createGroup(name);
         AppLogStore.instance.event('新建分组「$name」');
-        return ref.read(bookGroupsProvider.notifier).createGroup(name);
+        return created;
       },
-      onDeleteGroup: (id) {
+      onDeleteGroup: (id) async {
+        await ref.read(bookGroupsProvider.notifier).removeGroup(id);
         AppLogStore.instance.event('删除分组');
-        return ref.read(bookGroupsProvider.notifier).removeGroup(id);
       },
       onChangeBookGroup: (book, groupId) =>
           ref.read(booksProvider.notifier).updateBookGroup(book.id, groupId),
@@ -910,8 +912,11 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         return count;
       },
       onDeleteBook: (book) {
-        AppLogStore.instance.event('移出书架《${book.title}》');
-        unawaited(ref.read(booksProvider.notifier).removeBook(book.id));
+        unawaited(
+          ref.read(booksProvider.notifier).removeBook(book.id).then((_) {
+            AppLogStore.instance.event('移出书架《${book.title}》');
+          }),
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
@@ -1446,9 +1451,9 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
         ref.read(booksProvider.notifier).addImportedBook(targetBook);
         AppLogStore.instance.event('加入书架《${targetBook.title}》');
       },
-      onRemoveFromBookshelf: (targetBook) {
+      onRemoveFromBookshelf: (targetBook) async {
+        await ref.read(booksProvider.notifier).removeBook(targetBook.id);
         AppLogStore.instance.event('移出书架《${targetBook.title}》');
-        return ref.read(booksProvider.notifier).removeBook(targetBook.id);
       },
       onUpdateBook: (updated) async {
         final isOnShelf = ref.read(booksProvider).any((b) => b.id == updated.id);
@@ -2151,9 +2156,13 @@ class _CoverManageRoute extends ConsumerWidget {
           sizeBytes: added.sizeBytes,
         );
       },
-      onDeleteCover: (path) {
-        AppLogStore.instance.event('删除自定义封面');
-        return ref.read(customCoversProvider.notifier).delete(path);
+      onDeleteCover: (path) async {
+        final deleted =
+            await ref.read(customCoversProvider.notifier).delete(path);
+        if (deleted) {
+          AppLogStore.instance.event('删除自定义封面');
+        }
+        return deleted;
       },
     );
   }
@@ -3403,8 +3412,8 @@ class _SourcesRoute extends ConsumerWidget {
         return count;
       },
       onDeleteSource: (url) {
+        ref.read(sourcesProvider.notifier).removeSource(url);
         AppLogStore.instance.event('删除书源');
-        return ref.read(sourcesProvider.notifier).removeSource(url);
       },
       onCreateSource: () => unawaited(context.push('/sources/edit')),
       onEditSource: (source) =>

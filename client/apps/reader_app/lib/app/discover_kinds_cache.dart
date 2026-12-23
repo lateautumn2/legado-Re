@@ -100,7 +100,7 @@ class DiscoverKindsCache {
       if (db == null) {
         var bytes = 0;
         for (final kinds in _last.values) {
-          bytes += _encodeKinds(kinds).length;
+          bytes += utf8.encode(_encodeKinds(kinds)).length;
         }
         return (count: _last.length, bytes: bytes);
       }

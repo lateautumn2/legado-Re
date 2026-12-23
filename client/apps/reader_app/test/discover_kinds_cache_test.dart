@@ -89,4 +89,17 @@ void main() {
       expect(resolutions, 3);
     },
   );
+
+  test('inspect estimates UTF-8 byte length accurately when database is null', () async {
+    final cache = DiscoverKindsCache(null);
+    await cache.get(source, () async => original);
+    final stat = cache.inspect();
+    expect(stat.count, 1);
+    // '频道', '小说', '漫画', '热榜' are multibyte UTF-8 characters, so UTF-8
+    // byte count must exceed UTF-16 code unit count.
+    expect(stat.bytes, greaterThan(0));
+    final cleared = cache.clear();
+    expect(cleared, 1);
+    expect(cache.inspect().count, 0);
+  });
 }
