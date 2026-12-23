@@ -718,41 +718,75 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final s = widget.settings;
+    final webDavConfigured = s.webDavUrl.trim().isNotEmpty;
 
     return Scaffold(
       backgroundColor: tokens.canvasBg,
       appBar: AppBar(title: const Text('备份与恢复')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: <Widget>[
           FloatingCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const MinimalSectionHeader(
-                  title: 'WebDAV 云端同步',
-                  subtitle: '支持坚果云、Nextcloud 等标准 WebDAV Basic Auth 服务',
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Expanded(
+                      child: MinimalSectionHeader(
+                        title: 'WebDAV 云端同步',
+                        subtitle: '支持坚果云、Nextcloud 等标准 WebDAV Basic Auth 服务',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    MinimalPill(
+                      label: webDavConfigured ? '已配置' : '未配置',
+                      selected: webDavConfigured,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Text('服务器目录地址', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 14),
+                Text(
+                  '服务器目录地址',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.inkSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
                 const SizedBox(height: 6),
                 _ConfigTextField(
                   controller: _webDavController,
                   hint: 'https://dav.jianguoyun.com/dav/legado/',
+                  keyboardType: TextInputType.url,
                   onChanged: (_) => _scheduleWebDavSave(),
                 ),
                 const SizedBox(height: 10),
-                Text('账号', style: Theme.of(context).textTheme.titleSmall),
+                Text(
+                  '账号',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.inkSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
                 const SizedBox(height: 6),
                 _ConfigTextField(
                   controller: _accountController,
                   hint: 'WebDAV 用户名/邮箱',
+                  keyboardType: TextInputType.emailAddress,
                   onChanged: (_) => _scheduleWebDavSave(),
                 ),
                 const SizedBox(height: 10),
                 Text(
                   '密码 / 应用密码',
-                  style: Theme.of(context).textTheme.titleSmall,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.inkSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
                 ),
                 const SizedBox(height: 6),
                 _ConfigTextField(
@@ -760,11 +794,14 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                   hint: '输入 WebDAV 密码或应用专用密码',
                   obscureText: _obscurePassword,
                   suffix: IconButton(
+                    tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+                    visualDensity: VisualDensity.compact,
                     icon: Icon(
                       _obscurePassword
                           ? Icons.visibility_outlined
                           : Icons.visibility_off_outlined,
                       size: 18,
+                      color: tokens.inkMuted,
                     ),
                     onPressed: () =>
                         setState(() => _obscurePassword = !_obscurePassword),
@@ -778,6 +815,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                   children: <Widget>[
                     MinimalPill(
                       label: '测试连接',
+                      icon: Icons.wifi_tethering_rounded,
                       onTap: _busy || widget.onTestWebDav == null
                           ? null
                           : () => unawaited(
@@ -791,16 +829,22 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                     ),
                     MinimalPill(
                       label: '上传到 WebDAV',
+                      icon: Icons.cloud_upload_outlined,
                       selected: true,
                       onTap: _busy || widget.onPushWebDav == null
                           ? null
-                          : () => unawaited(_runAction(widget.onPushWebDav!, webDav: true)),
+                          : () => unawaited(
+                                _runAction(widget.onPushWebDav!, webDav: true),
+                              ),
                     ),
                     MinimalPill(
                       label: '从 WebDAV 恢复',
+                      icon: Icons.cloud_download_outlined,
                       onTap: _busy || widget.onPullWebDav == null
                           ? null
-                          : () => unawaited(_runAction(widget.onPullWebDav!, webDav: true)),
+                          : () => unawaited(
+                                _runAction(widget.onPullWebDav!, webDav: true),
+                              ),
                     ),
                   ],
                 ),
@@ -808,113 +852,159 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                   const SizedBox(height: 12),
                   const LinearProgressIndicator(minHeight: 2),
                 ],
-                const SizedBox(height: 16),
-                const HairlineDivider(),
-                const SizedBox(height: 12),
-                const MinimalSectionHeader(title: '同步时机'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          const MinimalSectionHeader(title: '同步时机'),
+          const SizedBox(height: 8),
+          FloatingCard(
+            elevated: false,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Column(
+              children: <Widget>[
                 MinimalSettingRow(
+                  icon: Icons.login_rounded,
                   title: '打开应用时同步',
                   subtitle: '启动后拉取已勾选的内容',
                   trailing: Switch.adaptive(
                     value: s.webDavSync.syncOnOpen,
                     onChanged: (value) => widget.onUpdateSettings(
-                      s.copyWith(webDavSync: s.webDavSync.copyWith(syncOnOpen: value)),
+                      s.copyWith(
+                        webDavSync: s.webDavSync.copyWith(syncOnOpen: value),
+                      ),
                     ),
                   ),
                 ),
+                const HairlineDivider(),
                 MinimalSettingRow(
+                  icon: Icons.logout_rounded,
                   title: '退出应用前同步',
                   subtitle: '关闭时上传；移动端也会在进入后台时尝试上传',
                   trailing: Switch.adaptive(
                     value: s.webDavSync.syncOnClose,
                     onChanged: (value) => widget.onUpdateSettings(
-                      s.copyWith(webDavSync: s.webDavSync.copyWith(syncOnClose: value)),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const MinimalSectionHeader(title: '同步内容'),
-                MinimalSettingRow(
-                  title: '同步在线书籍',
-                  subtitle: '书架与阅读进度，不上传在线章节缓存',
-                  trailing: Switch.adaptive(
-                    value: s.webDavSync.onlineBooks,
-                    onChanged: (value) => widget.onUpdateSettings(
-                      s.copyWith(webDavSync: s.webDavSync.copyWith(onlineBooks: value)),
-                    ),
-                  ),
-                ),
-                MinimalSettingRow(
-                  title: '同步本地书籍',
-                  subtitle: '上传已导入的正文，不含原始文件和 EPUB 图片',
-                  trailing: Switch.adaptive(
-                    value: s.webDavSync.localBooks,
-                    onChanged: (value) => widget.onUpdateSettings(
-                      s.copyWith(webDavSync: s.webDavSync.copyWith(localBooks: value)),
-                    ),
-                  ),
-                ),
-                MinimalSettingRow(
-                  title: '同步书源',
-                  subtitle: '仅同步书源规则，不同步运行变量',
-                  trailing: Switch.adaptive(
-                    value: s.webDavSync.bookSources,
-                    onChanged: (value) => widget.onUpdateSettings(
-                      s.copyWith(webDavSync: s.webDavSync.copyWith(bookSources: value)),
-                    ),
-                  ),
-                ),
-                MinimalSettingRow(
-                  title: '同步书签与笔记',
-                  subtitle: '恢复时需要对应的书已在书架中',
-                  trailing: Switch.adaptive(
-                    value: s.webDavSync.annotations,
-                    onChanged: (value) => widget.onUpdateSettings(
-                      s.copyWith(webDavSync: s.webDavSync.copyWith(annotations: value)),
-                    ),
-                  ),
-                ),
-                MinimalSettingRow(
-                  title: '同步阅读记录',
-                  subtitle: '书籍阅读时长和每日统计',
-                  trailing: Switch.adaptive(
-                    value: s.webDavSync.readRecords,
-                    onChanged: (value) => widget.onUpdateSettings(
-                      s.copyWith(webDavSync: s.webDavSync.copyWith(readRecords: value)),
+                      s.copyWith(
+                        webDavSync: s.webDavSync.copyWith(syncOnClose: value),
+                      ),
                     ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          const MinimalSectionHeader(title: '同步内容'),
+          const SizedBox(height: 8),
+          FloatingCard(
+            elevated: false,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Column(
+              children: <Widget>[
+                MinimalSettingRow(
+                  icon: Icons.cloud_outlined,
+                  title: '同步在线书籍',
+                  subtitle: '书架与阅读进度，不上传在线章节缓存',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.onlineBooks,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(
+                        webDavSync: s.webDavSync.copyWith(onlineBooks: value),
+                      ),
+                    ),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.book_outlined,
+                  title: '同步本地书籍',
+                  subtitle: '上传已导入的正文，不含原始文件和 EPUB 图片',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.localBooks,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(
+                        webDavSync: s.webDavSync.copyWith(localBooks: value),
+                      ),
+                    ),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.extension_outlined,
+                  title: '同步书源',
+                  subtitle: '仅同步书源规则，不同步运行变量',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.bookSources,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(
+                        webDavSync: s.webDavSync.copyWith(bookSources: value),
+                      ),
+                    ),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.bookmarks_outlined,
+                  title: '同步书签与笔记',
+                  subtitle: '恢复时需要对应的书已在书架中',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.annotations,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(
+                        webDavSync: s.webDavSync.copyWith(annotations: value),
+                      ),
+                    ),
+                  ),
+                ),
+                const HairlineDivider(),
+                MinimalSettingRow(
+                  icon: Icons.bar_chart_outlined,
+                  title: '同步阅读记录',
+                  subtitle: '书籍阅读时长和每日统计',
+                  trailing: Switch.adaptive(
+                    value: s.webDavSync.readRecords,
+                    onChanged: (value) => widget.onUpdateSettings(
+                      s.copyWith(
+                        webDavSync: s.webDavSync.copyWith(readRecords: value),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          const MinimalSectionHeader(
+            title: '本地 JSON 备份与恢复',
+            subtitle: '导出完整书架、分组、书源、书签、替换规则、阅读记录与设置',
+          ),
+          const SizedBox(height: 8),
           FloatingCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const MinimalSectionHeader(
-                  title: '本地 JSON 备份与恢复',
-                  subtitle: '导出完整书架、分组、书源、书签、替换规则、阅读记录与设置',
-                ),
-                const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: <Widget>[
                     MinimalPill(
                       label: '导出备份 JSON',
+                      icon: Icons.upload_file_outlined,
                       selected: true,
                       onTap: _busy || widget.onExportLocalJson == null
                           ? null
-                          : () =>
-                              unawaited(_runAction(widget.onExportLocalJson!)),
+                          : () => unawaited(
+                                _runAction(widget.onExportLocalJson!),
+                              ),
                     ),
                     MinimalPill(
                       label: '导入备份 JSON',
+                      icon: Icons.download_outlined,
                       onTap: _busy || widget.onImportLocalJson == null
                           ? null
-                          : () =>
-                              unawaited(_runAction(widget.onImportLocalJson!)),
+                          : () => unawaited(
+                                _runAction(widget.onImportLocalJson!),
+                              ),
                     ),
                   ],
                 ),
@@ -924,11 +1014,22 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                 ],
                 if (_statusMessage != null) ...<Widget>[
                   const SizedBox(height: 12),
-                  Text(
-                    _statusMessage!,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: tokens.accent,
-                        ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.accentSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _statusMessage!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: tokens.accent,
+                          ),
+                    ),
                   ),
                 ],
               ],
@@ -946,6 +1047,7 @@ class _ConfigTextField extends StatelessWidget {
     required this.hint,
     required this.onChanged,
     this.obscureText = false,
+    this.keyboardType,
     this.suffix,
   });
 
@@ -953,6 +1055,7 @@ class _ConfigTextField extends StatelessWidget {
   final String hint;
   final ValueChanged<String> onChanged;
   final bool obscureText;
+  final TextInputType? keyboardType;
   final Widget? suffix;
 
   @override
@@ -974,11 +1077,17 @@ class _ConfigTextField extends StatelessWidget {
             child: TextField(
               controller: controller,
               obscureText: obscureText,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: keyboardType,
               onChanged: onChanged,
               decoration: InputDecoration(
                 hintText: hint,
                 hintStyle: TextStyle(color: tokens.inkMuted, fontSize: 12.5),
                 border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
                 isDense: true,
               ),
               style: TextStyle(color: tokens.inkPrimary, fontSize: 13),

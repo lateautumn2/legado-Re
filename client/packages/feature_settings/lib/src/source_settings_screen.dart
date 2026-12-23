@@ -248,7 +248,6 @@ class SourceSettingsScreen extends StatelessWidget {
                   8,
                   '个',
                   (value) => update(config.copyWith(downloadConcurrency: value)),
-                  subtitle: '离线下载 TXT / EPUB 时的并发章节数',
                 ),
                 const HairlineDivider(),
                 number(
