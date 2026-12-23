@@ -134,12 +134,14 @@ class AboutScreen extends StatefulWidget {
     super.key,
     required this.onOpenAgreement,
     required this.onOpenPrivacy,
+    this.onOpenErrorLog,
     this.onCheckUpdate,
     this.onOpenReleasePage,
   });
 
   final VoidCallback onOpenAgreement;
   final VoidCallback onOpenPrivacy;
+  final VoidCallback? onOpenErrorLog;
   final Future<AppReleaseInfo?> Function(String currentVersion)? onCheckUpdate;
   final ValueChanged<String>? onOpenReleasePage;
 
@@ -498,6 +500,14 @@ class _AboutScreenState extends State<AboutScreen> {
                   title: '隐私声明',
                   onTap: widget.onOpenPrivacy,
                 ),
+                if (widget.onOpenErrorLog != null) ...[
+                  const HairlineDivider(),
+                  MinimalSettingRow(
+                    icon: Icons.bug_report_outlined,
+                    title: '错误日志',
+                    onTap: widget.onOpenErrorLog,
+                  ),
+                ],
               ],
             ),
           ),

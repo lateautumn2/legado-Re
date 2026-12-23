@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:reader_app/app/app_log_store.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_file_storage.dart';
 import 'package:reader_app/app/local_book_importer.dart';
@@ -559,8 +560,15 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
   AppSettings build() => ref.watch(initialSettingsProvider);
 
   void updateSettings(AppSettings next) {
+    final prev = state;
     state = next;
     unawaited(ref.read(settingsRepositoryProvider).save(next));
+    if (prev.themePreset != next.themePreset) {
+      AppLogStore.instance.event('切换主题：${next.themePreset.name}');
+    }
+    if (prev.appStyle != next.appStyle) {
+      AppLogStore.instance.event('切换界面风格：${next.appStyle.name}');
+    }
   }
 
   void applyRestoredSettings(AppSettings restored) {
@@ -577,6 +585,7 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
 
   void setBookshelfLayout(BookshelfLayout layout) {
     if (state.bookshelfLayout == layout) return;
+    AppLogStore.instance.event('切换书架布局：${layout.name}');
     updateSettings(state.copyWith(bookshelfLayout: layout));
   }
 

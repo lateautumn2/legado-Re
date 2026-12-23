@@ -8,6 +8,7 @@ Future<T?> showFloatingSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   String? title,
+  List<Widget>? titleActions,
   EdgeInsetsGeometry? contentPadding,
 }) {
   final resolvedTitle = title?.trim();
@@ -84,7 +85,9 @@ Future<T?> showFloatingSheet<T>({
                                     ),
                                   ),
                                 ),
+                                if (titleActions != null) ...titleActions,
                                 IconButton(
+                                  tooltip: '关闭',
                                   onPressed: () =>
                                       Navigator.of(sheetContext).pop(),
                                   icon: Icon(

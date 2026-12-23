@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:core_network/core_network.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:reader_app/app/app_log_store.dart';
 import 'package:reader_app/app/webview/interactive_webview_screen.dart';
 import 'package:reader_app/app/webview/webview_cookie_sync.dart';
 import 'package:rule_engine/rule_engine.dart' show QysgBridgeHelpers;
@@ -780,6 +781,8 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         // interactive screen so only one WKWebView owns the session.
         await _disposeOverlaySession();
         final normalized = DioHttpClient.normalizeUrlScheme(url);
+        final origin = CloudflareDiagnostics.sanitizeOrigin(normalized);
+        AppLogStore.instance.event('打开网页：$title${origin.isEmpty ? '' : ' ($origin)'}');
         final parsed = Uri.tryParse(normalized);
         final storedUa = (parsed != null && parsed.host.isNotEmpty)
             ? userAgentStore?.getForUri(parsed)
@@ -805,6 +808,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         );
         final resolvedResult = res ?? const InteractiveBrowserResult();
         if (resolvedResult.completed) {
+          AppLogStore.instance.event('完成网页验证：$title');
           _mirrorCache.record(normalized, resolvedResult.finalUrl);
           _challengeCooldown.clearForUrls(<String>[
             normalized,

@@ -47,6 +47,7 @@ class BookshelfScreen extends StatefulWidget {
     this.onDownloadWholeBook,
     this.onDeleteBook,
     this.onOpenSources,
+    this.onOpenLogs,
   });
 
   final List<Book> books;
@@ -85,6 +86,7 @@ class BookshelfScreen extends StatefulWidget {
   final ValueChanged<Book>? onDownloadWholeBook;
   final ValueChanged<Book>? onDeleteBook;
   final VoidCallback? onOpenSources;
+  final VoidCallback? onOpenLogs;
 
   @override
   State<BookshelfScreen> createState() => _BookshelfScreenState();
@@ -490,6 +492,12 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
           label: _batchMode ? '退出批量管理' : '批量管理',
           icon: Icons.checklist_rounded,
         ),
+      if (widget.onOpenLogs != null)
+        const FloatingMenuItem<String>(
+          value: 'logs',
+          label: '查看日志',
+          icon: Icons.article_outlined,
+        ),
     ];
 
     final chosen = await showFloatingMenu<String>(
@@ -514,6 +522,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
           _batchMode = !_batchMode;
           if (!_batchMode) _selectedBookIds.clear();
         });
+      case 'logs':
+        widget.onOpenLogs?.call();
     }
   }
 

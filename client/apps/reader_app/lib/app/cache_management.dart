@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:reader_app/app/app_log_store.dart';
 import 'package:reader_app/app/book_cover_cache.dart';
 import 'package:reader_app/app/discover_kinds_cache.dart';
 
@@ -114,6 +115,7 @@ class AppCacheManagement {
       measure: () async => formatSize(await _measureImageCacheBytes()),
       clear: () async {
         await bookCovers?.clear();
+        AppLogStore.instance.event('清除图片磁盘缓存');
         return '已清理图片磁盘缓存';
       },
     ),
@@ -123,8 +125,11 @@ class AppCacheManagement {
       icon: Icons.menu_book_outlined,
       group: CacheGroup.safe,
       measure: () async => '${await chapters.countCachedOnlineChapters()} 章',
-      clear: () async =>
-          '已清理 ${await chapters.clearCachedOnlineChapters()} 章在线正文',
+      clear: () async {
+        final count = await chapters.clearCachedOnlineChapters();
+        AppLogStore.instance.event('清除在线章节缓存（$count 章）');
+        return '已清理 $count 章在线正文';
+      },
     ),
     if (discoverKinds != null)
       CacheCategory(
@@ -137,7 +142,11 @@ class AppCacheManagement {
           final stat = discoverKinds!.inspect();
           return '${stat.count} 个书源 · ${formatSize(stat.bytes)}';
         },
-        clear: () async => '已清理 ${discoverKinds!.clear()} 个书源分类缓存',
+        clear: () async {
+          final count = discoverKinds!.clear();
+          AppLogStore.instance.event('清除发现页分类缓存（$count 个书源）');
+          return '已清理 $count 个书源分类缓存';
+        },
       ),
     CacheCategory(
       title: '数据备份',
@@ -148,7 +157,11 @@ class AppCacheManagement {
         final stat = await inspectBackups();
         return '${stat.count} 份 · ${formatSize(stat.bytes)}';
       },
-      clear: () async => '已删除 ${(await clearBackups()).count} 份本地备份',
+      clear: () async {
+        final count = (await clearBackups()).count;
+        AppLogStore.instance.event('删除本地备份（$count 份）');
+        return '已删除 $count 份本地备份';
+      },
       confirmClear: '只删除本应用备份目录内的导出文件，删除后不可恢复。当前数据和云端备份不会受影响。',
     ),
     const CacheCategory(
@@ -167,6 +180,7 @@ class AppCacheManagement {
       clear: _webViewClearSupported
           ? () async {
               await _clearWebResources();
+              AppLogStore.instance.event('清除 WebView 网页资源缓存');
               return '已清理 WebView 资源缓存';
             }
           : null,
@@ -184,7 +198,11 @@ class AppCacheManagement {
           ? () async => formatSize((await inspectPickerCache()).bytes)
           : null,
       clear: _android
-          ? () async => '已清理 ${(await clearPickerCache()).count} 个临时文件'
+          ? () async {
+              final count = (await clearPickerCache()).count;
+              AppLogStore.instance.event('清除临时文件缓存（$count 个）');
+              return '已清理 $count 个临时文件';
+            }
           : null,
     ),
   ];

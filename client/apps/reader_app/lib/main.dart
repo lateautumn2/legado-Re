@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:reader_app/app/app_log_store.dart';
 import 'package:reader_app/app/legado_app.dart';
 import 'package:reader_app/app/providers.dart';
 import 'package:reader_app/app/windows_startup.dart';
@@ -23,6 +24,7 @@ Future<void> main() async {
 
 Future<Widget> _prepareApplication() async {
   final docsDir = await getApplicationDocumentsDirectory();
+  AppLogStore.instance.installErrorHooks(docsDir: docsDir);
   final dbPath = p.join(docsDir.path, 'legado_v4.db');
   final database = LegadoDatabase.openFile(dbPath);
 

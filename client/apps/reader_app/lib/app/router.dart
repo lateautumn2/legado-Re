@@ -24,6 +24,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/ai_conversation_store.dart';
 import 'package:reader_app/app/ai_tools_factory.dart';
+import 'package:reader_app/app/app_log_screens.dart';
+import 'package:reader_app/app/app_log_store.dart';
 import 'package:reader_app/app/book_cover_cache.dart';
 import 'package:reader_app/app/book_directory_migration.dart';
 import 'package:reader_app/app/book_download.dart';
@@ -311,6 +313,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => AboutScreen(
           onOpenAgreement: () => unawaited(context.push('/about/agreement')),
           onOpenPrivacy: () => unawaited(context.push('/about/privacy')),
+          onOpenErrorLog: () => unawaited(context.push('/about/error-log')),
           onCheckUpdate: (_) async {
             final res = await ref.read(httpClientProvider).send(
               const NetworkRequest(
@@ -353,6 +356,10 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           _appRoute(
             path: 'privacy',
             builder: (context, state) => const PrivacyStatementScreen(),
+          ),
+          _appRoute(
+            path: 'error-log',
+            builder: (context, state) => const ErrorLogScreen(),
           ),
         ],
       ),
@@ -460,17 +467,19 @@ void _openBookReaderRoute(
           transientChapters: transientChapters,
         )
       : origin;
-  switch (book.mediaType) {
-    case BookMediaType.text:
-    case BookMediaType.epub:
-      unawaited(context.push('/reader/${book.id}', extra: extra));
-    case BookMediaType.audio:
-      unawaited(context.push('/audio/${book.id}', extra: extra));
-    case BookMediaType.manga:
-      unawaited(context.push('/manga/${book.id}', extra: extra));
-    case BookMediaType.video:
-      unawaited(context.push('/video/${book.id}', extra: extra));
-  }
+  AppLogStore.instance.event('打开书籍《${book.title}》');
+  final Future<Object?> routeFuture = switch (book.mediaType) {
+    BookMediaType.text ||
+    BookMediaType.epub => context.push('/reader/${book.id}', extra: extra),
+    BookMediaType.audio => context.push('/audio/${book.id}', extra: extra),
+    BookMediaType.manga => context.push('/manga/${book.id}', extra: extra),
+    BookMediaType.video => context.push('/video/${book.id}', extra: extra),
+  };
+  unawaited(
+    routeFuture.whenComplete(
+      () => AppLogStore.instance.event('关闭书籍《${book.title}》'),
+    ),
+  );
 }
 
 class _AdaptiveNavHost extends ConsumerStatefulWidget {
@@ -649,6 +658,7 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           !context.mounted) {
         return;
       }
+      AppLogStore.instance.event('开始整本下载《${book.title}》');
       final online = ref.read(onlineBookServiceProvider);
       final service = ref.read(bookDownloadServiceProvider);
       final storage = ref.read(bookFileStorageProvider);
@@ -695,6 +705,7 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       }
       for (final book in result.imported) {
         ref.read(booksProvider.notifier).addImportedBook(book);
+        AppLogStore.instance.event('导入本地书籍《${book.title}》');
       }
       final message = result.imported.length == 1 && result.errors.isEmpty
           ? '已导入《${result.imported.first.title}》 (${result.imported.first.totalChapters} 章)'
@@ -770,6 +781,7 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           extra: BookInfoRouteArgs(initialBook: book),
         ),
       ),
+      onOpenLogs: () => unawaited(showAppRuntimeLogSheet(context)),
       onToggleLayout: () =>
           ref.read(appSettingsProvider.notifier).toggleBookshelfLayout(),
       onSelectLayout: (layout) =>
@@ -782,11 +794,13 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           .updateSettings(settings.copyWith(bookshelfGridColumns: cols)),
       onImportLocalBook: () => unawaited(_handleImport(context)),
       onRefreshAllToc: (orderedBooks, onActiveBook) async {
+        AppLogStore.instance.event('开始批量刷新目录（${orderedBooks.length} 本）');
         final updated = await onlineService.refreshAllOnlineBooksToc(
           orderedBooks,
           onActiveBook: onActiveBook,
         );
         await ref.read(booksProvider.notifier).refresh();
+        AppLogStore.instance.event('批量刷新目录完成（成功 ${updated.succeeded} 本）');
         return updated;
       },
       onRefreshBookCover: (book) =>
@@ -796,6 +810,7 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         final added =
             await ref.read(customCoversProvider.notifier).uploadFromPicker();
         if (added == null) return null;
+        AppLogStore.instance.event('上传自定义封面：${added.fileName}');
         return BookCoverAsset(
           path: added.path,
           fileName: added.fileName,
@@ -808,18 +823,30 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
             ? latest.copyWith(clearCustomCover: true)
             : latest.copyWith(customCoverUrl: customCoverPath);
         await ref.read(booksProvider.notifier).updateBook(updated);
+        AppLogStore.instance.event(
+          customCoverPath == null
+              ? '清除自定义封面《${latest.title}》'
+              : '设置自定义封面《${latest.title}》',
+        );
       },
       onRefreshBookToc: (book) async {
         final updated = await onlineService.refreshAllOnlineBooksToc([book]);
         if (updated.succeeded > 0) {
           await ref.read(booksProvider.notifier).refresh();
         }
+        AppLogStore.instance.event(
+          '刷新目录《${book.title}》（${updated.succeeded > 0 ? '成功' : '未更新'}）',
+        );
         return updated;
       },
-      onCreateGroup: (name) =>
-          ref.read(bookGroupsProvider.notifier).createGroup(name),
-      onDeleteGroup: (id) =>
-          ref.read(bookGroupsProvider.notifier).removeGroup(id),
+      onCreateGroup: (name) {
+        AppLogStore.instance.event('新建分组「$name」');
+        return ref.read(bookGroupsProvider.notifier).createGroup(name);
+      },
+      onDeleteGroup: (id) {
+        AppLogStore.instance.event('删除分组');
+        return ref.read(bookGroupsProvider.notifier).removeGroup(id);
+      },
       onChangeBookGroup: (book, groupId) =>
           ref.read(booksProvider.notifier).updateBookGroup(book.id, groupId),
       onUpdateBook: (updated) =>
@@ -875,9 +902,15 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       },
       onDownloadWholeBook: (book) =>
           unawaited(_handleWholeBookDownload(context, book)),
-      onClearBookCache: (book) =>
-          ref.read(chapterRepositoryProvider).clearCachedChaptersForBook(book.id),
+      onClearBookCache: (book) async {
+        final count = await ref
+            .read(chapterRepositoryProvider)
+            .clearCachedChaptersForBook(book.id);
+        AppLogStore.instance.event('清除书籍缓存《${book.title}》（$count 章）');
+        return count;
+      },
       onDeleteBook: (book) {
+        AppLogStore.instance.event('移出书架《${book.title}》');
         unawaited(ref.read(booksProvider.notifier).removeBook(book.id));
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1219,6 +1252,11 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
     final chapterRepo = ref.read(chapterRepositoryProvider);
 
     var book = widget.args.initialBook;
+    if (book != null) {
+      AppLogStore.instance.event('查看书籍《${book.title}》');
+    } else if (widget.args.searchItem != null) {
+      AppLogStore.instance.event('查看书籍《${widget.args.searchItem!.title}》');
+    }
     if (book == null && widget.args.searchItem != null) {
       final item = widget.args.searchItem!;
       for (final existing in shelfBooks) {
@@ -1356,6 +1394,9 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
           candidate,
           saveOnShelf: saveOnShelf,
         );
+        AppLogStore.instance.event(
+          '换源《${currentBook.title}》 -> ${candidate.sourceName}',
+        );
         if (context.mounted && saveOnShelf) {
           ref.read(booksProvider.notifier).addImportedBook(switched.book);
         }
@@ -1403,9 +1444,12 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       onAddToBookshelf: (targetBook, chapters) async {
         await onlineService.addOrUpdateBookOnShelf(targetBook, chapters);
         ref.read(booksProvider.notifier).addImportedBook(targetBook);
+        AppLogStore.instance.event('加入书架《${targetBook.title}》');
       },
-      onRemoveFromBookshelf: (targetBook) =>
-          ref.read(booksProvider.notifier).removeBook(targetBook.id),
+      onRemoveFromBookshelf: (targetBook) {
+        AppLogStore.instance.event('移出书架《${targetBook.title}》');
+        return ref.read(booksProvider.notifier).removeBook(targetBook.id);
+      },
       onUpdateBook: (updated) async {
         final isOnShelf = ref.read(booksProvider).any((b) => b.id == updated.id);
         if (!isOnShelf) {
@@ -1865,6 +1909,7 @@ class _BackupConfigRoute extends ConsumerWidget {
     final ts = DateTime.now().millisecondsSinceEpoch;
     final outFile = File(p.join(backupsDir.path, 'legado_backup_$ts.json'));
     await outFile.writeAsString(json, flush: true);
+    AppLogStore.instance.event('导出本地备份 JSON');
     return '已导出备份至: ${outFile.path}';
   }
 
@@ -1888,6 +1933,9 @@ class _BackupConfigRoute extends ConsumerWidget {
     final summary = await ref
         .read(webDavSyncRepositoryProvider)
         .importLocalBackupJson(raw);
+    AppLogStore.instance.event(
+      '导入本地备份（${summary.bookCount} 本书 / ${summary.sourceCount} 条书源）',
+    );
     return '已从本地导入 (${summary.bookCount} 本书 / ${summary.sourceCount} 条书源)';
   }
 
@@ -1899,10 +1947,17 @@ class _BackupConfigRoute extends ConsumerWidget {
       settings: settings,
       onUpdateSettings: (next) =>
           ref.read(appSettingsProvider.notifier).updateSettings(next),
-      onTestWebDav: syncRepo.testConnection,
+      onTestWebDav: () async {
+        final ok = await syncRepo.testConnection();
+        AppLogStore.instance.event('WebDAV 测试连接（${ok ? '成功' : '失败'}）');
+        return ok;
+      },
       onPushWebDav: () async {
         final summary = await syncRepo.pushToRemote();
         if (summary == null) return '请先选择要同步的内容';
+        AppLogStore.instance.event(
+          'WebDAV 上传成功（${summary.bookCount} 本书 / ${summary.sourceCount} 条书源）',
+        );
         return 'WebDAV 上传成功 (${summary.bookCount} 本书 / ${summary.sourceCount} 条书源)';
       },
       onPullWebDav: () async {
@@ -1913,6 +1968,9 @@ class _BackupConfigRoute extends ConsumerWidget {
           }
           return '该目录没有阅读 Re 的备份（legado_flutter_backup.json），请核对目录';
         }
+        AppLogStore.instance.event(
+          'WebDAV 恢复成功（${summary.bookCount} 本书 / ${summary.sourceCount} 条书源）',
+        );
         return 'WebDAV 恢复成功 (${summary.bookCount} 本书 / ${summary.sourceCount} 条书源)';
       },
       onExportLocalJson: () => _exportLocalJson(ref),
@@ -2079,6 +2137,7 @@ class _CoverManageRoute extends ConsumerWidget {
         final added =
             await ref.read(customCoversProvider.notifier).uploadFromPicker();
         if (added == null) return null;
+        AppLogStore.instance.event('上传自定义封面：${added.fileName}');
         final latest = ref.read(appSettingsProvider);
         if (latest.unifiedCoverPath == null ||
             latest.unifiedCoverPath!.trim().isEmpty) {
@@ -2092,8 +2151,10 @@ class _CoverManageRoute extends ConsumerWidget {
           sizeBytes: added.sizeBytes,
         );
       },
-      onDeleteCover: (path) =>
-          ref.read(customCoversProvider.notifier).delete(path),
+      onDeleteCover: (path) {
+        AppLogStore.instance.event('删除自定义封面');
+        return ref.read(customCoversProvider.notifier).delete(path);
+      },
     );
   }
 }
@@ -2271,6 +2332,9 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
         currentBook,
         candidate,
         saveOnShelf: saveOnShelf,
+      );
+      AppLogStore.instance.event(
+        '换源《${currentBook.title}》 -> ${candidate.sourceName}',
       );
       if (!mounted) return;
       if (saveOnShelf) {
@@ -3322,11 +3386,26 @@ class _SourcesRoute extends ConsumerWidget {
       onToggleSource: (url, enabled) => ref
           .read(sourcesProvider.notifier)
           .toggleEnabled(url, enabled: enabled),
-      onImportJsonText: (rawJson) =>
-          ref.read(sourcesProvider.notifier).importFromJson(rawJson),
-      onImportJsonFile: () => _pickAndImportSourceFile(ref),
-      onDeleteSource: (url) =>
-          ref.read(sourcesProvider.notifier).removeSource(url),
+      onImportJsonText: (rawJson) async {
+        final count = await ref
+            .read(sourcesProvider.notifier)
+            .importFromJson(rawJson);
+        if (count > 0) {
+          AppLogStore.instance.event('导入书源（$count 条）');
+        }
+        return count;
+      },
+      onImportJsonFile: () async {
+        final count = await _pickAndImportSourceFile(ref);
+        if (count > 0) {
+          AppLogStore.instance.event('从文件导入书源（$count 条）');
+        }
+        return count;
+      },
+      onDeleteSource: (url) {
+        AppLogStore.instance.event('删除书源');
+        return ref.read(sourcesProvider.notifier).removeSource(url);
+      },
       onCreateSource: () => unawaited(context.push('/sources/edit')),
       onEditSource: (source) =>
           unawaited(context.push('/sources/edit', extra: source)),
