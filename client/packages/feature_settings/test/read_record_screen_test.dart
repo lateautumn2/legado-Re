@@ -57,10 +57,22 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('最近阅读置顶'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('阅读热力图'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(
-      tester.getTopLeft(find.text('夜读')).dy,
+      tester.getTopLeft(find.text('夜读', skipOffstage: false).first).dy,
       lessThan(tester.getTopLeft(find.text('阅读热力图')).dy),
     );
+    await tester.scrollUntilVisible(
+      find.text('全部'),
+      -160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     final carousel = find.byKey(const ValueKey('recent-reading-carousel'));
     expect(
       find.descendant(of: carousel, matching: find.byType(Text)),
@@ -301,4 +313,86 @@ void main() {
       },
     );
   }
+
+  testWidgets('reading ranking sits below recent reading and shows top 5 by duration', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    final records = <ReadRecord>[
+      const ReadRecord(
+        bookId: 'zero',
+        bookTitle: '未读时长书籍',
+        author: '',
+        readTimeMs: 0,
+        lastReadAtEpochMs: 1797048000000,
+      ),
+      for (var i = 1; i <= 7; i++)
+        ReadRecord(
+          bookId: 'b$i',
+          bookTitle: '排行书籍 $i',
+          author: '',
+          readTimeMs: i * 600000, // 10m .. 70m
+          lastReadAtEpochMs: 1797048000000 - i,
+        ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(splashFactory: NoSplash.splashFactory),
+        home: Scaffold(
+          body: ReadRecordScreen(
+            bookRecords: records,
+            dailyRecords: const <ReadRecordDaily>[],
+            dailyGoalMinutes: 30,
+            onChangeDailyGoal: (_) {},
+            onClearRecords: () async {},
+            onDeleteBookRecord: (_) async {},
+            onLoadBookSessions: (_) async => const <ReadSession>[],
+            onOpenBook: opened.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final recent = find.byKey(
+      const ValueKey('recent-reading-carousel'),
+      skipOffstage: false,
+    );
+    final ranking = find.byKey(const ValueKey('reading-ranking-card'));
+    await tester.scrollUntilVisible(
+      ranking,
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('阅读排行'), findsOneWidget);
+    expect(
+      tester.getTopLeft(ranking).dy,
+      greaterThan(tester.getBottomLeft(recent).dy),
+    );
+
+    // Top 5 descending: b7 (70m), b6 (60m), b5 (50m), b4 (40m), b3 (30m)
+    expect(find.byKey(const ValueKey('reading-rank-1-b7')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reading-rank-2-b6')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reading-rank-3-b5')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reading-rank-4-b4')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reading-rank-5-b3')), findsOneWidget);
+    // 6th, 7th, and zero-duration entries are excluded.
+    expect(find.byKey(const ValueKey('reading-rank-6-b2')), findsNothing);
+    expect(
+      find.descendant(of: ranking, matching: find.text('排行书籍 2')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: ranking, matching: find.text('未读时长书籍')),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('reading-rank-1-b7')));
+    await tester.pumpAndSettle();
+    expect(opened, ['b7']);
+    expect(tester.takeException(), isNull);
+  });
 }

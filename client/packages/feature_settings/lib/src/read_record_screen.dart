@@ -373,6 +373,16 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
     );
     final totalMs = dailySumMs > bookSumMs ? dailySumMs : bookSumMs;
 
+    final topRanked = widget.bookRecords
+        .where((r) => r.readTimeMs > 0)
+        .toList(growable: false)
+      ..sort((a, b) {
+        final byTime = b.readTimeMs.compareTo(a.readTimeMs);
+        if (byTime != 0) return byTime;
+        return b.lastReadAtEpochMs.compareTo(a.lastReadAtEpochMs);
+      });
+    final ranking = topRanked.take(5).toList(growable: false);
+
     final goalMs = (widget.dailyGoalMinutes * 60000).clamp(60000, 86400000);
     final goalProgress = (todayMs / goalMs).clamp(0.0, 1.0);
     final heatmap = SliverPadding(
@@ -482,6 +492,13 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
                 )
               else
                 SliverToBoxAdapter(child: _buildRecentBooks(context)),
+              if (ranking.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: _buildReadingRanking(context, ranking),
+                  ),
+                ),
               if (!widget.heatmapFirst) heatmap,
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(20, 14, 20, bottomPadding),
@@ -610,6 +627,143 @@ class _ReadRecordScreenState extends State<ReadRecordScreen> {
       ),
     );
     if (mounted && id != null) widget.onOpenBook?.call(id);
+  }
+
+  Widget _buildReadingRanking(
+    BuildContext context,
+    List<ReadRecord> ranking,
+  ) {
+    final tokens = context.tokens;
+    final text = Theme.of(context).textTheme;
+    final maxMs = ranking.first.readTimeMs;
+    return FloatingCard(
+      key: const ValueKey('reading-ranking-card'),
+      elevated: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const MinimalSectionHeader(
+            title: '阅读排行',
+            subtitle: '按累计时长 · 前五名',
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < ranking.length; i++) ...<Widget>[
+            if (i > 0) const HairlineDivider(),
+            _buildRankingRow(
+              context: context,
+              tokens: tokens,
+              text: text,
+              rank: i + 1,
+              record: ranking[i],
+              ratio: maxMs > 0
+                  ? (ranking[i].readTimeMs / maxMs).clamp(0.06, 1.0)
+                  : 0.0,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRankingRow({
+    required BuildContext context,
+    required AppTokens tokens,
+    required TextTheme text,
+    required int rank,
+    required ReadRecord record,
+    required double ratio,
+  }) {
+    final isTopThree = rank <= 3;
+    return AppPressInkWell(
+      key: ValueKey('reading-rank-$rank-${record.bookId}'),
+      borderRadius: BorderRadius.circular(10),
+      onTap: widget.onOpenBook == null
+          ? null
+          : () => widget.onOpenBook!(record.bookId),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 24,
+              height: 24,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isTopThree
+                    ? tokens.accentSoft
+                    : tokens.cardSurfaceSubtle,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '$rank',
+                style: text.labelMedium?.copyWith(
+                  color: isTopThree ? tokens.accent : tokens.inkMuted,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            _recordCover(
+              record,
+              widget.localBookIds.contains(record.bookId),
+              30,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    record.bookTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.titleSmall?.copyWith(
+                      color: tokens.inkPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: SizedBox(
+                      height: 4,
+                      width: double.infinity,
+                      child: ColoredBox(
+                        color: tokens.cardSurfaceSubtle,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: FractionallySizedBox(
+                            widthFactor: ratio,
+                            heightFactor: 1,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: isTopThree
+                                    ? tokens.accent
+                                    : tokens.inkMuted.withValues(alpha: 0.45),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            MinimalPill(
+              label: _formatDuration(record.readTimeMs),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildRecentBooks(BuildContext context) {
