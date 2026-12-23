@@ -22,7 +22,49 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
 
   String? _cachedUserAgent;
   Future<void> _interactiveLock = Future<void>.value();
+  Future<void> _headlessLock = Future<void>.value();
   final VerifiedPageHandoff _verifiedHandoff = VerifiedPageHandoff();
+  final Map<String, ({DateTime until, WebViewFetchResult result})>
+      _challengeCooldowns =
+      <String, ({DateTime until, WebViewFetchResult result})>{};
+
+  static const Duration _challengeCooldownDuration = Duration(seconds: 30);
+
+  void _clearCooldownForUrls(Iterable<String> urls) {
+    for (final raw in urls) {
+      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
+      if (parsed == null || parsed.host.isEmpty) continue;
+      final host = WebViewCookieSync.normalizeDomain(parsed.host);
+      _challengeCooldowns.remove(host);
+      final reg = HostUserAgentStore.registrableDomain(host);
+      if (reg != null) {
+        _challengeCooldowns.remove(reg);
+      }
+    }
+  }
+
+  void _recordCooldown(Iterable<String> urls, WebViewFetchResult result) {
+    final until = DateTime.now().add(_challengeCooldownDuration);
+    for (final raw in urls) {
+      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
+      if (parsed == null || parsed.host.isEmpty) continue;
+      final host = WebViewCookieSync.normalizeDomain(parsed.host);
+      _challengeCooldowns[host] = (until: until, result: result);
+    }
+  }
+
+  WebViewFetchResult? _checkCooldown(String url) {
+    final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
+    if (parsed == null || parsed.host.isEmpty) return null;
+    final host = WebViewCookieSync.normalizeDomain(parsed.host);
+    final entry = _challengeCooldowns[host];
+    if (entry == null) return null;
+    if (DateTime.now().isAfter(entry.until)) {
+      _challengeCooldowns.remove(host);
+      return null;
+    }
+    return entry.result;
+  }
 
   @override
   Future<String> getDefaultUserAgent() async {
@@ -158,6 +200,39 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     String? sourceRegex,
     String? ajaxRegex,
     Duration timeout = const Duration(seconds: 20),
+  }) {
+    final completer = Completer<WebViewFetchResult>();
+    _headlessLock = _headlessLock.then((_) async {
+      try {
+        final result = await _fetchWithHeadlessWebViewImpl(
+          url: url,
+          html: html,
+          js: js,
+          body: body,
+          headers: headers,
+          overrideUrlRegex: overrideUrlRegex,
+          sourceRegex: sourceRegex,
+          ajaxRegex: ajaxRegex,
+          timeout: timeout,
+        );
+        completer.complete(result);
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<WebViewFetchResult> _fetchWithHeadlessWebViewImpl({
+    required String url,
+    String? html,
+    String? js,
+    String? body,
+    Map<String, String> headers = const <String, String>{},
+    String? overrideUrlRegex,
+    String? sourceRegex,
+    String? ajaxRegex,
+    Duration timeout = const Duration(seconds: 20),
   }) async {
     SourceTransportMetrics.recordWebView();
     final normalizedUrl = DioHttpClient.normalizeUrlScheme(url);
@@ -178,6 +253,14 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           'hasCf': handedOff.cookies['cf_clearance']?.isNotEmpty ?? false,
         });
         return handedOff;
+      }
+      final cooling = _checkCooldown(normalizedUrl);
+      if (cooling != null) {
+        CloudflareDiagnostics.instance.record('headless_cooldown', <String, Object?>{
+          'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
+          'final': CloudflareDiagnostics.sanitizeOrigin(cooling.finalUrl),
+        });
+        return cooling;
       }
     }
     final parsedUri = Uri.tryParse(normalizedUrl);
@@ -352,9 +435,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           } catch (_) {}
 
           // Cloudflare JS challenge pages often trigger `onLoadStop` first and
-          // redirect to the real content 1-5s later. Use the strict shared
-          // detector so harmless JSD beacons on loaded 200 pages never stall.
-          while (pollAttempt < 20 &&
+          // redirect shortly after. Cap headless polling to ~2s so an occluded
+          // WKWebView never burns CPU / heats the device on a stuck challenge.
+          while (pollAttempt < 4 &&
               deadline.difference(DateTime.now()) >
                   const Duration(milliseconds: 900) &&
               (resultHtml.trim().isEmpty ||
@@ -414,14 +497,34 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         'hasCf': cookies['cf_clearance']?.isNotEmpty ?? false,
         'ua': CloudflareDiagnostics.summarizeUserAgent(resolvedUa),
       });
-      return WebViewFetchResult(
+      final fetchResult = WebViewFetchResult(
         html: resultHtml,
         finalUrl: finalUrl,
         matchedResource: matchedResource,
         cookies: cookies,
         userAgent: resolvedUa.isEmpty ? null : resolvedUa,
       );
+      if (isPlainHtmlFetch && cfReason != null) {
+        _recordCooldown(<String>[normalizedUrl, finalUrl], fetchResult);
+      } else if (isPlainHtmlFetch) {
+        _clearCooldownForUrls(<String>[normalizedUrl, finalUrl]);
+      }
+      return fetchResult;
     } finally {
+      // Explicitly stop loading and navigate to about:blank before dispose so
+      // WebKit terminates any active Cloudflare JS/WASM challenge loops instead
+      // of leaving the WebContent process spinning and heating the device.
+      final ctrl = headless.webViewController;
+      if (ctrl != null) {
+        try {
+          await ctrl.stopLoading().timeout(const Duration(milliseconds: 500));
+        } catch (_) {}
+        try {
+          await ctrl
+              .loadUrl(urlRequest: URLRequest(url: WebUri('about:blank')))
+              .timeout(const Duration(milliseconds: 500));
+        } catch (_) {}
+      }
       try {
         await headless.dispose().timeout(const Duration(seconds: 4));
       } catch (_) {}
@@ -471,6 +574,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           ),
         );
         final resolvedResult = res ?? const InteractiveBrowserResult();
+        if (resolvedResult.completed) {
+          _clearCooldownForUrls(<String>[normalized, resolvedResult.finalUrl]);
+        }
         if (resolvedResult.completed &&
             resolvedResult.html.trim().isNotEmpty &&
             QysgBridgeHelpers.antiBotChallengeReason(

@@ -10,7 +10,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 /// `HeadlessInAppWebView` (which Cloudflare can re-challenge on iOS).
 class VerifiedPageHandoff {
   VerifiedPageHandoff({
-    this.ttl = const Duration(seconds: 30),
+    this.ttl = const Duration(seconds: 90),
   });
 
   final Duration ttl;
@@ -74,7 +74,10 @@ class VerifiedPageHandoff {
   }
 
   static String _pathQueryKey(Uri uri) {
-    final path = uri.path.isEmpty ? '/' : uri.path;
+    var path = uri.path.isEmpty ? '/' : uri.path;
+    if (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
     return uri.hasQuery ? '$path?${uri.query}' : path;
   }
 

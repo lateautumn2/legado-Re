@@ -129,7 +129,7 @@ void main() {
         isNull,
       );
 
-      // Mirror domain with identical path+query consumes once.
+      // Mirror domain with identical path+query (even differing trailing slash) consumes once.
       final hit = handoff.consume(
         'https://www.banzhu11111111.net/book/1/2.html?p=1',
         now: t0.add(const Duration(seconds: 2)),
