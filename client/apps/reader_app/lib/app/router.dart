@@ -1639,8 +1639,12 @@ class _CacheManageRoute extends ConsumerWidget {
     final cache = AppCacheManagement(
       bookCovers: ref.read(bookCoverCacheProvider),
       chapters: ref.read(chapterRepositoryProvider),
+      discoverKinds: ref.read(_discoverKindsCacheProvider),
     );
-    return CacheManageScreen(categories: cache.categories);
+    return CacheManageScreen(
+      categories: cache.categories,
+      protectedHints: AppCacheManagement.protectedHints,
+    );
   }
 }
 

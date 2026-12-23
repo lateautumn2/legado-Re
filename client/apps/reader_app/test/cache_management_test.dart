@@ -205,4 +205,63 @@ void main() {
       expect(find.text('备份已删除'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'one-tap safe clear never deletes caution backups and shows protected hints',
+    (tester) async {
+      tester.view.physicalSize = const Size(480, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var safeCleared = 0;
+      var backupDeleted = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CacheManageScreen(
+            categories: [
+              CacheCategory(
+                title: '图片缓存',
+                description: '封面与内存',
+                icon: Icons.image_outlined,
+                group: CacheGroup.safe,
+                measureBytes: () async => safeCleared == 0 ? 2048 : 0,
+                measure: () async => safeCleared == 0 ? '2.0 KiB' : '0 B',
+                clear: () async {
+                  safeCleared++;
+                  return 'ok';
+                },
+              ),
+              CacheCategory(
+                title: '数据备份',
+                description: '本地导出',
+                icon: Icons.backup_outlined,
+                group: CacheGroup.caution,
+                confirmClear: '确认删除',
+                measure: () async => '1 份',
+                clear: () async {
+                  backupDeleted++;
+                  return 'deleted';
+                },
+              ),
+            ],
+            protectedHints: AppCacheManagement.protectedHints,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('可安全释放'), findsOneWidget);
+      expect(find.text('2.0 KiB'), findsWidgets);
+      expect(find.text('本地书籍与下载文件'), findsOneWidget);
+      expect(find.text('Cookie 与登录验证状态'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('cache-clear-all-safe')));
+      await tester.pumpAndSettle();
+
+      expect(safeCleared, 1);
+      expect(backupDeleted, 0);
+      expect(find.text('0 B'), findsWidgets);
+      expect(find.text('已安全清理 1 项缓存'), findsOneWidget);
+    },
+  );
 }

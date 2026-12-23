@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader_app/app/book_cover_cache.dart';
+import 'package:reader_app/app/discover_kinds_cache.dart';
 
 typedef CacheFileStat = ({int count, int bytes});
 
@@ -17,6 +18,7 @@ class AppCacheManagement {
   AppCacheManagement({
     required this.chapters,
     this.bookCovers,
+    this.discoverKinds,
     Future<Directory> Function()? documentsDirectory,
     Future<Directory> Function()? temporaryDirectory,
     Future<void> Function()? clearWebResources,
@@ -37,6 +39,7 @@ class AppCacheManagement {
 
   final ChapterRepository chapters;
   final BookCoverCache? bookCovers;
+  final DiscoverKindsCache? discoverKinds;
   final Future<Directory> Function() _documentsDirectory;
   final Future<Directory> Function() _temporaryDirectory;
   final Future<void> Function() _clearWebResources;
@@ -74,16 +77,43 @@ class AppCacheManagement {
 
   static final _backupName = RegExp(r'^legado_backup_[0-9]{13}\.json$');
 
+  static const List<({IconData icon, String title, String detail})>
+      protectedHints = <({IconData icon, String title, String detail})>[
+    (
+      icon: Icons.library_books_outlined,
+      title: '本地书籍与下载文件',
+      detail: 'books 目录或自定义下载目录中的 TXT / EPUB 文件不会被删除',
+    ),
+    (
+      icon: Icons.collections_outlined,
+      title: '自定义书封图片',
+      detail: '用户上传的封面保存在独立目录，请在「阅读设置 · 书封管理」中手动管理',
+    ),
+    (
+      icon: Icons.storage_outlined,
+      title: '书架、进度与配置数据',
+      detail: '书架、目录、阅读统计、书源、替换规则、书签笔记及 AI/TTS 配置受保护',
+    ),
+    (
+      icon: Icons.verified_user_outlined,
+      title: 'Cookie 与登录验证状态',
+      detail: '网站登录态与人机验证 Cookie 不随 WebView 资源缓存清理',
+    ),
+  ];
+
+  Future<int> _measureImageCacheBytes() async =>
+      PaintingBinding.instance.imageCache.currentSizeBytes +
+      (bookCovers?.memorySizeBytes ?? 0) +
+      (await bookCovers?.sizeBytes() ?? 0);
+
   List<CacheCategory> get categories => [
     CacheCategory(
       title: '图片缓存',
-      description: '书籍封面的磁盘缓存，以及封面、插图和漫画的内存缓存',
+      description: '在线封面磁盘缓存及封面、插图、漫画内存缓存（不含自定义上传封面）',
       icon: Icons.image_outlined,
-      measure: () async => formatSize(
-        PaintingBinding.instance.imageCache.currentSizeBytes +
-            (bookCovers?.memorySizeBytes ?? 0) +
-            (await bookCovers?.sizeBytes() ?? 0),
-      ),
+      group: CacheGroup.safe,
+      measureBytes: _measureImageCacheBytes,
+      measure: () async => formatSize(await _measureImageCacheBytes()),
       clear: () async {
         final cache = PaintingBinding.instance.imageCache;
         cache.clear();
@@ -94,16 +124,31 @@ class AppCacheManagement {
     ),
     CacheCategory(
       title: '书本缓存',
-      description: '仅清理在线章节正文，不影响本地书、书架或阅读进度',
+      description: '仅清理在线章节正文，不影响本地书、书架、目录或阅读进度',
       icon: Icons.menu_book_outlined,
+      group: CacheGroup.safe,
       measure: () async => '${await chapters.countCachedOnlineChapters()} 章',
       clear: () async =>
           '已清理 ${await chapters.clearCachedOnlineChapters()} 章在线正文',
     ),
+    if (discoverKinds != null)
+      CacheCategory(
+        title: '发现页分类',
+        description: '书源发现页的分类与筛选控件快照，清理后进入发现页自动重新解析',
+        icon: Icons.explore_outlined,
+        group: CacheGroup.safe,
+        measureBytes: () async => discoverKinds!.inspect().bytes,
+        measure: () async {
+          final stat = discoverKinds!.inspect();
+          return '${stat.count} 个书源 · ${formatSize(stat.bytes)}';
+        },
+        clear: () async => '已清理 ${discoverKinds!.clear()} 个书源分类缓存',
+      ),
     CacheCategory(
       title: '数据备份',
       description: '本应用导出的本地 JSON 备份，不含 WebDAV 云端文件',
       icon: Icons.backup_outlined,
+      group: CacheGroup.caution,
       measure: () async {
         final stat = await inspectBackups();
         return '${stat.count} 份 · ${formatSize(stat.bytes)}';
@@ -115,12 +160,14 @@ class AppCacheManagement {
       title: '系统缓存',
       description: '由操作系统管理，不在应用内清理',
       icon: Icons.settings_outlined,
+      group: CacheGroup.protected,
       unavailableLabel: '系统管理',
     ),
     CacheCategory(
       title: 'WebView 缓存',
-      description: '网页资源缓存，不清除 Cookie、登录状态或网站存储',
+      description: '网页静态资源缓存，不清除 Cookie、登录状态或网站存储',
       icon: Icons.public_outlined,
+      group: _webViewClearSupported ? CacheGroup.safe : CacheGroup.protected,
       unavailableLabel: _webViewClearSupported ? '系统未提供用量' : '当前平台不支持单独清理',
       clear: _webViewClearSupported
           ? () async {
@@ -133,7 +180,11 @@ class AppCacheManagement {
       title: 'Cache 缓存',
       description: '选择文件时生成的临时副本，不包含已导入书籍',
       icon: Icons.folder_outlined,
+      group: _android ? CacheGroup.safe : CacheGroup.protected,
       unavailableLabel: _android ? null : '当前平台未提供安全的清理范围',
+      measureBytes: _android
+          ? () async => (await inspectPickerCache()).bytes
+          : null,
       measure: _android
           ? () async => formatSize((await inspectPickerCache()).bytes)
           : null,

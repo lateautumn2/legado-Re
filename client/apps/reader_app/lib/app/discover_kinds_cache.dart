@@ -93,14 +93,53 @@ class DiscoverKindsCache {
     }
   }
 
-  void _save(String key, List<ExploreKind> kinds) {
-    _last.remove(key);
-    _last[key] = kinds;
-    if (_last.length > _maxEntries) _last.remove(_last.keys.first);
+  /// Counts cached discovery control snapshots and estimates their UTF-8 byte size.
+  ({int count, int bytes}) inspect() {
     try {
       final db = _database?.raw;
-      if (db == null) return;
-      final data = jsonEncode([
+      if (db == null) {
+        var bytes = 0;
+        for (final kinds in _last.values) {
+          bytes += _encodeKinds(kinds).length;
+        }
+        return (count: _last.length, bytes: bytes);
+      }
+      final rows = db.select(
+        'SELECT COALESCE(LENGTH(CAST(value AS BLOB)), 0) AS sz '
+        'FROM app_kv WHERE key GLOB ?',
+        ['$_prefix*'],
+      );
+      var bytes = 0;
+      for (final row in rows) {
+        bytes += (row['sz'] as num?)?.toInt() ?? 0;
+      }
+      return (count: rows.length, bytes: bytes);
+    } catch (_) {
+      return (count: _last.length, bytes: 0);
+    }
+  }
+
+  /// Removes cached discovery control snapshots from both memory and SQLite.
+  int clear() {
+    final memoryCount = _last.length;
+    _last.clear();
+    _pending.clear();
+    try {
+      final db = _database?.raw;
+      if (db == null) return memoryCount;
+      final rows = db.select(
+        'SELECT COUNT(*) AS cnt FROM app_kv WHERE key GLOB ?',
+        ['$_prefix*'],
+      );
+      final count = rows.isEmpty ? 0 : ((rows.first['cnt'] as num?)?.toInt() ?? 0);
+      db.execute('DELETE FROM app_kv WHERE key GLOB ?', ['$_prefix*']);
+      return count > 0 ? count : memoryCount;
+    } catch (_) {
+      return memoryCount;
+    }
+  }
+
+  String _encodeKinds(List<ExploreKind> kinds) => jsonEncode([
         for (final kind in kinds)
           {
             'title': kind.title,
@@ -117,6 +156,15 @@ class DiscoverKindsCache {
             'flexGrow': kind.flexGrow,
           },
       ]);
+
+  void _save(String key, List<ExploreKind> kinds) {
+    _last.remove(key);
+    _last[key] = kinds;
+    if (_last.length > _maxEntries) _last.remove(_last.keys.first);
+    try {
+      final db = _database?.raw;
+      if (db == null) return;
+      final data = _encodeKinds(kinds);
       if (data.length > _maxPayload) return;
       db.execute('INSERT OR REPLACE INTO app_kv (key, value) VALUES (?, ?)', [
         key,
