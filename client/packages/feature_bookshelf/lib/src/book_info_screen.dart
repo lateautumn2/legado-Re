@@ -335,7 +335,9 @@ class _BookInfoScreenState extends State<BookInfoScreen> {
       }
       setState(() {
         _book = _withSavedProgress(refreshed.book);
-        _chapters = refreshed.chapters;
+        if (refreshed.chapters.isNotEmpty || _chapters.isEmpty) {
+          _chapters = refreshed.chapters;
+        }
         _errorText = null;
         _challengeUrl = null;
       });

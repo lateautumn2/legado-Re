@@ -24,8 +24,10 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
   Future<void> _interactiveLock = Future<void>.value();
   Future<void> _headlessLock = Future<void>.value();
   final VerifiedPageHandoff _verifiedHandoff = VerifiedPageHandoff();
+  final MirrorRedirectCache _mirrorCache = MirrorRedirectCache();
   final HeadlessChallengeCooldown _challengeCooldown =
       HeadlessChallengeCooldown();
+  _OverlayWebViewSession? _overlaySession;
 
   @override
   Future<String> getDefaultUserAgent() async {
@@ -48,12 +50,20 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     return _cachedUserAgent!;
   }
 
-  Future<void> _seedCookiesForUrl(String url) =>
+  Future<({int seeded, int skipped})> _seedCookiesForUrl(String url) =>
       WebViewCookieSync.seedCookiesForUrl(
         cookieStore: cookieStore,
         manager: CookieManager.instance(),
         url: url,
       );
+
+  Future<void> _disposeOverlaySession() async {
+    final session = _overlaySession;
+    _overlaySession = null;
+    if (session != null) {
+      await session.dispose();
+    }
+  }
 
   Future<Map<String, String>> _extractAndSaveCookies(
     List<String> urls,
@@ -206,9 +216,11 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     if (isPlainHtmlFetch) {
       final handedOff = _verifiedHandoff.consume(normalizedUrl);
       if (handedOff != null) {
+        _mirrorCache.record(normalizedUrl, handedOff.finalUrl);
         _challengeCooldown.clearForUrls(<String>[
           normalizedUrl,
           handedOff.finalUrl,
+          ..._mirrorCache.aliasesFor(<String>[handedOff.finalUrl]),
         ]);
         CloudflareDiagnostics.instance.record('headless_handoff', <String, Object?>{
           'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
@@ -219,16 +231,75 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         });
         return handedOff;
       }
-      final cooling = _challengeCooldown.check(normalizedUrl);
+      final rewrittenPreview = _mirrorCache.rewrite(normalizedUrl);
+      final cooling = _challengeCooldown.check(rewrittenPreview ?? normalizedUrl) ??
+          _challengeCooldown.check(normalizedUrl);
       if (cooling != null) {
         CloudflareDiagnostics.instance.record('headless_cooldown', <String, Object?>{
           'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
           'final': CloudflareDiagnostics.sanitizeOrigin(cooling.finalUrl),
+          'rewritten': rewrittenPreview != null,
         });
         return cooling;
       }
     }
-    final parsedUri = Uri.tryParse(normalizedUrl);
+
+    final rewrittenUrl =
+        isPlainHtmlFetch ? _mirrorCache.rewrite(normalizedUrl) : null;
+    final effectiveUrl = rewrittenUrl ?? normalizedUrl;
+    var result = await _executeBackgroundFetch(
+      originalUrl: normalizedUrl,
+      targetUrl: effectiveUrl,
+      rewritten: rewrittenUrl != null,
+      isPlainHtmlFetch: isPlainHtmlFetch,
+      html: html,
+      js: js,
+      body: body,
+      headers: headers,
+      overrideUrlRegex: overrideUrlRegex,
+      sourceRegex: sourceRegex,
+      ajaxRegex: ajaxRegex,
+      timeout: timeout,
+    );
+
+    // If a rewritten mirror URL failed to return any body (e.g. host rotated
+    // or returned dead HTML), clear the learned mapping and retry the original
+    // source URL once.
+    if (rewrittenUrl != null && result.html.trim().isEmpty) {
+      _mirrorCache.clearForOrigin(normalizedUrl);
+      result = await _executeBackgroundFetch(
+        originalUrl: normalizedUrl,
+        targetUrl: normalizedUrl,
+        rewritten: false,
+        isPlainHtmlFetch: isPlainHtmlFetch,
+        html: html,
+        js: js,
+        body: body,
+        headers: headers,
+        overrideUrlRegex: overrideUrlRegex,
+        sourceRegex: sourceRegex,
+        ajaxRegex: ajaxRegex,
+        timeout: timeout,
+      );
+    }
+    return result;
+  }
+
+  Future<WebViewFetchResult> _executeBackgroundFetch({
+    required String originalUrl,
+    required String targetUrl,
+    required bool rewritten,
+    required bool isPlainHtmlFetch,
+    String? html,
+    String? js,
+    String? body,
+    Map<String, String> headers = const <String, String>{},
+    String? overrideUrlRegex,
+    String? sourceRegex,
+    String? ajaxRegex,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final parsedUri = Uri.tryParse(targetUrl);
     final defaultUa = await getDefaultUserAgent();
     String? headerUa;
     for (final entry in headers.entries) {
@@ -248,7 +319,37 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
               ? headerUa.trim()
               : defaultUa),
     );
-    await _seedCookiesForUrl(normalizedUrl);
+    final seedStats = await _seedCookiesForUrl(targetUrl);
+
+    final deadline = DateTime.now().add(timeout);
+    Duration remaining(Duration cap) {
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) return const Duration(milliseconds: 200);
+      return left < cap ? left : cap;
+    }
+
+    // On Apple platforms, reuse a real Flutter `InAppWebView` mounted in the
+    // app `Overlay` for plain HTML fetches so WebKit gets the exact same
+    // widget/view hierarchy and post-creation `loadUrl` lifecycle as
+    // `InteractiveWebViewScreen` (avoiding `HeadlessInAppWebView.swift`'s
+    // deprecated `keyWindow` + `sendSubviewToBack` heuristics).
+    if (isPlainHtmlFetch &&
+        WebViewCookieSync.isApplePlatform &&
+        navigatorKey.currentState?.overlay != null) {
+      final overlayResult = await _fetchWithOverlayWebView(
+        originalUrl: originalUrl,
+        targetUrl: targetUrl,
+        rewritten: rewritten,
+        seedSkipped: seedStats.skipped,
+        requestUa: requestUa,
+        sanitizedHeaders: sanitizedHeaders,
+        deadline: deadline,
+        remaining: remaining,
+      );
+      if (overlayResult != null) {
+        return overlayResult;
+      }
+    }
 
     final loadCompleter = Completer<void>();
     String? matchedResource;
@@ -262,7 +363,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     final hasInlineHtml = html != null && html.trim().isNotEmpty;
     final isPost = !hasInlineHtml && body != null && body.trim().isNotEmpty;
     final initialRequest = buildHeadlessInitialRequest(
-      normalizedUrl: normalizedUrl,
+      normalizedUrl: targetUrl,
       html: html,
       body: body,
       sanitizedHeaders: sanitizedHeaders,
@@ -273,7 +374,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       initialData: hasInlineHtml
           ? InAppWebViewInitialData(
               data: html,
-              baseUrl: normalizedUrl.isEmpty ? null : WebUri(normalizedUrl),
+              baseUrl: targetUrl.isEmpty ? null : WebUri(targetUrl),
             )
           : null,
       initialSettings: InAppWebViewSettings(
@@ -344,13 +445,6 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
             },
     );
 
-    final deadline = DateTime.now().add(timeout);
-    Duration remaining(Duration cap) {
-      final left = deadline.difference(DateTime.now());
-      if (left <= Duration.zero) return const Duration(milliseconds: 200);
-      return left < cap ? left : cap;
-    }
-
     try {
       await headless.run().timeout(remaining(const Duration(seconds: 8)));
       await loadCompleter.future.timeout(
@@ -359,122 +453,20 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       );
 
       final controller = headless.webViewController;
-      var resultHtml = '';
-      var finalUrl = normalizedUrl;
-      var pollAttempt = 0;
-      if (controller != null) {
-        try {
-          final u = await controller.getUrl().timeout(
-            remaining(const Duration(seconds: 3)),
-          );
-          if (u != null && u.toString().isNotEmpty) {
-            finalUrl = u.toString();
-          }
-        } catch (_) {}
-
-        final cleanJs = js?.trim() ?? '';
-        if (matchedResource != null) {
-          resultHtml = matchedResource!;
-        } else if (cleanJs.isNotEmpty) {
-          try {
-            final evaluated = await controller
-                .evaluateJavascript(source: cleanJs)
-                .timeout(remaining(const Duration(seconds: 6)));
-            resultHtml = evaluated?.toString() ?? '';
-          } catch (_) {
-            try {
-              resultHtml =
-                  (await controller.getHtml().timeout(
-                    remaining(const Duration(seconds: 4)),
-                  )) ??
-                  '';
-            } catch (_) {}
-          }
-        } else {
-          try {
-            resultHtml =
-                (await controller.getHtml().timeout(
-                  remaining(const Duration(seconds: 5)),
-                )) ??
-                '';
-          } catch (_) {}
-
-          // Cloudflare JS challenge pages often trigger `onLoadStop` first and
-          // redirect shortly after. Cap headless polling to ~2s so an occluded
-          // WKWebView never burns CPU / heats the device on a stuck challenge.
-          while (pollAttempt < 4 &&
-              deadline.difference(DateTime.now()) >
-                  const Duration(milliseconds: 900) &&
-              (resultHtml.trim().isEmpty ||
-                  QysgBridgeHelpers.antiBotChallengeReason(
-                        statusCode: 200,
-                        body: resultHtml,
-                      ) !=
-                      null)) {
-            pollAttempt++;
-            await Future<void>.delayed(const Duration(milliseconds: 500));
-            try {
-              final nextHtml = await controller.getHtml().timeout(
-                remaining(const Duration(seconds: 3)),
-              );
-              if (nextHtml != null && nextHtml.isNotEmpty) {
-                resultHtml = nextHtml;
-              }
-              final nextUrl = await controller.getUrl().timeout(
-                remaining(const Duration(seconds: 2)),
-              );
-              if (nextUrl != null && nextUrl.toString().isNotEmpty) {
-                finalUrl = nextUrl.toString();
-              }
-            } catch (_) {}
-          }
-        }
-      }
-
-      var resolvedUa = requestUa ?? '';
-      if (controller != null) {
-        try {
-          final rawUa = await controller
-              .evaluateJavascript(source: 'navigator.userAgent')
-              .timeout(remaining(const Duration(seconds: 2)));
-          if (rawUa is String && rawUa.trim().isNotEmpty) {
-            resolvedUa = rawUa.trim();
-          }
-        } catch (_) {}
-      }
-
-      final cookies = await _extractAndSaveCookies(
-        <String>[normalizedUrl, finalUrl],
-        resolvedUa,
-      );
-      final cfReason = QysgBridgeHelpers.antiBotChallengeReason(
-        statusCode: 200,
-        body: resultHtml,
-      );
-      CloudflareDiagnostics.instance.record('headless_fetch', <String, Object?>{
-        'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
-        'final': CloudflareDiagnostics.sanitizeOrigin(finalUrl),
-        'htmlLen': resultHtml.length,
-        'title': QysgBridgeHelpers.classifyTitleForDiagnostics(resultHtml),
-        'polls': pollAttempt,
-        'cfPage': cfReason != null,
-        'reason': cfReason ?? 'none',
-        'hasCf': cookies['cf_clearance']?.isNotEmpty ?? false,
-        'ua': CloudflareDiagnostics.summarizeUserAgent(resolvedUa),
-      });
-      final fetchResult = WebViewFetchResult(
-        html: resultHtml,
-        finalUrl: finalUrl,
+      return await _finalizeFetchFromController(
+        controller: controller,
+        mode: 'headless',
+        originalUrl: originalUrl,
+        targetUrl: targetUrl,
+        rewritten: rewritten,
+        seedSkipped: seedStats.skipped,
+        isPlainHtmlFetch: isPlainHtmlFetch,
         matchedResource: matchedResource,
-        cookies: cookies,
-        userAgent: resolvedUa.isEmpty ? null : resolvedUa,
+        js: js,
+        requestUa: requestUa,
+        deadline: deadline,
+        remaining: remaining,
       );
-      if (isPlainHtmlFetch && cfReason != null) {
-        _challengeCooldown.record(<String>[normalizedUrl, finalUrl], fetchResult);
-      } else if (isPlainHtmlFetch) {
-        _challengeCooldown.clearForUrls(<String>[normalizedUrl, finalUrl]);
-      }
-      return fetchResult;
     } finally {
       // Explicitly stop loading and navigate to about:blank before dispose so
       // WebKit terminates any active Cloudflare JS/WASM challenge loops instead
@@ -496,6 +488,240 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     }
   }
 
+  Future<WebViewFetchResult?> _fetchWithOverlayWebView({
+    required String originalUrl,
+    required String targetUrl,
+    required bool rewritten,
+    required int seedSkipped,
+    required String? requestUa,
+    required Map<String, String> sanitizedHeaders,
+    required DateTime deadline,
+    required Duration Function(Duration cap) remaining,
+  }) async {
+    final overlay = navigatorKey.currentState?.overlay;
+    if (overlay == null) {
+      return null;
+    }
+
+    var session = _overlaySession;
+    if (session == null || !session.isAlive || session.userAgent != requestUa) {
+      await _disposeOverlaySession();
+      session = _OverlayWebViewSession(userAgent: requestUa);
+      _overlaySession = session;
+      final mountedOk = await session.mount(
+        overlay,
+        timeout: remaining(const Duration(seconds: 5)),
+      );
+      if (!mountedOk) {
+        await _disposeOverlaySession();
+        return null;
+      }
+    }
+
+    final controller = session.controller;
+    if (controller == null) {
+      await _disposeOverlaySession();
+      return null;
+    }
+
+    await session.stopForNextLoad();
+    final loadDone = session.beginNextLoad();
+    try {
+      await controller
+          .loadUrl(
+            urlRequest: URLRequest(
+              url: WebUri(targetUrl),
+              headers: sanitizedHeaders.isEmpty ? null : sanitizedHeaders,
+              cachePolicy: URLRequestCachePolicy.RELOAD_IGNORING_LOCAL_CACHE_DATA,
+            ),
+          )
+          .timeout(remaining(const Duration(seconds: 8)));
+      await loadDone.timeout(
+        remaining(const Duration(seconds: 12)),
+        onTimeout: () {},
+      );
+    } catch (_) {
+      await _disposeOverlaySession();
+      return null;
+    }
+
+    final result = await _finalizeFetchFromController(
+      controller: controller,
+      mode: 'overlay',
+      originalUrl: originalUrl,
+      targetUrl: targetUrl,
+      rewritten: rewritten,
+      seedSkipped: seedSkipped,
+      isPlainHtmlFetch: true,
+      matchedResource: null,
+      js: null,
+      requestUa: requestUa,
+      deadline: deadline,
+      remaining: remaining,
+    );
+
+    final cfReason = QysgBridgeHelpers.antiBotChallengeReason(
+      statusCode: 200,
+      body: result.html,
+    );
+    if (cfReason != null) {
+      // Kill any active Turnstile/WASM challenge loop immediately so the
+      // warm WebView never burns CPU / heats the device.
+      await session.parkAtBlank();
+    } else {
+      session.scheduleIdleDispose(() {
+        if (identical(_overlaySession, session)) {
+          _overlaySession = null;
+        }
+      });
+    }
+    return result;
+  }
+
+  Future<WebViewFetchResult> _finalizeFetchFromController({
+    required InAppWebViewController? controller,
+    required String mode,
+    required String originalUrl,
+    required String targetUrl,
+    required bool rewritten,
+    required int seedSkipped,
+    required bool isPlainHtmlFetch,
+    required String? matchedResource,
+    required String? js,
+    required String? requestUa,
+    required DateTime deadline,
+    required Duration Function(Duration cap) remaining,
+  }) async {
+    var resultHtml = '';
+    var finalUrl = targetUrl;
+    var pollAttempt = 0;
+    if (controller != null) {
+      try {
+        final u = await controller.getUrl().timeout(
+          remaining(const Duration(seconds: 3)),
+        );
+        if (u != null && u.toString().isNotEmpty) {
+          finalUrl = u.toString();
+        }
+      } catch (_) {}
+
+      final cleanJs = js?.trim() ?? '';
+      if (matchedResource != null) {
+        resultHtml = matchedResource;
+      } else if (cleanJs.isNotEmpty) {
+        try {
+          final evaluated = await controller
+              .evaluateJavascript(source: cleanJs)
+              .timeout(remaining(const Duration(seconds: 6)));
+          resultHtml = evaluated?.toString() ?? '';
+        } catch (_) {
+          try {
+            resultHtml =
+                (await controller.getHtml().timeout(
+                  remaining(const Duration(seconds: 4)),
+                )) ??
+                '';
+          } catch (_) {}
+        }
+      } else {
+        try {
+          resultHtml =
+              (await controller.getHtml().timeout(
+                remaining(const Duration(seconds: 5)),
+              )) ??
+              '';
+        } catch (_) {}
+
+        // Cloudflare JS challenge pages often trigger `onLoadStop` first and
+        // redirect shortly after. Cap background polling to ~2s so WebKit never
+        // burns CPU / heats the device on a stuck challenge.
+        while (pollAttempt < 4 &&
+            deadline.difference(DateTime.now()) >
+                const Duration(milliseconds: 900) &&
+            (resultHtml.trim().isEmpty ||
+                QysgBridgeHelpers.antiBotChallengeReason(
+                      statusCode: 200,
+                      body: resultHtml,
+                    ) !=
+                    null)) {
+          pollAttempt++;
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          try {
+            final nextHtml = await controller.getHtml().timeout(
+              remaining(const Duration(seconds: 3)),
+            );
+            if (nextHtml != null && nextHtml.isNotEmpty) {
+              resultHtml = nextHtml;
+            }
+            final nextUrl = await controller.getUrl().timeout(
+              remaining(const Duration(seconds: 2)),
+            );
+            if (nextUrl != null && nextUrl.toString().isNotEmpty) {
+              finalUrl = nextUrl.toString();
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    var resolvedUa = requestUa ?? '';
+    if (controller != null) {
+      try {
+        final rawUa = await controller
+            .evaluateJavascript(source: 'navigator.userAgent')
+            .timeout(remaining(const Duration(seconds: 2)));
+        if (rawUa is String && rawUa.trim().isNotEmpty) {
+          resolvedUa = rawUa.trim();
+        }
+      } catch (_) {}
+    }
+
+    _mirrorCache.record(originalUrl, finalUrl);
+    final cookies = await _extractAndSaveCookies(
+      <String>[originalUrl, targetUrl, finalUrl],
+      resolvedUa,
+    );
+    final cfReason = QysgBridgeHelpers.antiBotChallengeReason(
+      statusCode: 200,
+      body: resultHtml,
+    );
+    CloudflareDiagnostics.instance.record('headless_fetch', <String, Object?>{
+      'mode': mode,
+      'rewritten': rewritten,
+      'seedSkip': seedSkipped,
+      'origin': CloudflareDiagnostics.sanitizeOrigin(originalUrl),
+      'final': CloudflareDiagnostics.sanitizeOrigin(finalUrl),
+      'htmlLen': resultHtml.length,
+      'title': QysgBridgeHelpers.classifyTitleForDiagnostics(resultHtml),
+      'polls': pollAttempt,
+      'cfPage': cfReason != null,
+      'reason': cfReason ?? 'none',
+      'hasCf': cookies['cf_clearance']?.isNotEmpty ?? false,
+      'ua': CloudflareDiagnostics.summarizeUserAgent(resolvedUa),
+    });
+    final fetchResult = WebViewFetchResult(
+      html: resultHtml,
+      finalUrl: finalUrl,
+      matchedResource: matchedResource,
+      cookies: cookies,
+      userAgent: resolvedUa.isEmpty ? null : resolvedUa,
+    );
+    if (isPlainHtmlFetch && cfReason != null) {
+      _challengeCooldown.record(
+        <String>[originalUrl, targetUrl, finalUrl],
+        fetchResult,
+      );
+    } else if (isPlainHtmlFetch) {
+      _challengeCooldown.clearForUrls(<String>[
+        originalUrl,
+        targetUrl,
+        finalUrl,
+        ..._mirrorCache.aliasesFor(<String>[finalUrl]),
+      ]);
+    }
+    return fetchResult;
+  }
+
   @override
   Future<InteractiveBrowserResult> openInteractiveBrowser({
     required String url,
@@ -514,6 +740,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         return;
       }
       try {
+        // Release any warm background Overlay WebView before presenting the
+        // interactive screen so only one WKWebView owns the session.
+        await _disposeOverlaySession();
         final normalized = DioHttpClient.normalizeUrlScheme(url);
         final parsed = Uri.tryParse(normalized);
         final storedUa = (parsed != null && parsed.host.isNotEmpty)
@@ -540,9 +769,14 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         );
         final resolvedResult = res ?? const InteractiveBrowserResult();
         if (resolvedResult.completed) {
+          _mirrorCache.record(normalized, resolvedResult.finalUrl);
           _challengeCooldown.clearForUrls(<String>[
             normalized,
             resolvedResult.finalUrl,
+            ..._mirrorCache.aliasesFor(<String>[
+              normalized,
+              resolvedResult.finalUrl,
+            ]),
           ]);
         }
         if (resolvedResult.completed &&
@@ -570,5 +804,160 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       }
     });
     return completer.future;
+  }
+}
+
+/// Manages a single reusable Flutter `InAppWebView` mounted in the app's
+/// `Overlay` so background fetches on Apple platforms match the exact
+/// `WKWebView` view hierarchy and lifecycle of `InteractiveWebViewScreen`.
+class _OverlayWebViewSession {
+  _OverlayWebViewSession({required this.userAgent});
+
+  final String? userAgent;
+  OverlayEntry? _entry;
+  InAppWebViewController? _controller;
+  Completer<void>? _loadCompleter;
+  Timer? _idleTimer;
+  int _activeLoadId = 0;
+  bool _disposed = false;
+
+  bool get isAlive => !_disposed && _entry != null && _controller != null;
+  InAppWebViewController? get controller => _controller;
+
+  Future<bool> mount(
+    OverlayState overlay, {
+    required Duration timeout,
+  }) async {
+    if (_disposed) return false;
+    final created = Completer<bool>();
+    final entry = OverlayEntry(
+      builder: (_) => Positioned.fill(
+        child: IgnorePointer(
+          ignoring: true,
+          child: Opacity(
+            opacity: 0.01,
+            child: InAppWebView(
+              initialSettings: InAppWebViewSettings(
+                javaScriptEnabled: true,
+                domStorageEnabled: true,
+                databaseEnabled: true,
+                thirdPartyCookiesEnabled: true,
+                sharedCookiesEnabled: !WebViewCookieSync.isApplePlatform,
+                useHybridComposition: true,
+                mixedContentMode:
+                    MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+                userAgent: userAgent,
+              ),
+              onWebViewCreated: (ctrl) {
+                if (_disposed) {
+                  if (!created.isCompleted) created.complete(false);
+                  return;
+                }
+                _controller = ctrl;
+                if (!created.isCompleted) created.complete(true);
+              },
+              onLoadStop: (ctrl, loadedUrl) {
+                final str = loadedUrl?.toString().trim().toLowerCase() ?? '';
+                if (str.isEmpty || str == 'about:blank') {
+                  return;
+                }
+                final pending = _loadCompleter;
+                if (pending != null && !pending.isCompleted) {
+                  pending.complete();
+                }
+              },
+              onReceivedError: (ctrl, request, error) {
+                if (request.isForMainFrame ?? false) {
+                  final pending = _loadCompleter;
+                  if (pending != null && !pending.isCompleted) {
+                    pending.complete();
+                  }
+                }
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    _entry = entry;
+    try {
+      overlay.insert(entry);
+      return await created.future.timeout(timeout, onTimeout: () => false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Stops any prior navigation before arming the next load completer so
+  /// neither `stopLoading()` nor a stale `onLoadStop` can race with the new URL.
+  Future<void> stopForNextLoad() async {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _activeLoadId++;
+    final previous = _loadCompleter;
+    _loadCompleter = null;
+    if (previous != null && !previous.isCompleted) {
+      previous.complete();
+    }
+    final ctrl = _controller;
+    if (ctrl != null) {
+      try {
+        await ctrl.stopLoading().timeout(const Duration(milliseconds: 400));
+      } catch (_) {}
+    }
+  }
+
+  /// Arms the completer for the upcoming `loadUrl` call.
+  Future<void> beginNextLoad() {
+    final loadId = _activeLoadId;
+    final completer = Completer<void>();
+    _loadCompleter = completer;
+    return completer.future.whenComplete(() {
+      if (_activeLoadId == loadId && identical(_loadCompleter, completer)) {
+        _loadCompleter = null;
+      }
+    });
+  }
+
+  Future<void> parkAtBlank() async {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _activeLoadId++;
+    final pending = _loadCompleter;
+    _loadCompleter = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete();
+    }
+    final ctrl = _controller;
+    if (ctrl != null) {
+      try {
+        await ctrl.stopLoading().timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+      try {
+        await ctrl
+            .loadUrl(urlRequest: URLRequest(url: WebUri('about:blank')))
+            .timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+    }
+  }
+
+  void scheduleIdleDispose(VoidCallback onDetached) {
+    _idleTimer?.cancel();
+    _idleTimer = Timer(const Duration(seconds: 25), () {
+      onDetached();
+      unawaited(dispose());
+    });
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await parkAtBlank();
+    final entry = _entry;
+    _entry = null;
+    _controller = null;
+    try {
+      entry?.remove();
+    } catch (_) {}
   }
 }

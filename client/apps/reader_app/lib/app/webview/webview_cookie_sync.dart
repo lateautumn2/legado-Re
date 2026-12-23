@@ -4,17 +4,21 @@ import 'package:core_network/core_network.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
-/// Short-lived, single-use handoff storing real verified HTML returned by a
-/// visible `InteractiveWebViewScreen` so the immediately following retry can
-/// consume that exact page instead of re-fetching it through an occluded
-/// `HeadlessInAppWebView` (which Cloudflare can re-challenge on iOS).
+/// Short-lived handoff storing real verified HTML returned by a visible
+/// `InteractiveWebViewScreen` so the immediately following retry (and a
+/// back-to-back `getBookInfo` + `getChapterList` pair on the same URL) can
+/// reuse that exact page instead of re-fetching it through a background
+/// WebView (which Cloudflare can re-challenge on iOS).
 class VerifiedPageHandoff {
   VerifiedPageHandoff({
     this.ttl = const Duration(seconds: 90),
+    this.reuseWindow = const Duration(seconds: 10),
   });
 
   final Duration ttl;
+  final Duration reuseWindow;
   _VerifiedSnapshot? _pending;
+  DateTime? _firstConsumedAt;
 
   void record({
     required String requestedUrl,
@@ -27,6 +31,7 @@ class VerifiedPageHandoff {
     if (html.trim().isEmpty) {
       return;
     }
+    _firstConsumedAt = null;
     _pending = _VerifiedSnapshot(
       requestedUrl: DioHttpClient.normalizeUrlScheme(requestedUrl),
       finalUrl: DioHttpClient.normalizeUrlScheme(finalUrl),
@@ -37,8 +42,11 @@ class VerifiedPageHandoff {
     );
   }
 
-  /// Consumes and clears the snapshot when [url] matches either the exact
+  /// Returns the verified snapshot when [url] matches either the exact
   /// requested/final URL or the same `(path, query)` on a mirror redirect.
+  /// After the first consume, the same snapshot remains reusable for
+  /// [reuseWindow] so `getBookInfo` and `getChapterList` on an identical URL
+  /// share it without triggering a duplicate background fetch.
   WebViewFetchResult? consume(String url, {DateTime? now}) {
     final snap = _pending;
     if (snap == null) {
@@ -46,7 +54,12 @@ class VerifiedPageHandoff {
     }
     final current = now ?? DateTime.now();
     if (current.difference(snap.storedAt) > ttl) {
-      _pending = null;
+      clear();
+      return null;
+    }
+    final consumedAt = _firstConsumedAt;
+    if (consumedAt != null && current.difference(consumedAt) > reuseWindow) {
+      clear();
       return null;
     }
     final normalized = DioHttpClient.normalizeUrlScheme(url);
@@ -56,15 +69,19 @@ class VerifiedPageHandoff {
       final snapReqUri = Uri.tryParse(snap.requestedUrl);
       final snapFinalUri = Uri.tryParse(snap.finalUrl);
       if (reqUri != null && reqUri.hasScheme && reqUri.host.isNotEmpty) {
-        final reqKey = _pathQueryKey(reqUri);
-        matched = (snapReqUri != null && _pathQueryKey(snapReqUri) == reqKey) ||
-            (snapFinalUri != null && _pathQueryKey(snapFinalUri) == reqKey);
+        final reqKey = pathQueryKey(reqUri);
+        matched = (snapReqUri != null && pathQueryKey(snapReqUri) == reqKey) ||
+            (snapFinalUri != null && pathQueryKey(snapFinalUri) == reqKey);
       }
     }
     if (!matched) {
       return null;
     }
-    _pending = null;
+    _firstConsumedAt ??= current;
+    if (reuseWindow <= Duration.zero) {
+      _pending = null;
+      _firstConsumedAt = null;
+    }
     return WebViewFetchResult(
       html: snap.html,
       finalUrl: snap.finalUrl.isNotEmpty ? snap.finalUrl : normalized,
@@ -73,7 +90,7 @@ class VerifiedPageHandoff {
     );
   }
 
-  static String _pathQueryKey(Uri uri) {
+  static String pathQueryKey(Uri uri) {
     var path = uri.path.isEmpty ? '/' : uri.path;
     if (path.length > 1 && path.endsWith('/')) {
       path = path.substring(0, path.length - 1);
@@ -81,7 +98,107 @@ class VerifiedPageHandoff {
     return uri.hasQuery ? '$path?${uri.query}' : path;
   }
 
-  void clear() => _pending = null;
+  void clear() {
+    _pending = null;
+    _firstConsumedAt = null;
+  }
+}
+
+/// Remembers same-path mirror host redirects (e.g. `old.example/book/1` ->
+/// `new.example/book/1`) so subsequent background WebView fetches skip the
+/// dead mirror 302 hop and connect directly to the live host that holds the
+/// active `cf_clearance` session.
+class MirrorRedirectCache {
+  MirrorRedirectCache({
+    this.ttl = const Duration(hours: 6),
+  });
+
+  final Duration ttl;
+  final Map<String, ({String scheme, String host, DateTime updatedAt})>
+      _mappings =
+      <String, ({String scheme, String host, DateTime updatedAt})>{};
+
+  static bool _isIgnoredHost(String host) =>
+      host.isEmpty ||
+      host == 'cloudflare.com' ||
+      host.endsWith('.cloudflare.com') ||
+      host == 'about:blank';
+
+  /// Records `originHost -> finalHost` when both URLs are HTTP(S) with
+  /// different non-Cloudflare hosts and the same normalized path.
+  bool record(String requestedUrl, String finalUrl, {DateTime? now}) {
+    final reqUri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(requestedUrl));
+    final finalUri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(finalUrl));
+    if (reqUri == null ||
+        finalUri == null ||
+        (reqUri.scheme != 'http' && reqUri.scheme != 'https') ||
+        (finalUri.scheme != 'http' && finalUri.scheme != 'https')) {
+      return false;
+    }
+    final reqHost = WebViewCookieSync.normalizeDomain(reqUri.host);
+    final finalHost = WebViewCookieSync.normalizeDomain(finalUri.host);
+    if (_isIgnoredHost(reqHost) ||
+        _isIgnoredHost(finalHost) ||
+        reqHost == finalHost) {
+      return false;
+    }
+    if (VerifiedPageHandoff.pathQueryKey(reqUri) !=
+        VerifiedPageHandoff.pathQueryKey(finalUri)) {
+      return false;
+    }
+    final ts = now ?? DateTime.now();
+    _mappings[reqHost] = (
+      scheme: finalUri.scheme.toLowerCase(),
+      host: finalHost,
+      updatedAt: ts,
+    );
+    return true;
+  }
+
+  /// Rewrites [url] to the learned live mirror host when a fresh mapping
+  /// exists; otherwise returns `null`.
+  String? rewrite(String url, {DateTime? now}) {
+    final uri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+    final reqHost = WebViewCookieSync.normalizeDomain(uri.host);
+    final entry = _mappings[reqHost];
+    if (entry == null) {
+      return null;
+    }
+    if ((now ?? DateTime.now()).difference(entry.updatedAt) > ttl) {
+      _mappings.remove(reqHost);
+      return null;
+    }
+    return uri.replace(scheme: entry.scheme, host: entry.host).toString();
+  }
+
+  /// Returns origin hosts known to redirect to any host in [urls].
+  List<String> aliasesFor(Iterable<String> urls) {
+    final targets = <String>{};
+    for (final raw in urls) {
+      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
+      if (parsed == null || parsed.host.isEmpty) continue;
+      targets.add(WebViewCookieSync.normalizeDomain(parsed.host));
+    }
+    if (targets.isEmpty) return const <String>[];
+    final out = <String>[];
+    _mappings.forEach((originHost, entry) {
+      if (targets.contains(entry.host)) {
+        out.add('${entry.scheme}://$originHost');
+      }
+    });
+    return out;
+  }
+
+  void clearForOrigin(String url) {
+    final uri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
+    if (uri == null || uri.host.isEmpty) return;
+    _mappings.remove(WebViewCookieSync.normalizeDomain(uri.host));
+  }
+
+  void clearAll() => _mappings.clear();
 }
 
 class _VerifiedSnapshot {
@@ -396,23 +513,64 @@ class WebViewCookieSync {
     return (merged: merged, byHost: byHost, schemeByHost: schemeByHost);
   }
 
+  static bool isCloudflareManagedCookie(String name) {
+    final lower = name.trim().toLowerCase();
+    return lower == 'cf_clearance' ||
+        lower == '__cf_bm' ||
+        lower == '__cflb' ||
+        lower == '_cfuvid' ||
+        lower.startsWith('cf_chl_');
+  }
+
+  /// Determines whether a flat SQLite cookie entry should be skipped when
+  /// seeding into the native WebView cookie store.
+  ///
+  /// On Apple platforms, `WKHTTPCookieStore` natively persists cookies across
+  /// every `WKWebView` instance with full `Domain`/`Path`/`HttpOnly`/`SameSite`
+  /// attributes, so we never seed Cloudflare cookies or overwrite existing ones.
+  static bool shouldSkipSeedingCookie({
+    required String name,
+    required String value,
+    required Map<String, String> existing,
+    required bool isApple,
+  }) {
+    if (name.isEmpty || value.isEmpty) {
+      return true;
+    }
+    if (existing[name] == value) {
+      return true;
+    }
+    final isCf = isCloudflareManagedCookie(name);
+    if (isApple) {
+      if (isCf) {
+        return true;
+      }
+      if (existing[name]?.isNotEmpty ?? false) {
+        return true;
+      }
+    } else if (isCf && (existing[name]?.isNotEmpty ?? false)) {
+      return true;
+    }
+    return false;
+  }
+
   /// Seeds cookies from [cookieStore] into [manager] safely for [url] without
-  /// overwriting a native `cf_clearance` cookie already held by WebKit.
-  static Future<void> seedCookiesForUrl({
+  /// overwriting native Cloudflare or Apple `WKHTTPCookieStore` cookies.
+  static Future<({int seeded, int skipped})> seedCookiesForUrl({
     required CookieStorePort? cookieStore,
     required CookieManager manager,
     required String url,
   }) async {
     if (cookieStore == null || url.isEmpty) {
-      return;
+      return (seeded: 0, skipped: 0);
     }
     final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
     if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
-      return;
+      return (seeded: 0, skipped: 0);
     }
     final stored = await cookieStore.loadCookies(parsed);
     if (stored.isEmpty) {
-      return;
+      return (seeded: 0, skipped: 0);
     }
 
     final existingSnapshot = await collectCookiesFromManager(
@@ -422,20 +580,19 @@ class WebViewCookieSync {
     final existing = existingSnapshot.merged;
     final webUri = WebUri('${parsed.scheme}://${parsed.host}/');
     final isSecure = parsed.scheme.toLowerCase() == 'https';
+    var seeded = 0;
+    var skipped = 0;
 
     for (final entry in stored.entries) {
       final name = entry.key;
       final value = entry.value;
-      if (name.isEmpty || value.isEmpty) {
-        continue;
-      }
-      if (existing[name] == value) {
-        continue;
-      }
-      // Never overwrite a native WebKit/Chromium `cf_clearance` cookie with a
-      // flat SQLite entry lacking original Domain/Path/HttpOnly attributes.
-      if (name.toLowerCase() == 'cf_clearance' &&
-          (existing[name]?.isNotEmpty ?? false)) {
+      if (shouldSkipSeedingCookie(
+        name: name,
+        value: value,
+        existing: existing,
+        isApple: isApplePlatform,
+      )) {
+        skipped++;
         continue;
       }
       try {
@@ -446,7 +603,11 @@ class WebViewCookieSync {
           path: '/',
           isSecure: isSecure,
         );
-      } catch (_) {}
+        seeded++;
+      } catch (_) {
+        skipped++;
+      }
     }
+    return (seeded: seeded, skipped: skipped);
   }
 }

@@ -129,7 +129,7 @@ void main() {
         isNull,
       );
 
-      // Mirror domain with identical path+query (even differing trailing slash) consumes once.
+      // Mirror domain with identical path+query (even differing trailing slash) consumes.
       final hit = handoff.consume(
         'https://www.banzhu11111111.net/book/1/2.html?p=1',
         now: t0.add(const Duration(seconds: 2)),
@@ -138,11 +138,20 @@ void main() {
       expect(hit!.html, contains('正文内容'));
       expect(hit.finalUrl, 'https://www.banzhu999999999.net/book/1/2.html?p=1');
 
-      // Second consume returns null (single-use).
+      // Back-to-back call for the same URL (e.g. getBookInfo -> getChapterList)
+      // still reuses the verified snapshot within the short reuse window.
+      final reuseHit = handoff.consume(
+        'https://www.banzhu11111111.net/book/1/2.html?p=1',
+        now: t0.add(const Duration(seconds: 4)),
+      );
+      expect(reuseHit, isNotNull);
+      expect(reuseHit!.html, contains('正文内容'));
+
+      // After the reuse window elapses, the snapshot expires cleanly.
       expect(
         handoff.consume(
           'https://www.banzhu11111111.net/book/1/2.html?p=1',
-          now: t0.add(const Duration(seconds: 3)),
+          now: t0.add(const Duration(seconds: 13)),
         ),
         isNull,
       );
@@ -160,6 +169,131 @@ void main() {
           now: t0.add(const Duration(seconds: 31)),
         ),
         isNull,
+      );
+    });
+
+    test('MirrorRedirectCache learns same-path mirror redirects and ignores Cloudflare/login hops', () {
+      final cache = MirrorRedirectCache(ttl: const Duration(minutes: 30));
+      final t0 = DateTime(2026, 12, 23, 16, 40, 0);
+
+      // Same path across mirror hosts -> learned.
+      expect(
+        cache.record(
+          'https://www.banzhu11111111.net/book/123.html?p=2',
+          'https://www.banzhu999999999.net/book/123.html?p=2',
+          now: t0,
+        ),
+        isTrue,
+      );
+      expect(
+        cache.rewrite(
+          'https://www.banzhu11111111.net/book/456.html',
+          now: t0.add(const Duration(seconds: 10)),
+        ),
+        'https://www.banzhu999999999.net/book/456.html',
+      );
+      expect(
+        cache.aliasesFor(<String>['https://www.banzhu999999999.net/']),
+        contains('https://www.banzhu11111111.net'),
+      );
+
+      // Different path (e.g. redirect to /login) must NOT be learned.
+      expect(
+        cache.record(
+          'https://a.example/book/1',
+          'https://b.example/login',
+          now: t0,
+        ),
+        isFalse,
+      );
+
+      // Cloudflare challenge hosts must NOT be learned.
+      expect(
+        cache.record(
+          'https://a.example/book/1',
+          'https://challenges.cloudflare.com/book/1',
+          now: t0,
+        ),
+        isFalse,
+      );
+
+      // Clearing origin removes mapping.
+      cache.clearForOrigin('https://www.banzhu11111111.net/book/456.html');
+      expect(
+        cache.rewrite('https://www.banzhu11111111.net/book/456.html', now: t0),
+        isNull,
+      );
+    });
+
+    test('shouldSkipSeedingCookie protects Cloudflare and Apple WKHTTPCookieStore cookies', () {
+      // On Apple: never seed Cloudflare cookies even if absent from snapshot.
+      expect(
+        WebViewCookieSync.shouldSkipSeedingCookie(
+          name: 'cf_clearance',
+          value: 'tok',
+          existing: const <String, String>{},
+          isApple: true,
+        ),
+        isTrue,
+      );
+      expect(
+        WebViewCookieSync.shouldSkipSeedingCookie(
+          name: '__cf_bm',
+          value: 'bm',
+          existing: const <String, String>{},
+          isApple: true,
+        ),
+        isTrue,
+      );
+      expect(
+        WebViewCookieSync.shouldSkipSeedingCookie(
+          name: 'cf_chl_rc_ni',
+          value: '1',
+          existing: const <String, String>{},
+          isApple: true,
+        ),
+        isTrue,
+      );
+      // On Apple: never overwrite an existing non-CF cookie either.
+      expect(
+        WebViewCookieSync.shouldSkipSeedingCookie(
+          name: 'PHPSESSID',
+          value: 'stale',
+          existing: const <String, String>{'PHPSESSID': 'fresh'},
+          isApple: true,
+        ),
+        isTrue,
+      );
+      // On Apple: seed genuinely absent non-CF session cookies.
+      expect(
+        WebViewCookieSync.shouldSkipSeedingCookie(
+          name: 'PHPSESSID',
+          value: 'fresh',
+          existing: const <String, String>{},
+          isApple: true,
+        ),
+        isFalse,
+      );
+
+      // On Android: skip Cloudflare cookies when already present natively,
+      // but allow seeding when missing.
+      expect(
+        WebViewCookieSync.shouldSkipSeedingCookie(
+          name: '__cf_bm',
+          value: 'stale',
+          existing: const <String, String>{'__cf_bm': 'live'},
+          isApple: false,
+        ),
+        isTrue,
+      );
+      expect(
+        WebViewCookieSync.shouldSkipSeedingCookie(
+          name: 'cf_clearance',
+          value: 'tok',
+          existing: const <String, String>{},
+          isApple: false,
+        ),
+        isFalse,
       );
     });
 
