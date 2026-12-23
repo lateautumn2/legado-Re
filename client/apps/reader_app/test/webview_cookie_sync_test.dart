@@ -295,6 +295,35 @@ void main() {
         ),
         isFalse,
       );
+
+      // Early-exit avoids unnecessary WKHTTPCookieStore IPC when only CF cookies exist.
+      expect(
+        WebViewCookieSync.canSkipSeedingEntirely(
+          stored: const <String, String>{
+            'cf_clearance': 'tok',
+            '__cf_bm': 'bm',
+          },
+          isApple: true,
+        ),
+        isTrue,
+      );
+      expect(
+        WebViewCookieSync.canSkipSeedingEntirely(
+          stored: const <String, String>{
+            'cf_clearance': 'tok',
+            'PHPSESSID': 'sid',
+          },
+          isApple: true,
+        ),
+        isFalse,
+      );
+      expect(
+        WebViewCookieSync.canSkipSeedingEntirely(
+          stored: const <String, String>{'cf_clearance': 'tok'},
+          isApple: false,
+        ),
+        isFalse,
+      );
     });
 
     test('HeadlessChallengeCooldown clears mirror source hosts when target host verifies', () {

@@ -427,57 +427,22 @@ class WebViewCookieSync {
     required CookieManager manager,
     required Iterable<String> urls,
   }) async {
-    try {
-      await manager
-          .flush()
-          .timeout(const Duration(milliseconds: 150), onTimeout: () {});
-    } catch (_) {}
-
     final expanded = expandUrlsForCookies(urls);
     final merged = <String, String>{};
     final byHost = <String, Map<String, String>>{};
     final schemeByHost = <String, String>{};
     String? primaryScheme;
 
-    for (final normalized in expanded) {
-      final parsed = Uri.tryParse(normalized);
-      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
-        continue;
-      }
-      primaryScheme ??= parsed.scheme;
-      final hostLower = normalizeDomain(parsed.host);
-      schemeByHost[hostLower] ??= parsed.scheme;
-      try {
-        final cookies = await manager
-            .getCookies(url: WebUri(normalized))
-            .timeout(const Duration(seconds: 2));
-        final hostMap = byHost.putIfAbsent(hostLower, () => <String, String>{});
-        for (final c in cookies) {
-          final val = c.value?.toString() ?? '';
-          if (c.name.isEmpty || val.isEmpty) {
-            continue;
-          }
-          hostMap[c.name] = val;
-          merged[c.name] = val;
-          final cDomain = normalizeDomain(c.domain ?? '');
-          if (cDomain.isNotEmpty &&
-              cDomain != hostLower &&
-              !HostUserAgentStore.isPublicSuffix(cDomain) &&
-              hostLower.endsWith('.$cDomain')) {
-            schemeByHost[cDomain] ??= parsed.scheme;
-            byHost.putIfAbsent(cDomain, () => <String, String>{})[c.name] = val;
-          }
-        }
-      } catch (_) {}
-    }
-
-    // `getAllCookies()` reads WKWebsiteDataStore directly on iOS and surfaces
-    // HttpOnly / dot-domain cookies that URL-scoped `getCookies` can miss.
+    // On iOS/macOS, `CookieManager.flush()` is a no-op and `getCookies(url:)`
+    // internally calls `WKHTTPCookieStore.getAllCookies()` on every invocation.
+    // Query `getAllCookies()` once directly to avoid 6-12x redundant IPC calls.
     var usedAllCookies = false;
     var allCookiesCount = 0;
     var allMatchedCf = false;
-    final urlMatchedCf = (merged['cf_clearance']?.isNotEmpty ?? false);
-    if (isApplePlatform || !urlMatchedCf) {
+    var urlMatchedCf = false;
+    var appleFastPathSucceeded = false;
+
+    if (isApplePlatform) {
       usedAllCookies = true;
       try {
         final all = await manager
@@ -486,19 +451,78 @@ class WebViewCookieSync {
         allCookiesCount = all.length;
         final matched = matchCookiesForUrls(allCookies: all, urls: expanded);
         allMatchedCf = (matched.merged['cf_clearance']?.isNotEmpty ?? false);
-        for (final entry in matched.merged.entries) {
-          merged.putIfAbsent(entry.key, () => entry.value);
-        }
-        for (final hostEntry in matched.byHost.entries) {
-          final target =
-              byHost.putIfAbsent(hostEntry.key, () => <String, String>{});
-          schemeByHost[hostEntry.key] ??=
-              matched.schemeByHost[hostEntry.key] ?? primaryScheme ?? 'https';
-          for (final kv in hostEntry.value.entries) {
-            target.putIfAbsent(kv.key, () => kv.value);
-          }
-        }
+        merged.addAll(matched.merged);
+        byHost.addAll(matched.byHost);
+        schemeByHost.addAll(matched.schemeByHost);
+        appleFastPathSucceeded = true;
+      } catch (_) {
+        // Fall back to URL-scoped queries if `getAllCookies()` fails.
+      }
+    }
+
+    if (!appleFastPathSucceeded) {
+      try {
+        await manager
+            .flush()
+            .timeout(const Duration(milliseconds: 150), onTimeout: () {});
       } catch (_) {}
+
+      for (final normalized in expanded) {
+        final parsed = Uri.tryParse(normalized);
+        if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+          continue;
+        }
+        primaryScheme ??= parsed.scheme;
+        final hostLower = normalizeDomain(parsed.host);
+        schemeByHost[hostLower] ??= parsed.scheme;
+        try {
+          final cookies = await manager
+              .getCookies(url: WebUri(normalized))
+              .timeout(const Duration(seconds: 2));
+          final hostMap = byHost.putIfAbsent(hostLower, () => <String, String>{});
+          for (final c in cookies) {
+            final val = c.value?.toString() ?? '';
+            if (c.name.isEmpty || val.isEmpty) {
+              continue;
+            }
+            hostMap[c.name] = val;
+            merged[c.name] = val;
+            final cDomain = normalizeDomain(c.domain ?? '');
+            if (cDomain.isNotEmpty &&
+                cDomain != hostLower &&
+                !HostUserAgentStore.isPublicSuffix(cDomain) &&
+                hostLower.endsWith('.$cDomain')) {
+              schemeByHost[cDomain] ??= parsed.scheme;
+              byHost.putIfAbsent(cDomain, () => <String, String>{})[c.name] = val;
+            }
+          }
+        } catch (_) {}
+      }
+
+      urlMatchedCf = (merged['cf_clearance']?.isNotEmpty ?? false);
+      if (isApplePlatform || !urlMatchedCf) {
+        usedAllCookies = true;
+        try {
+          final all = await manager
+              .getAllCookies()
+              .timeout(const Duration(seconds: 2));
+          allCookiesCount = all.length;
+          final matched = matchCookiesForUrls(allCookies: all, urls: expanded);
+          allMatchedCf = (matched.merged['cf_clearance']?.isNotEmpty ?? false);
+          for (final entry in matched.merged.entries) {
+            merged.putIfAbsent(entry.key, () => entry.value);
+          }
+          for (final hostEntry in matched.byHost.entries) {
+            final target =
+                byHost.putIfAbsent(hostEntry.key, () => <String, String>{});
+            schemeByHost[hostEntry.key] ??=
+                matched.schemeByHost[hostEntry.key] ?? primaryScheme ?? 'https';
+            for (final kv in hostEntry.value.entries) {
+              target.putIfAbsent(kv.key, () => kv.value);
+            }
+          }
+        } catch (_) {}
+      }
     }
 
     CloudflareDiagnostics.instance.record('cookie_collect', <String, Object?>{
@@ -554,6 +578,28 @@ class WebViewCookieSync {
     return false;
   }
 
+  /// Returns `true` when every non-empty cookie in [stored] would be skipped
+  /// unconditionally on [isApple] without needing to query the native cookie jar.
+  static bool canSkipSeedingEntirely({
+    required Map<String, String> stored,
+    required bool isApple,
+  }) {
+    if (stored.isEmpty) {
+      return true;
+    }
+    if (!isApple) {
+      return false;
+    }
+    for (final entry in stored.entries) {
+      if (entry.key.isNotEmpty &&
+          entry.value.isNotEmpty &&
+          !isCloudflareManagedCookie(entry.key)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Seeds cookies from [cookieStore] into [manager] safely for [url] without
   /// overwriting native Cloudflare or Apple `WKHTTPCookieStore` cookies.
   static Future<({int seeded, int skipped})> seedCookiesForUrl({
@@ -571,6 +617,9 @@ class WebViewCookieSync {
     final stored = await cookieStore.loadCookies(parsed);
     if (stored.isEmpty) {
       return (seeded: 0, skipped: 0);
+    }
+    if (canSkipSeedingEntirely(stored: stored, isApple: isApplePlatform)) {
+      return (seeded: 0, skipped: stored.length);
     }
 
     final existingSnapshot = await collectCookiesFromManager(

@@ -97,6 +97,8 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     return snapshot.merged;
   }
 
+  static final RegExp _inlineFlagPattern = RegExp(r'^\(\?([imsudU]+)\)');
+
   /// Compiles a Legado/Java-flavoured regex safely without crashing on inline
   /// flags (e.g. `(?i)`, `(?s)`, `(?m)`) or malformed patterns.
   static RegExp? compileSafeRuleRegExp(String? raw) {
@@ -108,8 +110,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     var caseSensitive = true;
     var multiLine = false;
     var dotAll = false;
-    final inlineFlagMatch =
-        RegExp(r'^\(\?([imsudU]+)\)').firstMatch(pattern);
+    final inlineFlagMatch = _inlineFlagPattern.firstMatch(pattern);
     if (inlineFlagMatch != null) {
       final flags = inlineFlagMatch.group(1) ?? '';
       if (flags.contains('i')) caseSensitive = false;
@@ -453,7 +454,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       );
 
       final controller = headless.webViewController;
-      return await _finalizeFetchFromController(
+      final finalized = await _finalizeFetchFromController(
         controller: controller,
         mode: 'headless',
         originalUrl: originalUrl,
@@ -467,6 +468,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         deadline: deadline,
         remaining: remaining,
       );
+      return finalized.result;
     } finally {
       // Explicitly stop loading and navigate to about:blank before dispose so
       // WebKit terminates any active Cloudflare JS/WASM challenge loops instead
@@ -545,7 +547,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       return null;
     }
 
-    final result = await _finalizeFetchFromController(
+    final finalized = await _finalizeFetchFromController(
       controller: controller,
       mode: 'overlay',
       originalUrl: originalUrl,
@@ -556,15 +558,13 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       matchedResource: null,
       js: null,
       requestUa: requestUa,
+      cachedSessionUa: session.resolvedUserAgent,
+      onResolvedUa: (ua) => session!.resolvedUserAgent = ua,
       deadline: deadline,
       remaining: remaining,
     );
 
-    final cfReason = QysgBridgeHelpers.antiBotChallengeReason(
-      statusCode: 200,
-      body: result.html,
-    );
-    if (cfReason != null) {
+    if (finalized.cfReason != null) {
       // Kill any active Turnstile/WASM challenge loop immediately so the
       // warm WebView never burns CPU / heats the device.
       await session.parkAtBlank();
@@ -575,10 +575,11 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         }
       });
     }
-    return result;
+    return finalized.result;
   }
 
-  Future<WebViewFetchResult> _finalizeFetchFromController({
+  Future<({WebViewFetchResult result, String? cfReason})>
+      _finalizeFetchFromController({
     required InAppWebViewController? controller,
     required String mode,
     required String originalUrl,
@@ -589,26 +590,36 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     required String? matchedResource,
     required String? js,
     required String? requestUa,
+    String? cachedSessionUa,
+    ValueChanged<String>? onResolvedUa,
     required DateTime deadline,
     required Duration Function(Duration cap) remaining,
   }) async {
     var resultHtml = '';
     var finalUrl = targetUrl;
+    String? cfReason;
     var pollAttempt = 0;
     if (controller != null) {
-      try {
-        final u = await controller.getUrl().timeout(
-          remaining(const Duration(seconds: 3)),
-        );
-        if (u != null && u.toString().isNotEmpty) {
-          finalUrl = u.toString();
-        }
-      } catch (_) {}
-
       final cleanJs = js?.trim() ?? '';
       if (matchedResource != null) {
+        try {
+          final u = await controller.getUrl().timeout(
+            remaining(const Duration(seconds: 3)),
+          );
+          if (u != null && u.toString().isNotEmpty) {
+            finalUrl = u.toString();
+          }
+        } catch (_) {}
         resultHtml = matchedResource;
       } else if (cleanJs.isNotEmpty) {
+        try {
+          final u = await controller.getUrl().timeout(
+            remaining(const Duration(seconds: 3)),
+          );
+          if (u != null && u.toString().isNotEmpty) {
+            finalUrl = u.toString();
+          }
+        } catch (_) {}
         try {
           final evaluated = await controller
               .evaluateJavascript(source: cleanJs)
@@ -624,13 +635,31 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           } catch (_) {}
         }
       } else {
-        try {
-          resultHtml =
-              (await controller.getHtml().timeout(
-                remaining(const Duration(seconds: 5)),
-              )) ??
-              '';
-        } catch (_) {}
+        // Fetch current URL and HTML in parallel to trim one IPC round-trip.
+        final initial = await Future.wait<Object?>(<Future<Object?>>[
+          controller
+              .getUrl()
+              .timeout(remaining(const Duration(seconds: 3)))
+              .then<Object?>((u) => u, onError: (_) => null),
+          controller
+              .getHtml()
+              .timeout(remaining(const Duration(seconds: 5)))
+              .then<Object?>((h) => h, onError: (_) => null),
+        ]);
+        final initialUrl = initial[0];
+        if (initialUrl != null && initialUrl.toString().isNotEmpty) {
+          finalUrl = initialUrl.toString();
+        }
+        final initialHtml = initial[1];
+        if (initialHtml is String) {
+          resultHtml = initialHtml;
+        }
+        cfReason = resultHtml.trim().isEmpty
+            ? null
+            : QysgBridgeHelpers.antiBotChallengeReason(
+                statusCode: 200,
+                body: resultHtml,
+              );
 
         // Cloudflare JS challenge pages often trigger `onLoadStop` first and
         // redirect shortly after. Cap background polling to ~2s so WebKit never
@@ -638,40 +667,47 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         while (pollAttempt < 4 &&
             deadline.difference(DateTime.now()) >
                 const Duration(milliseconds: 900) &&
-            (resultHtml.trim().isEmpty ||
-                QysgBridgeHelpers.antiBotChallengeReason(
-                      statusCode: 200,
-                      body: resultHtml,
-                    ) !=
-                    null)) {
+            (resultHtml.trim().isEmpty || cfReason != null)) {
           pollAttempt++;
           await Future<void>.delayed(const Duration(milliseconds: 500));
-          try {
-            final nextHtml = await controller.getHtml().timeout(
-              remaining(const Duration(seconds: 3)),
+          final polled = await Future.wait<Object?>(<Future<Object?>>[
+            controller
+                .getHtml()
+                .timeout(remaining(const Duration(seconds: 3)))
+                .then<Object?>((h) => h, onError: (_) => null),
+            controller
+                .getUrl()
+                .timeout(remaining(const Duration(seconds: 2)))
+                .then<Object?>((u) => u, onError: (_) => null),
+          ]);
+          final nextHtml = polled[0];
+          if (nextHtml is String && nextHtml.isNotEmpty) {
+            resultHtml = nextHtml;
+            cfReason = QysgBridgeHelpers.antiBotChallengeReason(
+              statusCode: 200,
+              body: resultHtml,
             );
-            if (nextHtml != null && nextHtml.isNotEmpty) {
-              resultHtml = nextHtml;
-            }
-            final nextUrl = await controller.getUrl().timeout(
-              remaining(const Duration(seconds: 2)),
-            );
-            if (nextUrl != null && nextUrl.toString().isNotEmpty) {
-              finalUrl = nextUrl.toString();
-            }
-          } catch (_) {}
+          }
+          final nextUrl = polled[1];
+          if (nextUrl != null && nextUrl.toString().isNotEmpty) {
+            finalUrl = nextUrl.toString();
+          }
         }
       }
     }
 
-    var resolvedUa = requestUa ?? '';
-    if (controller != null) {
+    var resolvedUa = (cachedSessionUa != null && cachedSessionUa.isNotEmpty)
+        ? cachedSessionUa
+        : (requestUa ?? '');
+    if (controller != null &&
+        (cachedSessionUa == null || cachedSessionUa.isEmpty)) {
       try {
         final rawUa = await controller
             .evaluateJavascript(source: 'navigator.userAgent')
             .timeout(remaining(const Duration(seconds: 2)));
         if (rawUa is String && rawUa.trim().isNotEmpty) {
           resolvedUa = rawUa.trim();
+          onResolvedUa?.call(resolvedUa);
         }
       } catch (_) {}
     }
@@ -681,7 +717,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       <String>[originalUrl, targetUrl, finalUrl],
       resolvedUa,
     );
-    final cfReason = QysgBridgeHelpers.antiBotChallengeReason(
+    cfReason ??= QysgBridgeHelpers.antiBotChallengeReason(
       statusCode: 200,
       body: resultHtml,
     );
@@ -719,7 +755,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         ..._mirrorCache.aliasesFor(<String>[finalUrl]),
       ]);
     }
-    return fetchResult;
+    return (result: fetchResult, cfReason: cfReason);
   }
 
   @override
@@ -814,6 +850,7 @@ class _OverlayWebViewSession {
   _OverlayWebViewSession({required this.userAgent});
 
   final String? userAgent;
+  String? resolvedUserAgent;
   OverlayEntry? _entry;
   InAppWebViewController? _controller;
   Completer<void>? _loadCompleter;
