@@ -22,6 +22,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
 
   String? _cachedUserAgent;
   Future<void> _interactiveLock = Future<void>.value();
+  final VerifiedPageHandoff _verifiedHandoff = VerifiedPageHandoff();
 
   @override
   Future<String> getDefaultUserAgent() async {
@@ -160,6 +161,25 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
   }) async {
     SourceTransportMetrics.recordWebView();
     final normalizedUrl = DioHttpClient.normalizeUrlScheme(url);
+    final isPlainHtmlFetch = (html == null || html.trim().isEmpty) &&
+        (body == null || body.trim().isEmpty) &&
+        (js == null || js.trim().isEmpty) &&
+        (overrideUrlRegex == null || overrideUrlRegex.trim().isEmpty) &&
+        (sourceRegex == null || sourceRegex.trim().isEmpty) &&
+        (ajaxRegex == null || ajaxRegex.trim().isEmpty);
+    if (isPlainHtmlFetch) {
+      final handedOff = _verifiedHandoff.consume(normalizedUrl);
+      if (handedOff != null) {
+        CloudflareDiagnostics.instance.record('headless_handoff', <String, Object?>{
+          'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
+          'final': CloudflareDiagnostics.sanitizeOrigin(handedOff.finalUrl),
+          'htmlLen': handedOff.html.length,
+          'title': QysgBridgeHelpers.classifyTitleForDiagnostics(handedOff.html),
+          'hasCf': handedOff.cookies['cf_clearance']?.isNotEmpty ?? false,
+        });
+        return handedOff;
+      }
+    }
     final parsedUri = Uri.tryParse(normalizedUrl);
     final defaultUa = await getDefaultUserAgent();
     String? headerUa;
@@ -213,11 +233,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         domStorageEnabled: true,
         databaseEnabled: true,
         thirdPartyCookiesEnabled: true,
-        // On iOS/macOS all WKWebViews already share WKWebsiteDataStore.default().
-        // Enabling sharedCookiesEnabled triggers an async HTTPCookieStorage.shared
-        // copy with completionHandler: nil that can race/overwrite fresh cf_clearance.
+        // Keep top-level document reload-ignoring-cache on URLRequest only, so
+        // static Cloudflare challenge assets can cache normally in WebKit.
         sharedCookiesEnabled: !WebViewCookieSync.isApplePlatform,
-        cacheMode: CacheMode.LOAD_NO_CACHE,
         mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
         useShouldOverrideUrlLoading: hasOverrideRegex,
         useOnLoadResource: hasSourceRegex,
@@ -336,7 +354,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           // Cloudflare JS challenge pages often trigger `onLoadStop` first and
           // redirect to the real content 1-5s later. Use the strict shared
           // detector so harmless JSD beacons on loaded 200 pages never stall.
-          while (pollAttempt < 12 &&
+          while (pollAttempt < 20 &&
               deadline.difference(DateTime.now()) >
                   const Duration(milliseconds: 900) &&
               (resultHtml.trim().isEmpty ||
@@ -452,7 +470,25 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
             ),
           ),
         );
-        completer.complete(res ?? const InteractiveBrowserResult());
+        final resolvedResult = res ?? const InteractiveBrowserResult();
+        if (resolvedResult.completed &&
+            resolvedResult.html.trim().isNotEmpty &&
+            QysgBridgeHelpers.antiBotChallengeReason(
+                  statusCode: 200,
+                  body: resolvedResult.html,
+                ) ==
+                null) {
+          _verifiedHandoff.record(
+            requestedUrl: normalized,
+            finalUrl: resolvedResult.finalUrl.isNotEmpty
+                ? resolvedResult.finalUrl
+                : normalized,
+            html: resolvedResult.html,
+            cookies: resolvedResult.cookies,
+            userAgent: resolvedResult.userAgent,
+          );
+        }
+        completer.complete(resolvedResult);
       } catch (_) {
         if (!completer.isCompleted) {
           completer.complete(const InteractiveBrowserResult());

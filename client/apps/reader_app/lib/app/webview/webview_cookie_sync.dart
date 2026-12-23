@@ -4,6 +4,101 @@ import 'package:core_network/core_network.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+/// Short-lived, single-use handoff storing real verified HTML returned by a
+/// visible `InteractiveWebViewScreen` so the immediately following retry can
+/// consume that exact page instead of re-fetching it through an occluded
+/// `HeadlessInAppWebView` (which Cloudflare can re-challenge on iOS).
+class VerifiedPageHandoff {
+  VerifiedPageHandoff({
+    this.ttl = const Duration(seconds: 30),
+  });
+
+  final Duration ttl;
+  _VerifiedSnapshot? _pending;
+
+  void record({
+    required String requestedUrl,
+    required String finalUrl,
+    required String html,
+    Map<String, String> cookies = const <String, String>{},
+    String? userAgent,
+    DateTime? now,
+  }) {
+    if (html.trim().isEmpty) {
+      return;
+    }
+    _pending = _VerifiedSnapshot(
+      requestedUrl: DioHttpClient.normalizeUrlScheme(requestedUrl),
+      finalUrl: DioHttpClient.normalizeUrlScheme(finalUrl),
+      html: html,
+      cookies: Map<String, String>.unmodifiable(cookies),
+      userAgent: userAgent,
+      storedAt: now ?? DateTime.now(),
+    );
+  }
+
+  /// Consumes and clears the snapshot when [url] matches either the exact
+  /// requested/final URL or the same `(path, query)` on a mirror redirect.
+  WebViewFetchResult? consume(String url, {DateTime? now}) {
+    final snap = _pending;
+    if (snap == null) {
+      return null;
+    }
+    final current = now ?? DateTime.now();
+    if (current.difference(snap.storedAt) > ttl) {
+      _pending = null;
+      return null;
+    }
+    final normalized = DioHttpClient.normalizeUrlScheme(url);
+    var matched = normalized == snap.requestedUrl || normalized == snap.finalUrl;
+    if (!matched) {
+      final reqUri = Uri.tryParse(normalized);
+      final snapReqUri = Uri.tryParse(snap.requestedUrl);
+      final snapFinalUri = Uri.tryParse(snap.finalUrl);
+      if (reqUri != null && reqUri.hasScheme && reqUri.host.isNotEmpty) {
+        final reqKey = _pathQueryKey(reqUri);
+        matched = (snapReqUri != null && _pathQueryKey(snapReqUri) == reqKey) ||
+            (snapFinalUri != null && _pathQueryKey(snapFinalUri) == reqKey);
+      }
+    }
+    if (!matched) {
+      return null;
+    }
+    _pending = null;
+    return WebViewFetchResult(
+      html: snap.html,
+      finalUrl: snap.finalUrl.isNotEmpty ? snap.finalUrl : normalized,
+      cookies: snap.cookies,
+      userAgent: snap.userAgent,
+    );
+  }
+
+  static String _pathQueryKey(Uri uri) {
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    return uri.hasQuery ? '$path?${uri.query}' : path;
+  }
+
+  void clear() => _pending = null;
+}
+
+class _VerifiedSnapshot {
+  const _VerifiedSnapshot({
+    required this.requestedUrl,
+    required this.finalUrl,
+    required this.html,
+    required this.cookies,
+    required this.userAgent,
+    required this.storedAt,
+  });
+
+  final String requestedUrl;
+  final String finalUrl;
+  final String html;
+  final Map<String, String> cookies;
+  final String? userAgent;
+  final DateTime storedAt;
+}
+
 /// Shared cookie & User-Agent synchronization helpers for both
 /// `InteractiveWebViewScreen` and `FlutterInAppWebViewBridge`.
 ///

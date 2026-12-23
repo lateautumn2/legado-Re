@@ -108,5 +108,59 @@ void main() {
       expect(report, contains('hasCf=true'));
       expect(report, isNot(contains('k=v')));
     });
+
+    test('VerifiedPageHandoff matches mirror redirect by path+query once and respects TTL', () {
+      final handoff = VerifiedPageHandoff(ttl: const Duration(seconds: 30));
+      final t0 = DateTime(2026, 12, 23, 12, 38, 32);
+      handoff.record(
+        requestedUrl: 'https://www.banzhu999999999.net/book/1/2.html?p=1',
+        finalUrl: 'https://www.banzhu999999999.net/book/1/2.html?p=1',
+        html: '<html><title>第一章</title><body>正文内容</body></html>',
+        cookies: const <String, String>{'cf_clearance': 'tok'},
+        now: t0,
+      );
+
+      // Different chapter path must NOT match.
+      expect(
+        handoff.consume(
+          'https://www.banzhu11111111.net/book/1/3.html?p=1',
+          now: t0.add(const Duration(seconds: 2)),
+        ),
+        isNull,
+      );
+
+      // Mirror domain with identical path+query consumes once.
+      final hit = handoff.consume(
+        'https://www.banzhu11111111.net/book/1/2.html?p=1',
+        now: t0.add(const Duration(seconds: 2)),
+      );
+      expect(hit, isNotNull);
+      expect(hit!.html, contains('正文内容'));
+      expect(hit.finalUrl, 'https://www.banzhu999999999.net/book/1/2.html?p=1');
+
+      // Second consume returns null (single-use).
+      expect(
+        handoff.consume(
+          'https://www.banzhu11111111.net/book/1/2.html?p=1',
+          now: t0.add(const Duration(seconds: 3)),
+        ),
+        isNull,
+      );
+
+      // Expired snapshot is discarded.
+      handoff.record(
+        requestedUrl: 'https://a.example/x',
+        finalUrl: 'https://a.example/x',
+        html: '<html>ok</html>',
+        now: t0,
+      );
+      expect(
+        handoff.consume(
+          'https://a.example/x',
+          now: t0.add(const Duration(seconds: 31)),
+        ),
+        isNull,
+      );
+    });
   });
 }
