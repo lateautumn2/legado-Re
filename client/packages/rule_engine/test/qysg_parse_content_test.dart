@@ -71,4 +71,50 @@ void main() {
     );
     expect(prefixed, 'A 1\n\nB\nC');
   });
+
+  test('QysgBridgeHelpers.antiBotChallengeReason ignores harmless JSD beacons on HTTP 200 pages', () {
+    final realPage = '''
+<html>
+  <head><title>第一章 正文标题</title></head>
+  <body>
+    <div id="content">${'这是一段真实的小说正文内容。' * 500}</div>
+    <script>
+      window.__CF\$cv\$params={r:'abc123',t:'1700000000'};
+      var a=document.createElement('script');
+      a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';
+      document.head.appendChild(a);
+    </script>
+    <script>var b='/cdn-cgi/challenge-platform/h/b/invisible/x.js';</script>
+  </body>
+</html>
+''';
+    expect(
+      QysgBridgeHelpers.antiBotChallengeReason(
+        statusCode: 200,
+        body: realPage,
+      ),
+      isNull,
+    );
+    expect(
+      QysgBridgeHelpers.antiBotChallengeReason(
+        statusCode: 200,
+        body: '<html><head><title>Just a moment...</title></head><body></body></html>',
+      ),
+      'title',
+    );
+    expect(
+      QysgBridgeHelpers.antiBotChallengeReason(
+        statusCode: 200,
+        body: '<html><body><script>window._cf_chl_opt={};</script></body></html>',
+      ),
+      'chl_opt',
+    );
+    expect(
+      QysgBridgeHelpers.antiBotChallengeReason(
+        statusCode: 403,
+        body: '<html><script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script></html>',
+      ),
+      'platform',
+    );
+  });
 }

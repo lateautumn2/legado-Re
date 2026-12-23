@@ -241,7 +241,14 @@ class QysgBridgeHelpers {
     caseSensitive: false,
   );
 
-  static bool isAntiBotChallenge({
+  static final RegExp _jsdBeaconRegex = RegExp(
+    r'/cdn-cgi/challenge-platform/(?:h/[^/]+/)?scripts/jsd/[^\s"\x27<>]*',
+    caseSensitive: false,
+  );
+
+  /// Returns `null` when the response is not an anti-bot challenge, or a short
+  /// sanitized rule tag explaining why it was classified as one (safe for logs).
+  static String? antiBotChallengeReason({
     required int statusCode,
     Map<String, String> headers = const <String, String>{},
     required String body,
@@ -252,7 +259,7 @@ class QysgBridgeHelpers {
     };
     final cfMitigated = lowerHeaders['cf-mitigated'] ?? '';
     if (cfMitigated.contains('challenge')) {
-      return true;
+      return 'cf_mitigated';
     }
 
     final prefix = body.length > 65536 ? body.substring(0, 65536) : body;
@@ -266,17 +273,26 @@ class QysgBridgeHelpers {
         titleLower.contains('please wait... | cloudflare') ||
         titleLower == 'ddos-guard';
 
-    final hasStrictCfDom = lower.contains('_cf_chl_opt') ||
-        lower.contains('/cdn-cgi/challenge-platform/') ||
-        lower.contains('cf-browser-verification') ||
-        lower.contains('id="cf-challenge-running"') ||
-        lower.contains("id='cf-challenge-running'") ||
-        lower.contains('checking your browser before accessing');
+    final withoutJsd = lower.replaceAll(_jsdBeaconRegex, '');
+    final hasActivePlatform = withoutJsd.contains('/cdn-cgi/challenge-platform/');
 
-    final hasChallengeFormOrTurnstile = hasStrictCfDom ||
-        lower.contains('id="challenge-form"') ||
-        lower.contains("id='challenge-form'") ||
-        lower.contains('class="cf-turnstile"') ||
+    String? strictDomReason() {
+      if (lower.contains('_cf_chl_opt')) return 'chl_opt';
+      if (lower.contains('cf-browser-verification')) return 'browser_verif';
+      if (lower.contains('id="cf-challenge-running"') ||
+          lower.contains("id='cf-challenge-running'")) {
+        return 'challenge_running';
+      }
+      if (lower.contains('checking your browser before accessing')) {
+        return 'checking_browser';
+      }
+      return null;
+    }
+
+    final strictReason = strictDomReason();
+    final hasForm = lower.contains('id="challenge-form"') ||
+        lower.contains("id='challenge-form'");
+    final hasTurnstile = lower.contains('class="cf-turnstile"') ||
         lower.contains("class='cf-turnstile'") ||
         lower.contains('challenges.cloudflare.com/turnstile');
 
@@ -287,24 +303,47 @@ class QysgBridgeHelpers {
         statusCode == 202;
 
     if (isChallengeStatus) {
-      if (isChallengeTitle || hasChallengeFormOrTurnstile) {
-        return true;
-      }
+      if (isChallengeTitle) return 'title';
+      if (strictReason != null) return strictReason;
+      if (hasActivePlatform) return 'platform';
+      if (hasForm) return 'form';
+      if (hasTurnstile) return 'turnstile';
       if (server.contains('cloudflare') &&
           (lower.contains('enable javascript and cookies to continue') ||
               lower.contains('cf-challenge') ||
               lower.contains('turnstile/v0/api.js'))) {
-        return true;
+        return 'cf_js';
       }
-      return false;
+      return null;
     }
 
     if (statusCode == 200) {
-      return isChallengeTitle || hasStrictCfDom;
+      if (isChallengeTitle) return 'title';
+      if (strictReason != null) return strictReason;
+      // Only treat `/cdn-cgi/challenge-platform/` (excluding harmless JSD
+      // telemetry beacons) as a challenge on HTTP 200 when the page does not
+      // already carry a normal non-challenge document title.
+      if (hasActivePlatform && titleLower.isEmpty) return 'platform';
+      if (hasActivePlatform && withoutJsd.contains('/orchestrate/chl_page')) {
+        return 'chl_page';
+      }
+      return null;
     }
 
-    return false;
+    return null;
   }
+
+  static bool isAntiBotChallenge({
+    required int statusCode,
+    Map<String, String> headers = const <String, String>{},
+    required String body,
+  }) =>
+      antiBotChallengeReason(
+        statusCode: statusCode,
+        headers: headers,
+        body: body,
+      ) !=
+      null;
 }
 
 class QysgResultMapper {

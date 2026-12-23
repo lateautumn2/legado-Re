@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/webview/interactive_webview_screen.dart';
 import 'package:reader_app/app/webview/webview_cookie_sync.dart';
+import 'package:rule_engine/rule_engine.dart' show QysgBridgeHelpers;
 
 class FlutterInAppWebViewBridge implements WebViewBridgePort {
   FlutterInAppWebViewBridge({
@@ -291,6 +292,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
       final controller = headless.webViewController;
       var resultHtml = '';
       var finalUrl = normalizedUrl;
+      var pollAttempt = 0;
       if (controller != null) {
         try {
           final u = await controller.getUrl().timeout(
@@ -329,17 +331,17 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
           } catch (_) {}
 
           // Cloudflare JS challenge pages often trigger `onLoadStop` first and
-          // redirect to the real content 1-5s later. Poll briefly instead of
-          // discarding the headless fetch prematurely.
-          var pollAttempt = 0;
+          // redirect to the real content 1-5s later. Use the strict shared
+          // detector so harmless JSD beacons on loaded 200 pages never stall.
           while (pollAttempt < 12 &&
               deadline.difference(DateTime.now()) >
                   const Duration(milliseconds: 900) &&
               (resultHtml.trim().isEmpty ||
-                  resultHtml.contains('Just a moment') ||
-                  resultHtml.contains('cf-browser-verification') ||
-                  resultHtml.contains('cf-challenge') ||
-                  resultHtml.contains('__cf_chl'))) {
+                  QysgBridgeHelpers.antiBotChallengeReason(
+                        statusCode: 200,
+                        body: resultHtml,
+                      ) !=
+                      null)) {
             pollAttempt++;
             await Future<void>.delayed(const Duration(milliseconds: 500));
             try {
@@ -376,16 +378,17 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         <String>[normalizedUrl, finalUrl],
         resolvedUa,
       );
-      final stillChallenged =
-          resultHtml.contains('Just a moment') ||
-          resultHtml.contains('cf-browser-verification') ||
-          resultHtml.contains('cf-challenge') ||
-          resultHtml.contains('__cf_chl');
+      final cfReason = QysgBridgeHelpers.antiBotChallengeReason(
+        statusCode: 200,
+        body: resultHtml,
+      );
       CloudflareDiagnostics.instance.record('headless_fetch', <String, Object?>{
         'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
         'final': CloudflareDiagnostics.sanitizeOrigin(finalUrl),
         'htmlLen': resultHtml.length,
-        'cfPage': stillChallenged,
+        'polls': pollAttempt,
+        'cfPage': cfReason != null,
+        'reason': cfReason ?? 'none',
         'hasCf': cookies['cf_clearance']?.isNotEmpty ?? false,
         'ua': CloudflareDiagnostics.summarizeUserAgent(resolvedUa),
       });

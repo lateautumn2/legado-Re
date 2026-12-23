@@ -141,14 +141,16 @@ class LocalRuleExecutor implements SourceExecutor {
           headers: request.headers,
           timeout: SourceRequestDeadline.limitTransportTimeout(request.timeout)!,
         );
-        final fallbackChallenged = QysgBridgeHelpers.isAntiBotChallenge(
+        final fallbackReason = QysgBridgeHelpers.antiBotChallengeReason(
           statusCode: 200,
           body: fetched.html,
         );
+        final fallbackChallenged = fallbackReason != null;
         CloudflareDiagnostics.instance.record('http_cf_fb', <String, Object?>{
           'origin': CloudflareDiagnostics.sanitizeOrigin(request.url),
           'htmlLen': fetched.html.length,
           'cfPage': fallbackChallenged,
+          'reason': fallbackReason ?? 'none',
         });
         if (fetched.html.isNotEmpty && !fallbackChallenged) {
           return NetworkResponse(
