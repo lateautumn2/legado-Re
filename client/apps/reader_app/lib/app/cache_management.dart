@@ -102,24 +102,19 @@ class AppCacheManagement {
   ];
 
   Future<int> _measureImageCacheBytes() async =>
-      PaintingBinding.instance.imageCache.currentSizeBytes +
-      (bookCovers?.memorySizeBytes ?? 0) +
-      (await bookCovers?.sizeBytes() ?? 0);
+      await bookCovers?.sizeBytes() ?? 0;
 
   List<CacheCategory> get categories => [
     CacheCategory(
       title: '图片缓存',
-      description: '在线封面磁盘缓存及封面、插图、漫画内存缓存（不含自定义上传封面）',
+      description: '在线封面磁盘缓存（不含自定义上传封面）',
       icon: Icons.image_outlined,
       group: CacheGroup.safe,
       measureBytes: _measureImageCacheBytes,
       measure: () async => formatSize(await _measureImageCacheBytes()),
       clear: () async {
-        final cache = PaintingBinding.instance.imageCache;
-        cache.clear();
-        cache.clearLiveImages();
         await bookCovers?.clear();
-        return '已清理图片缓存';
+        return '已清理图片磁盘缓存';
       },
     ),
     CacheCategory(
