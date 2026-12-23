@@ -1202,15 +1202,37 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                       height: AppMetrics.tapTarget + 2,
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       decoration: BoxDecoration(
-                        color: tokens.cardSurface.withValues(alpha: 0.92),
+                        color: isLiquid
+                            ? tokens.cardSurface.withValues(
+                                alpha:
+                                    ThemeData.estimateBrightnessForColor(
+                                          tokens.canvasBg,
+                                        ) ==
+                                        Brightness.dark
+                                    ? 0.42
+                                    : 0.46,
+                              )
+                            : tokens.cardSurface.withValues(alpha: 0.92),
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
-                          color: tokens.hairlineBorder,
+                          color: isLiquid
+                              ? Colors.white.withValues(
+                                  alpha:
+                                      ThemeData.estimateBrightnessForColor(
+                                            tokens.canvasBg,
+                                          ) ==
+                                          Brightness.dark
+                                      ? 0.26
+                                      : 0.68,
+                                )
+                              : tokens.hairlineBorder,
                           width: tokens.hairlineWidth,
                         ),
                         boxShadow: <BoxShadow>[
                           BoxShadow(
-                            color: tokens.shadowColor,
+                            color: tokens.shadowColor.withValues(
+                              alpha: isLiquid ? 0.12 : tokens.shadowColor.a,
+                            ),
                             blurRadius: 14,
                             spreadRadius: -4,
                             offset: const Offset(0, 4),
@@ -1540,24 +1562,32 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
           ),
         ),
         if (_batchMode)
-          Container(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              8,
-              16,
-              MediaQuery.paddingOf(context).bottom +
-                  AdaptiveShell.floatingDockReserveHeight +
+          ClipRect(
+            child: BackdropFilter(
+              enabled: isLiquid,
+              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              child: Container(
+                padding: EdgeInsets.fromLTRB(
+                  16,
                   8,
-            ),
-            decoration: BoxDecoration(
-              color: tokens.cardSurface,
-              border: Border(
-                top: BorderSide(
-                  color: tokens.hairlineBorder,
-                  width: tokens.hairlineWidth,
+                  16,
+                  MediaQuery.paddingOf(context).bottom +
+                      AdaptiveShell.floatingDockReserveHeight +
+                      8,
                 ),
-              ),
-            ),
+                decoration: BoxDecoration(
+                  color: isLiquid
+                      ? tokens.cardSurface.withValues(alpha: 0.56)
+                      : tokens.cardSurface,
+                  border: Border(
+                    top: BorderSide(
+                      color: isLiquid
+                          ? Colors.white.withValues(alpha: 0.28)
+                          : tokens.hairlineBorder,
+                      width: tokens.hairlineWidth,
+                    ),
+                  ),
+                ),
             child: Wrap(
               spacing: 8,
               runSpacing: 6,
@@ -1593,6 +1623,8 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                   }),
                 ),
               ],
+            ),
+              ),
             ),
           ),
       ],

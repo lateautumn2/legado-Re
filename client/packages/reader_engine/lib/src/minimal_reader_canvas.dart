@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
@@ -1379,40 +1380,51 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
                   Positioned.fill(
                     child: Center(
                       child: IgnorePointer(
-                        child: Container(
-                          key: const ValueKey('reader-chapter-loading'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.cardSurface.withValues(alpha: 0.94),
-                            borderRadius: BorderRadius.circular(99),
-                            border: Border.all(
-                              color: tokens.hairlineBorder,
-                              width: tokens.hairlineWidth,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: BackdropFilter(
+                            enabled: tokens.appStyle == AppStyle.liquidGlass,
+                            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                            child: Container(
+                              key: const ValueKey('reader-chapter-loading'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.appStyle == AppStyle.liquidGlass
+                                    ? tokens.cardSurface.withValues(alpha: 0.44)
+                                    : tokens.cardSurface.withValues(alpha: 0.94),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: tokens.appStyle == AppStyle.liquidGlass
+                                      ? Colors.white.withValues(alpha: 0.36)
+                                      : tokens.hairlineBorder,
+                                  width: tokens.hairlineWidth,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 1.8,
+                                      color: tokens.accent,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '正在加载章节...',
+                                    style: TextStyle(
+                                      color: tokens.inkSecondary,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.8,
-                                  color: tokens.accent,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '正在加载章节...',
-                                style: TextStyle(
-                                  color: tokens.inkSecondary,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ],
                           ),
                         ),
                       ),

@@ -372,12 +372,21 @@ class CapsuleMaterialTabBar extends StatelessWidget {
     final tokens = context.tokens;
     final finish = AppComponentStyle.of(context);
     final radius = finish.radius(tokens, AppSurfaceRole.pill);
+    final isLiquid = finish.style == AppStyle.liquidGlass;
     return Container(
       height: 40,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: tokens.cardSurfaceSubtle,
+        color: isLiquid
+            ? tokens.cardSurfaceSubtle.withValues(alpha: .58)
+            : tokens.cardSurfaceSubtle,
         borderRadius: radius,
+        border: isLiquid
+            ? Border.all(
+                color: Colors.white.withValues(alpha: .16),
+                width: .8,
+              )
+            : null,
       ),
       child: TabBar(
         controller: controller,

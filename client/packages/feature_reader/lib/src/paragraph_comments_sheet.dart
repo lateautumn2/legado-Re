@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:core_domain/core_domain.dart';
 import 'package:design_system/design_system.dart';
@@ -114,6 +115,11 @@ class _ParagraphCommentsWebSheetState
     final canOpenExternal =
         widget.onRunSourceAction != null || (url != null && widget.onOpenWebUrl != null);
 
+    final isLiquid = tokens.appStyle == AppStyle.liquidGlass;
+    final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+        Brightness.dark;
+    const sheetRadius = BorderRadius.vertical(top: Radius.circular(20));
+
     return Align(
       alignment: Alignment.bottomCenter,
       heightFactor: 1.0,
@@ -124,14 +130,26 @@ class _ParagraphCommentsWebSheetState
           maxHeight: size.height * 0.55,
           minHeight: size.height * 0.30,
         ),
-        child: Material(
-          color: tokens.cardSurface,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-            side: BorderSide(color: tokens.hairlineBorder, width: 0.6),
-          ),
-          child: Column(
+        child: ClipRRect(
+          borderRadius: sheetRadius,
+          child: BackdropFilter(
+            enabled: isLiquid,
+            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: Material(
+              color: isLiquid
+                  ? tokens.cardSurface.withValues(alpha: isDark ? 0.56 : 0.62)
+                  : tokens.cardSurface,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: sheetRadius,
+                side: BorderSide(
+                  color: isLiquid
+                      ? Colors.white.withValues(alpha: isDark ? 0.28 : 0.68)
+                      : tokens.hairlineBorder,
+                  width: isLiquid ? 0.9 : 0.6,
+                ),
+              ),
+              child: Column(
             children: <Widget>[
               SizedBox(
                 height: 36,
@@ -243,6 +261,8 @@ class _ParagraphCommentsWebSheetState
                       ),
               ),
             ],
+          ),
+            ),
           ),
         ),
       ),

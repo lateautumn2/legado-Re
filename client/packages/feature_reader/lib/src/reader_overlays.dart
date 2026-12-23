@@ -43,6 +43,7 @@ class ReaderHeadOverlay extends StatelessWidget {
             child: FloatingCard(
               padding: const EdgeInsets.fromLTRB(6, 7, 8, 7),
               borderRadius: 16,
+              role: AppSurfaceRole.nav,
               child: Row(
                 children: <Widget>[
                   Semantics(
@@ -317,6 +318,7 @@ class _ReaderBottomDockState extends State<ReaderBottomDock> {
                 FloatingCard(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 9),
                   borderRadius: 22,
+                  role: AppSurfaceRole.nav,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
@@ -513,76 +515,90 @@ class ReaderRightEdgeDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final isLiquid = tokens.appStyle == AppStyle.liquidGlass;
+    final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+        Brightness.dark;
+    const dockRadius = BorderRadius.only(
+      topLeft: Radius.circular(18),
+      bottomLeft: Radius.circular(18),
+    );
+    final edgeBorder = isLiquid
+        ? Colors.white.withValues(alpha: isDark ? 0.28 : 0.70)
+        : tokens.hairlineBorder;
+    final inner = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _EdgeDockButton(
+          icon: isTtsActive
+              ? Icons.headphones_rounded
+              : Icons.headphones_outlined,
+          tooltip: '听书',
+          selected: isTtsActive,
+          onTap: onToggleTts,
+        ),
+        SizedBox(
+          width: 30,
+          child: Divider(
+            height: tokens.hairlineWidth,
+            thickness: tokens.hairlineWidth,
+            color: tokens.hairlineBorder,
+          ),
+        ),
+        _EdgeDockButton(
+          icon: isAutoTurnActive
+              ? Icons.pause_circle_outline_rounded
+              : Icons.play_circle_outline_rounded,
+          tooltip: isAutoTurnActive ? '暂停自动阅读（每 $autoTurnSeconds 秒）' : '自动阅读',
+          selected: isAutoTurnActive,
+          onTap: onToggleAutoTurn,
+        ),
+        SizedBox(
+          width: 30,
+          child: Divider(
+            height: tokens.hairlineWidth,
+            thickness: tokens.hairlineWidth,
+            color: tokens.hairlineBorder,
+          ),
+        ),
+        _EdgeDockButton(
+          icon: isDarkTheme
+              ? Icons.light_mode_outlined
+              : Icons.dark_mode_outlined,
+          tooltip: isDarkTheme ? '切换白天模式' : '切换夜间模式',
+          selected: false,
+          onTap: onToggleDayNight,
+        ),
+      ],
+    );
     return Container(
       decoration: BoxDecoration(
-        color: tokens.cardSurface.withValues(alpha: 0.94),
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(18),
-          bottomLeft: Radius.circular(18),
-        ),
+        color: isLiquid
+            ? tokens.cardSurface.withValues(alpha: isDark ? 0.44 : 0.36)
+            : tokens.cardSurface.withValues(alpha: 0.94),
+        borderRadius: dockRadius,
         border: Border(
-          top: BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth),
-          left: BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth),
-          bottom: BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth),
+          top: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
+          left: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
+          bottom: BorderSide(color: edgeBorder, width: tokens.hairlineWidth),
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: tokens.shadowColor,
+            color: tokens.shadowColor.withValues(
+              alpha: isLiquid ? (isDark ? 0.40 : 0.14) : tokens.shadowColor.a,
+            ),
             blurRadius: 18,
             offset: const Offset(-2, 6),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(18),
-          bottomLeft: Radius.circular(18),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _EdgeDockButton(
-              icon: isTtsActive
-                  ? Icons.headphones_rounded
-                  : Icons.headphones_outlined,
-              tooltip: '听书',
-              selected: isTtsActive,
-              onTap: onToggleTts,
-            ),
-            SizedBox(
-              width: 30,
-              child: Divider(
-                height: tokens.hairlineWidth,
-                thickness: tokens.hairlineWidth,
-                color: tokens.hairlineBorder,
-              ),
-            ),
-            _EdgeDockButton(
-              icon: isAutoTurnActive
-                  ? Icons.pause_circle_outline_rounded
-                  : Icons.play_circle_outline_rounded,
-              tooltip: isAutoTurnActive ? '暂停自动阅读（每 $autoTurnSeconds 秒）' : '自动阅读',
-              selected: isAutoTurnActive,
-              onTap: onToggleAutoTurn,
-            ),
-            SizedBox(
-              width: 30,
-              child: Divider(
-                height: tokens.hairlineWidth,
-                thickness: tokens.hairlineWidth,
-                color: tokens.hairlineBorder,
-              ),
-            ),
-            _EdgeDockButton(
-              icon: isDarkTheme
-                  ? Icons.light_mode_outlined
-                  : Icons.dark_mode_outlined,
-              tooltip: isDarkTheme ? '切换白天模式' : '切换夜间模式',
-              selected: false,
-              onTap: onToggleDayNight,
-            ),
-          ],
-        ),
+        borderRadius: dockRadius,
+        child: isLiquid
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: inner,
+              )
+            : inner,
       ),
     );
   }
@@ -705,12 +721,33 @@ class _ReaderLockOverlayState extends State<ReaderLockOverlay>
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(99),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                  filter: ImageFilter.blur(
+                    sigmaX: tokens.appStyle == AppStyle.liquidGlass ? 12 : 10,
+                    sigmaY: tokens.appStyle == AppStyle.liquidGlass ? 12 : 10,
+                  ),
                   child: Material(
-                    color: tokens.cardSurface.withValues(alpha: 0.80),
+                    color: tokens.appStyle == AppStyle.liquidGlass
+                        ? tokens.cardSurface.withValues(
+                            alpha: ThemeData.estimateBrightnessForColor(
+                                      tokens.canvasBg,
+                                    ) ==
+                                    Brightness.dark
+                                ? 0.44
+                                : 0.42,
+                          )
+                        : tokens.cardSurface.withValues(alpha: 0.80),
                     shape: StadiumBorder(
                       side: BorderSide(
-                        color: tokens.hairlineBorder,
+                        color: tokens.appStyle == AppStyle.liquidGlass
+                            ? Colors.white.withValues(
+                                alpha: ThemeData.estimateBrightnessForColor(
+                                          tokens.canvasBg,
+                                        ) ==
+                                        Brightness.dark
+                                    ? 0.30
+                                    : 0.72,
+                              )
+                            : tokens.hairlineBorder,
                         width: tokens.hairlineWidth,
                       ),
                     ),
@@ -822,54 +859,77 @@ class ReaderSelectionActionBubble extends StatelessWidget {
       (icon: Icons.edit_note_rounded, label: '笔记', onTap: onNote),
     ];
 
+    final isLiquid = tokens.appStyle == AppStyle.liquidGlass;
+    final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+        Brightness.dark;
+    final bubbleFill = isLiquid
+        ? tokens.cardSurface.withValues(alpha: isDark ? 0.48 : 0.44)
+        : tokens.cardSurface;
+    final bubbleBorder = isLiquid
+        ? Colors.white.withValues(alpha: isDark ? 0.28 : 0.72)
+        : tokens.hairlineBorder;
+    final bubbleRow = Row(
+      children: actions.map((action) {
+        return Expanded(
+          child: Semantics(
+            label: action.label,
+            button: true,
+            child: AppPressInkWell(
+              onTap: action.onTap,
+              borderRadius: BorderRadius.circular(10),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Icon(action.icon, size: 17, color: tokens.inkPrimary),
+                  const SizedBox(height: 2),
+                  Text(
+                    action.label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: tokens.inkSecondary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }).toList(growable: false),
+    );
     final card = Container(
       width: bubbleWidth,
       height: bubbleHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
-        color: tokens.cardSurface,
+        color: bubbleFill,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: tokens.hairlineBorder,
+          color: bubbleBorder,
           width: tokens.hairlineWidth,
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: tokens.shadowColor.withValues(alpha: 0.22),
+            color: tokens.shadowColor.withValues(alpha: isLiquid ? 0.16 : 0.22),
             blurRadius: 24,
             offset: const Offset(0, 8),
           ),
         ],
       ),
-      child: Row(
-        children: actions.map((action) {
-          return Expanded(
-            child: Semantics(
-              label: action.label,
-              button: true,
-              child: AppPressInkWell(
-                onTap: action.onTap,
-                borderRadius: BorderRadius.circular(10),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Icon(action.icon, size: 17, color: tokens.inkPrimary),
-                    const SizedBox(height: 2),
-                    Text(
-                      action.label,
-                      maxLines: 1,
-                      style: TextStyle(
-                        color: tokens.inkSecondary,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: isLiquid
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: bubbleRow,
                 ),
+              )
+            : Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: bubbleRow,
               ),
-            ),
-          );
-        }).toList(growable: false),
       ),
     );
 
@@ -879,19 +939,19 @@ class ReaderSelectionActionBubble extends StatelessWidget {
         width: 10,
         height: 10,
         decoration: BoxDecoration(
-          color: tokens.cardSurface,
+          color: bubbleFill,
           border: Border(
             top: flipBelow
-                ? BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth)
+                ? BorderSide(color: bubbleBorder, width: tokens.hairlineWidth)
                 : BorderSide.none,
             left: flipBelow
-                ? BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth)
+                ? BorderSide(color: bubbleBorder, width: tokens.hairlineWidth)
                 : BorderSide.none,
             right: !flipBelow
-                ? BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth)
+                ? BorderSide(color: bubbleBorder, width: tokens.hairlineWidth)
                 : BorderSide.none,
             bottom: !flipBelow
-                ? BorderSide(color: tokens.hairlineBorder, width: tokens.hairlineWidth)
+                ? BorderSide(color: bubbleBorder, width: tokens.hairlineWidth)
                 : BorderSide.none,
           ),
         ),

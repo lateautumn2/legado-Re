@@ -57,6 +57,8 @@ class FloatingCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: content,
       ),
+      borderRadius: borderRadius,
+      elevated: elevated,
     );
     return Container(
       margin: margin,

@@ -193,7 +193,7 @@ class AppComponentStyle {
     final fill = isLiquid && !compact && !selected && color == null
         ? baseFill.withValues(
             alpha: isFloatingOverlay
-                ? (isDark ? .34 : .26)
+                ? (isDark ? .44 : .36)
                 : (isDark ? .32 : .40),
           )
         : baseFill;
@@ -272,14 +272,23 @@ class AppComponentStyle {
 
   /// Translucent iOS-like frosted blur + directional Fresnel rim on glass chrome,
   /// and lightweight specular rim + lens highlight on liquid cards.
-  Widget adorn(AppTokens tokens, AppSurfaceRole role, Widget child) {
+  ///
+  /// Pass [borderRadius] and [elevated] to match [decoration] so custom-radius
+  /// or flat cards never suffer mismatched outer shadow cutouts.
+  Widget adorn(
+    AppTokens tokens,
+    AppSurfaceRole role,
+    Widget child, {
+    double? borderRadius,
+    bool elevated = true,
+  }) {
     if (_compact(role)) {
       return child;
     }
+    final resolvedRadius = radius(tokens, role, borderRadius);
     if (style == AppStyle.liquidGlass) {
       final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
           Brightness.dark;
-      final resolvedRadius = radius(tokens, role);
       final isOverlay =
           role == AppSurfaceRole.nav ||
           role == AppSurfaceRole.sheet ||
@@ -293,31 +302,33 @@ class AppComponentStyle {
         ),
         child: child,
       );
-      final shadow = _OuterGlassShadowPainter(
-        radius: resolvedRadius,
-        color: tokens.shadowColor.withValues(
-          alpha: isOverlay ? (isDark ? .42 : .16) : (isDark ? .30 : .10),
-        ),
-        blurRadius: isOverlay ? 20 : 14,
-        offset: Offset(0, isOverlay ? 9 : 5),
-      );
+      final shadow = elevated
+          ? _OuterGlassShadowPainter(
+              radius: resolvedRadius,
+              color: tokens.shadowColor.withValues(
+                alpha: isOverlay ? (isDark ? .42 : .16) : (isDark ? .30 : .10),
+              ),
+              blurRadius: isOverlay ? 20 : 14,
+              offset: Offset(0, isOverlay ? 9 : 5),
+            )
+          : null;
       if (isOverlay) {
         // Keep the outer shadow strictly OUTSIDE ClipRRect + BackdropFilter so
         // it actually paints around the glass and never triggers readback artifacts.
-        return CustomPaint(
-          painter: shadow,
-          child: RepaintBoundary(
-            child: ClipRRect(
-              borderRadius: resolvedRadius,
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7),
-                child: rim,
-              ),
+        final glassBody = RepaintBoundary(
+          child: ClipRRect(
+            borderRadius: resolvedRadius,
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              child: rim,
             ),
           ),
         );
+        return shadow == null
+            ? glassBody
+            : CustomPaint(painter: shadow, child: glassBody);
       }
-      return CustomPaint(painter: shadow, child: rim);
+      return shadow == null ? rim : CustomPaint(painter: shadow, child: rim);
     }
     if (style != AppStyle.aurora) {
       return child;
@@ -325,7 +336,7 @@ class AppComponentStyle {
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        borderRadius: radius(tokens, role),
+        borderRadius: resolvedRadius,
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
