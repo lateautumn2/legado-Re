@@ -162,5 +162,56 @@ void main() {
         isNull,
       );
     });
+
+    test('HeadlessChallengeCooldown clears mirror source hosts when target host verifies', () {
+      final cooldown = HeadlessChallengeCooldown(
+        duration: const Duration(seconds: 8),
+      );
+      final t0 = DateTime(2026, 12, 23, 15, 59, 0);
+      const cfResult = WebViewFetchResult(
+        html: '<html><title>请稍候</title></html>',
+        finalUrl: 'https://www.banzhu999999999.net/book/1.html',
+      );
+      cooldown.record(
+        <String>[
+          'https://www.banzhu11111111.net/book/1.html',
+          'https://www.banzhu999999999.net/book/1.html',
+        ],
+        cfResult,
+        now: t0,
+      );
+
+      expect(
+        cooldown.check(
+          'https://www.banzhu11111111.net/other.html',
+          now: t0.add(const Duration(seconds: 2)),
+        ),
+        isNotNull,
+      );
+
+      // Verifying only the redirected target host must also clear the mirror host.
+      cooldown.clearForUrls(<String>['https://www.banzhu999999999.net/']);
+      expect(
+        cooldown.check(
+          'https://www.banzhu11111111.net/other.html',
+          now: t0.add(const Duration(seconds: 3)),
+        ),
+        isNull,
+      );
+
+      // Expires naturally after duration.
+      cooldown.record(
+        <String>['https://www.banzhu11111111.net/book/2.html'],
+        cfResult,
+        now: t0,
+      );
+      expect(
+        cooldown.check(
+          'https://www.banzhu11111111.net/book/2.html',
+          now: t0.add(const Duration(seconds: 9)),
+        ),
+        isNull,
+      );
+    });
   });
 }

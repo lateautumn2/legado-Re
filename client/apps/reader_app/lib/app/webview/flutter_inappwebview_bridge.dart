@@ -24,47 +24,8 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
   Future<void> _interactiveLock = Future<void>.value();
   Future<void> _headlessLock = Future<void>.value();
   final VerifiedPageHandoff _verifiedHandoff = VerifiedPageHandoff();
-  final Map<String, ({DateTime until, WebViewFetchResult result})>
-      _challengeCooldowns =
-      <String, ({DateTime until, WebViewFetchResult result})>{};
-
-  static const Duration _challengeCooldownDuration = Duration(seconds: 30);
-
-  void _clearCooldownForUrls(Iterable<String> urls) {
-    for (final raw in urls) {
-      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
-      if (parsed == null || parsed.host.isEmpty) continue;
-      final host = WebViewCookieSync.normalizeDomain(parsed.host);
-      _challengeCooldowns.remove(host);
-      final reg = HostUserAgentStore.registrableDomain(host);
-      if (reg != null) {
-        _challengeCooldowns.remove(reg);
-      }
-    }
-  }
-
-  void _recordCooldown(Iterable<String> urls, WebViewFetchResult result) {
-    final until = DateTime.now().add(_challengeCooldownDuration);
-    for (final raw in urls) {
-      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
-      if (parsed == null || parsed.host.isEmpty) continue;
-      final host = WebViewCookieSync.normalizeDomain(parsed.host);
-      _challengeCooldowns[host] = (until: until, result: result);
-    }
-  }
-
-  WebViewFetchResult? _checkCooldown(String url) {
-    final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
-    if (parsed == null || parsed.host.isEmpty) return null;
-    final host = WebViewCookieSync.normalizeDomain(parsed.host);
-    final entry = _challengeCooldowns[host];
-    if (entry == null) return null;
-    if (DateTime.now().isAfter(entry.until)) {
-      _challengeCooldowns.remove(host);
-      return null;
-    }
-    return entry.result;
-  }
+  final HeadlessChallengeCooldown _challengeCooldown =
+      HeadlessChallengeCooldown();
 
   @override
   Future<String> getDefaultUserAgent() async {
@@ -245,6 +206,10 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     if (isPlainHtmlFetch) {
       final handedOff = _verifiedHandoff.consume(normalizedUrl);
       if (handedOff != null) {
+        _challengeCooldown.clearForUrls(<String>[
+          normalizedUrl,
+          handedOff.finalUrl,
+        ]);
         CloudflareDiagnostics.instance.record('headless_handoff', <String, Object?>{
           'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
           'final': CloudflareDiagnostics.sanitizeOrigin(handedOff.finalUrl),
@@ -254,7 +219,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         });
         return handedOff;
       }
-      final cooling = _checkCooldown(normalizedUrl);
+      final cooling = _challengeCooldown.check(normalizedUrl);
       if (cooling != null) {
         CloudflareDiagnostics.instance.record('headless_cooldown', <String, Object?>{
           'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
@@ -505,9 +470,9 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         userAgent: resolvedUa.isEmpty ? null : resolvedUa,
       );
       if (isPlainHtmlFetch && cfReason != null) {
-        _recordCooldown(<String>[normalizedUrl, finalUrl], fetchResult);
+        _challengeCooldown.record(<String>[normalizedUrl, finalUrl], fetchResult);
       } else if (isPlainHtmlFetch) {
-        _clearCooldownForUrls(<String>[normalizedUrl, finalUrl]);
+        _challengeCooldown.clearForUrls(<String>[normalizedUrl, finalUrl]);
       }
       return fetchResult;
     } finally {
@@ -575,7 +540,10 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         );
         final resolvedResult = res ?? const InteractiveBrowserResult();
         if (resolvedResult.completed) {
-          _clearCooldownForUrls(<String>[normalized, resolvedResult.finalUrl]);
+          _challengeCooldown.clearForUrls(<String>[
+            normalized,
+            resolvedResult.finalUrl,
+          ]);
         }
         if (resolvedResult.completed &&
             resolvedResult.html.trim().isNotEmpty &&

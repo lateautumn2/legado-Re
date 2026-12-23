@@ -102,6 +102,79 @@ class _VerifiedSnapshot {
   final DateTime storedAt;
 }
 
+/// Short per-host cooldown circuit breaker preventing back-to-back CPU-heavy
+/// `HeadlessInAppWebView` loops when Cloudflare returns a challenge page.
+/// Clearing a verified target host also clears any mirror/source host whose
+/// cached `finalUrl` redirected to that target host.
+class HeadlessChallengeCooldown {
+  HeadlessChallengeCooldown({
+    this.duration = const Duration(seconds: 8),
+  });
+
+  final Duration duration;
+  final Map<String, ({DateTime until, WebViewFetchResult result})> _entries =
+      <String, ({DateTime until, WebViewFetchResult result})>{};
+
+  void record(
+    Iterable<String> urls,
+    WebViewFetchResult result, {
+    DateTime? now,
+  }) {
+    final until = (now ?? DateTime.now()).add(duration);
+    for (final raw in urls) {
+      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
+      if (parsed == null || parsed.host.isEmpty) continue;
+      _entries[WebViewCookieSync.normalizeDomain(parsed.host)] = (
+        until: until,
+        result: result,
+      );
+    }
+  }
+
+  WebViewFetchResult? check(String url, {DateTime? now}) {
+    final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
+    if (parsed == null || parsed.host.isEmpty) return null;
+    final host = WebViewCookieSync.normalizeDomain(parsed.host);
+    final entry = _entries[host];
+    if (entry == null) return null;
+    if ((now ?? DateTime.now()).isAfter(entry.until)) {
+      _entries.remove(host);
+      return null;
+    }
+    return entry.result;
+  }
+
+  void clearForUrls(Iterable<String> urls) {
+    final targetHosts = <String>{};
+    for (final raw in urls) {
+      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
+      if (parsed == null || parsed.host.isEmpty) continue;
+      final host = WebViewCookieSync.normalizeDomain(parsed.host);
+      targetHosts.add(host);
+      final reg = HostUserAgentStore.registrableDomain(host);
+      if (reg != null) {
+        targetHosts.add(reg);
+      }
+    }
+    if (targetHosts.isEmpty) return;
+    _entries.removeWhere((key, entry) {
+      if (targetHosts.contains(key)) return true;
+      final finalParsed = Uri.tryParse(
+        DioHttpClient.normalizeUrlScheme(entry.result.finalUrl),
+      );
+      if (finalParsed != null && finalParsed.host.isNotEmpty) {
+        final finalHost = WebViewCookieSync.normalizeDomain(finalParsed.host);
+        if (targetHosts.contains(finalHost)) return true;
+        final finalReg = HostUserAgentStore.registrableDomain(finalHost);
+        if (finalReg != null && targetHosts.contains(finalReg)) return true;
+      }
+      return false;
+    });
+  }
+
+  void clearAll() => _entries.clear();
+}
+
 /// Shared cookie & User-Agent synchronization helpers for both
 /// `InteractiveWebViewScreen` and `FlutterInAppWebViewBridge`.
 ///
