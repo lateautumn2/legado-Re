@@ -1,0 +1,112 @@
+import 'package:core_network/core_network.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:reader_app/app/webview/webview_cookie_sync.dart';
+
+void main() {
+  group('WebViewCookieSync', () {
+    test('cookieDomainMatchesHost matches exact and valid parent domains only', () {
+      expect(
+        WebViewCookieSync.cookieDomainMatchesHost('example.com', 'example.com'),
+        isTrue,
+      );
+      expect(
+        WebViewCookieSync.cookieDomainMatchesHost('.example.com', 'm.example.com'),
+        isTrue,
+      );
+      expect(
+        WebViewCookieSync.cookieDomainMatchesHost('other.com', 'm.example.com'),
+        isFalse,
+      );
+      expect(
+        WebViewCookieSync.cookieDomainMatchesHost('.com', 'm.example.com'),
+        isFalse,
+      );
+      expect(
+        WebViewCookieSync.cookieDomainMatchesHost('.com.cn', 'm.example.com.cn'),
+        isFalse,
+      );
+    });
+
+    test('matchCookiesForUrls captures HttpOnly dot-domain cf_clearance', () {
+      final snapshot = WebViewCookieSync.matchCookiesForUrls(
+        allCookies: <Cookie>[
+          Cookie(
+            name: 'cf_clearance',
+            value: 'ios-clearance-token',
+            domain: '.example.com',
+            path: '/',
+            isHttpOnly: true,
+            isSecure: true,
+          ),
+          Cookie(
+            name: 'unrelated',
+            value: 'nope',
+            domain: '.other.org',
+            path: '/',
+          ),
+        ],
+        urls: <String>['https://www.example.com/chapter/1'],
+      );
+
+      expect(snapshot.merged['cf_clearance'], 'ios-clearance-token');
+      expect(snapshot.merged.containsKey('unrelated'), isFalse);
+      expect(snapshot.byHost['www.example.com']?['cf_clearance'], 'ios-clearance-token');
+      expect(snapshot.byHost['example.com']?['cf_clearance'], 'ios-clearance-token');
+    });
+
+    test('expandUrlsForCookies covers trailing slash and registrable domain', () {
+      final urls = WebViewCookieSync.expandUrlsForCookies(
+        <String>['https://m.example.com/read/1'],
+      );
+      expect(urls, contains('https://m.example.com/read/1'));
+      expect(urls, contains('https://m.example.com'));
+      expect(urls, contains('https://m.example.com/'));
+      expect(urls, contains('https://example.com'));
+      expect(urls, contains('https://example.com/'));
+    });
+
+    test('resolveWebViewUserAgent drops Android fallback UA on iOS', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        expect(
+          WebViewCookieSync.resolveWebViewUserAgent(DioHttpClient.defaultUserAgent),
+          isNull,
+        );
+        expect(
+          WebViewCookieSync.resolveWebViewUserAgent(
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+          ),
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+    test('CloudflareDiagnostics sanitizes origins and summarizes UA without leaking values', () {
+      CloudflareDiagnostics.instance.clear();
+      expect(
+        CloudflareDiagnostics.sanitizeOrigin(
+          'https://sub.example.com/secret?token=abc&cf_clearance=123',
+        ),
+        'https://sub.example.com',
+      );
+      expect(
+        CloudflareDiagnostics.summarizeUserAgent(
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+        ),
+        'iOS Safari/18.0',
+      );
+      CloudflareDiagnostics.instance.record('verify_finish', <String, Object?>{
+        'origin': CloudflareDiagnostics.sanitizeOrigin('https://example.com/p?k=v'),
+        'hasCf': true,
+      });
+      final report = CloudflareDiagnostics.instance.formatReport(platformLabel: 'ios');
+      expect(report, contains('platform=ios'));
+      expect(report, contains('origin=https://example.com'));
+      expect(report, contains('hasCf=true'));
+      expect(report, isNot(contains('k=v')));
+    });
+  });
+}

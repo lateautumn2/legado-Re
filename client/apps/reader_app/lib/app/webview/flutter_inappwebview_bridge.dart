@@ -6,6 +6,7 @@ import 'package:core_network/core_network.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/webview/interactive_webview_screen.dart';
+import 'package:reader_app/app/webview/webview_cookie_sync.dart';
 
 class FlutterInAppWebViewBridge implements WebViewBridgePort {
   FlutterInAppWebViewBridge({
@@ -37,124 +38,48 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
     } catch (_) {
       // Fallback safely in headless unit tests or unsupported targets.
     }
-    _cachedUserAgent = DioHttpClient.defaultUserAgent;
-    return DioHttpClient.defaultUserAgent;
+    _cachedUserAgent =
+        WebViewCookieSync.isApplePlatform ? '' : DioHttpClient.defaultUserAgent;
+    return _cachedUserAgent!;
   }
 
-  Future<void> _seedCookiesForUrl(String url) async {
-    final store = cookieStore;
-    if (store == null || url.isEmpty) {
-      return;
-    }
-    final parsed = Uri.tryParse(url);
-    if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
-      return;
-    }
-    final stored = await store.loadCookies(parsed);
-    if (stored.isEmpty) {
-      return;
-    }
-    final manager = CookieManager.instance();
-    final webUri = WebUri(url);
-    final existing = <String, String>{};
-    try {
-      for (final c in await manager.getCookies(url: webUri)) {
-        final v = c.value?.toString() ?? '';
-        if (c.name.isNotEmpty && v.isNotEmpty) {
-          existing[c.name] = v;
-        }
-      }
-    } catch (_) {}
-    for (final entry in stored.entries) {
-      if (existing[entry.key] == entry.value) {
-        continue;
-      }
-      try {
-        await manager.setCookie(
-          url: webUri,
-          name: entry.key,
-          value: entry.value,
-        );
-      } catch (_) {}
-    }
-  }
-
-  static List<String> _expandUrlsForCookies(Iterable<String> urls) {
-    final out = <String>{};
-    for (final rawUrl in urls) {
-      final normalized = DioHttpClient.normalizeUrlScheme(rawUrl);
-      final parsed = Uri.tryParse(normalized);
-      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
-        continue;
-      }
-      out.add(normalized);
-      out.add('${parsed.scheme}://${parsed.host}');
-      final host = parsed.host.toLowerCase();
-      final reg = HostUserAgentStore.registrableDomain(host);
-      if (reg != null && reg != host) {
-        out.add('${parsed.scheme}://$reg');
-      }
-    }
-    return out.toList(growable: false);
-  }
+  Future<void> _seedCookiesForUrl(String url) =>
+      WebViewCookieSync.seedCookiesForUrl(
+        cookieStore: cookieStore,
+        manager: CookieManager.instance(),
+        url: url,
+      );
 
   Future<Map<String, String>> _extractAndSaveCookies(
     List<String> urls,
     String ua,
   ) async {
-    final result = <String, String>{};
-    final manager = CookieManager.instance();
-    try {
-      await manager
-          .flush()
-          .timeout(const Duration(milliseconds: 150), onTimeout: () {});
-    } catch (_) {}
-
-    final byHost = <String, Map<String, String>>{};
-    final schemeByHost = <String, String>{};
-    final expanded = _expandUrlsForCookies(urls);
-
+    final snapshot = await WebViewCookieSync.collectCookiesFromManager(
+      manager: CookieManager.instance(),
+      urls: urls,
+    );
+    final expanded = WebViewCookieSync.expandUrlsForCookies(urls);
     for (final normalized in expanded) {
       final parsed = Uri.tryParse(normalized);
-      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
-        continue;
-      }
-      final hostLower = parsed.host.toLowerCase();
-      schemeByHost[hostLower] ??= parsed.scheme;
-      try {
-        final cookies = await manager.getCookies(url: WebUri(normalized));
-        final hostMap = byHost.putIfAbsent(hostLower, () => <String, String>{});
-        for (final c in cookies) {
-          final val = c.value?.toString() ?? '';
-          if (c.name.isNotEmpty && val.isNotEmpty) {
-            hostMap[c.name] = val;
-            result[c.name] = val;
-            final cDomain = (c.domain ?? '')
-                .trim()
-                .toLowerCase()
-                .replaceFirst(RegExp(r'^\.+'), '');
-            if (cDomain.isNotEmpty &&
-                cDomain != hostLower &&
-                !HostUserAgentStore.isPublicSuffix(cDomain) &&
-                hostLower.endsWith('.$cDomain')) {
-              schemeByHost[cDomain] ??= parsed.scheme;
-              byHost.putIfAbsent(cDomain, () => <String, String>{})[c.name] = val;
-            }
-          }
+      if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+        final safeUa = WebViewCookieSync.resolveWebViewUserAgent(ua);
+        if (safeUa != null) {
+          userAgentStore?.setForUri(parsed, safeUa);
         }
-        userAgentStore?.setForUri(parsed, ua);
-      } catch (_) {}
+      }
     }
-
-    for (final entry in byHost.entries) {
+    for (final entry in snapshot.byHost.entries) {
       if (entry.value.isNotEmpty) {
         await cookieStore?.saveCookies(
-          Uri(scheme: schemeByHost[entry.key] ?? 'https', host: entry.key),
+          Uri(
+            scheme: snapshot.schemeByHost[entry.key] ?? 'https',
+            host: entry.key,
+          ),
           entry.value,
         );
       }
     }
-    return result;
+    return snapshot.merged;
   }
 
   /// Compiles a Legado/Java-flavoured regex safely without crashing on inline
@@ -210,11 +135,13 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         method: 'POST',
         body: Uint8List.fromList(utf8.encode(body)),
         headers: sanitizedHeaders.isEmpty ? null : sanitizedHeaders,
+        cachePolicy: URLRequestCachePolicy.RELOAD_IGNORING_LOCAL_CACHE_DATA,
       );
     }
     return URLRequest(
       url: WebUri(normalizedUrl),
       headers: sanitizedHeaders.isEmpty ? null : sanitizedHeaders,
+      cachePolicy: URLRequestCachePolicy.RELOAD_IGNORING_LOCAL_CACHE_DATA,
     );
   }
 
@@ -245,11 +172,13 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         InteractiveWebViewScreen.sanitizeWebViewRequestHeaders(headers);
     final storedUa =
         parsedUri != null ? userAgentStore?.getForUri(parsedUri) : null;
-    final requestUa = (storedUa != null && storedUa.isNotEmpty)
-        ? storedUa
-        : ((headerUa != null && headerUa.trim().isNotEmpty)
-            ? headerUa.trim()
-            : defaultUa);
+    final requestUa = WebViewCookieSync.resolveWebViewUserAgent(
+      (storedUa != null && storedUa.isNotEmpty)
+          ? storedUa
+          : ((headerUa != null && headerUa.trim().isNotEmpty)
+              ? headerUa.trim()
+              : defaultUa),
+    );
     await _seedCookiesForUrl(normalizedUrl);
 
     final loadCompleter = Completer<void>();
@@ -284,6 +213,7 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
         databaseEnabled: true,
         thirdPartyCookiesEnabled: true,
         sharedCookiesEnabled: true,
+        cacheMode: CacheMode.LOAD_NO_CACHE,
         mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
         useShouldOverrideUrlLoading: hasOverrideRegex,
         useOnLoadResource: hasSourceRegex,
@@ -397,19 +327,74 @@ class FlutterInAppWebViewBridge implements WebViewBridgePort {
                 )) ??
                 '';
           } catch (_) {}
+
+          // Cloudflare JS challenge pages often trigger `onLoadStop` first and
+          // redirect to the real content 1-5s later. Poll briefly instead of
+          // discarding the headless fetch prematurely.
+          var pollAttempt = 0;
+          while (pollAttempt < 12 &&
+              deadline.difference(DateTime.now()) >
+                  const Duration(milliseconds: 900) &&
+              (resultHtml.trim().isEmpty ||
+                  resultHtml.contains('Just a moment') ||
+                  resultHtml.contains('cf-browser-verification') ||
+                  resultHtml.contains('cf-challenge') ||
+                  resultHtml.contains('__cf_chl'))) {
+            pollAttempt++;
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+            try {
+              final nextHtml = await controller.getHtml().timeout(
+                remaining(const Duration(seconds: 3)),
+              );
+              if (nextHtml != null && nextHtml.isNotEmpty) {
+                resultHtml = nextHtml;
+              }
+              final nextUrl = await controller.getUrl().timeout(
+                remaining(const Duration(seconds: 2)),
+              );
+              if (nextUrl != null && nextUrl.toString().isNotEmpty) {
+                finalUrl = nextUrl.toString();
+              }
+            } catch (_) {}
+          }
         }
+      }
+
+      var resolvedUa = requestUa ?? '';
+      if (controller != null) {
+        try {
+          final rawUa = await controller
+              .evaluateJavascript(source: 'navigator.userAgent')
+              .timeout(remaining(const Duration(seconds: 2)));
+          if (rawUa is String && rawUa.trim().isNotEmpty) {
+            resolvedUa = rawUa.trim();
+          }
+        } catch (_) {}
       }
 
       final cookies = await _extractAndSaveCookies(
         <String>[normalizedUrl, finalUrl],
-        requestUa,
+        resolvedUa,
       );
+      final stillChallenged =
+          resultHtml.contains('Just a moment') ||
+          resultHtml.contains('cf-browser-verification') ||
+          resultHtml.contains('cf-challenge') ||
+          resultHtml.contains('__cf_chl');
+      CloudflareDiagnostics.instance.record('headless_fetch', <String, Object?>{
+        'origin': CloudflareDiagnostics.sanitizeOrigin(normalizedUrl),
+        'final': CloudflareDiagnostics.sanitizeOrigin(finalUrl),
+        'htmlLen': resultHtml.length,
+        'cfPage': stillChallenged,
+        'hasCf': cookies['cf_clearance']?.isNotEmpty ?? false,
+        'ua': CloudflareDiagnostics.summarizeUserAgent(resolvedUa),
+      });
       return WebViewFetchResult(
         html: resultHtml,
         finalUrl: finalUrl,
         matchedResource: matchedResource,
         cookies: cookies,
-        userAgent: requestUa,
+        userAgent: resolvedUa.isEmpty ? null : resolvedUa,
       );
     } finally {
       try {

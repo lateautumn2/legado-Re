@@ -1,0 +1,281 @@
+import 'dart:async';
+
+import 'package:core_network/core_network.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+/// Shared cookie & User-Agent synchronization helpers for both
+/// `InteractiveWebViewScreen` and `FlutterInAppWebViewBridge`.
+///
+/// Specifically addresses iOS `WKHTTPCookieStore` quirks where:
+/// - `CookieManager.flush()` is a no-op;
+/// - `getCookies(url:)` can miss `HttpOnly` / `.domain.com` `cf_clearance`;
+/// - Calling `setCookie(name: 'cf_clearance', ...)` without native attributes
+///   creates a duplicate host-only/non-Secure cookie that breaks CF validation.
+class WebViewCookieSync {
+  const WebViewCookieSync._();
+
+  static bool get isApplePlatform =>
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.macOS;
+
+  /// On iOS/macOS, never force the Android Chrome fallback UA onto `WKWebView`,
+  /// as Cloudflare flags UA-vs-WebKit fingerprint mismatches.
+  static String? resolveWebViewUserAgent(String? candidate) {
+    final trimmed = candidate?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    if (isApplePlatform && trimmed == DioHttpClient.defaultUserAgent) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  static String normalizeDomain(String raw) =>
+      raw.trim().toLowerCase().replaceFirst(RegExp(r'^\.+'), '');
+
+  /// Expands raw URLs into normalized URLs covering exact path, origin with
+  /// and without trailing slash, and registrable parent domain.
+  static List<String> expandUrlsForCookies(Iterable<String> rawUrls) {
+    final out = <String>{};
+    for (final raw in rawUrls) {
+      final normalized = DioHttpClient.normalizeUrlScheme(raw);
+      final parsed = Uri.tryParse(normalized);
+      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+        continue;
+      }
+      out.add(normalized);
+      out.add('${parsed.scheme}://${parsed.host}');
+      out.add('${parsed.scheme}://${parsed.host}/');
+      final host = parsed.host.toLowerCase();
+      final reg = HostUserAgentStore.registrableDomain(host);
+      if (reg != null && reg != host) {
+        out.add('${parsed.scheme}://$reg');
+        out.add('${parsed.scheme}://$reg/');
+      }
+    }
+    return out.toList(growable: false);
+  }
+
+  /// Returns `true` when a cookie with [rawCookieDomain] applies to [rawHost].
+  static bool cookieDomainMatchesHost(String? rawCookieDomain, String rawHost) {
+    final host = normalizeDomain(rawHost);
+    if (host.isEmpty) {
+      return false;
+    }
+    final domain = normalizeDomain(rawCookieDomain ?? '');
+    if (domain.isEmpty) {
+      return false;
+    }
+    if (domain == host) {
+      return true;
+    }
+    if (HostUserAgentStore.isPublicSuffix(domain)) {
+      return false;
+    }
+    return host.endsWith('.$domain');
+  }
+
+  /// Matches cookies from [allCookies] against the hosts present in [urls] and
+  /// returns both the merged flat cookie map and per-domain cookie maps.
+  static ({
+    Map<String, String> merged,
+    Map<String, Map<String, String>> byHost,
+    Map<String, String> schemeByHost,
+  }) matchCookiesForUrls({
+    required Iterable<Cookie> allCookies,
+    required Iterable<String> urls,
+  }) {
+    final hosts = <String>{};
+    final schemeByHost = <String, String>{};
+    String? primaryScheme;
+    for (final raw in urls) {
+      final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(raw));
+      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+        continue;
+      }
+      final h = normalizeDomain(parsed.host);
+      hosts.add(h);
+      schemeByHost[h] ??= parsed.scheme;
+      primaryScheme ??= parsed.scheme;
+    }
+
+    final merged = <String, String>{};
+    final byHost = <String, Map<String, String>>{};
+    for (final c in allCookies) {
+      final value = c.value?.toString() ?? '';
+      if (c.name.isEmpty || value.isEmpty) {
+        continue;
+      }
+      final cDomain = normalizeDomain(c.domain ?? '');
+      for (final host in hosts) {
+        if (!cookieDomainMatchesHost(cDomain, host)) {
+          continue;
+        }
+        final hostScheme = schemeByHost[host] ?? primaryScheme ?? 'https';
+        byHost.putIfAbsent(host, () => <String, String>{})[c.name] = value;
+        merged[c.name] = value;
+        if (cDomain.isNotEmpty &&
+            cDomain != host &&
+            !HostUserAgentStore.isPublicSuffix(cDomain) &&
+            host.endsWith('.$cDomain')) {
+          schemeByHost[cDomain] ??= hostScheme;
+          byHost.putIfAbsent(cDomain, () => <String, String>{})[c.name] = value;
+        }
+      }
+    }
+    return (merged: merged, byHost: byHost, schemeByHost: schemeByHost);
+  }
+
+  /// Collects all native cookies matching [urls] via both `getCookies(url:)`
+  /// and `getAllCookies()` (crucial for iOS `WKHTTPCookieStore` `HttpOnly`
+  /// cookies such as `cf_clearance`).
+  static Future<({
+    Map<String, String> merged,
+    Map<String, Map<String, String>> byHost,
+    Map<String, String> schemeByHost,
+  })> collectCookiesFromManager({
+    required CookieManager manager,
+    required Iterable<String> urls,
+  }) async {
+    try {
+      await manager
+          .flush()
+          .timeout(const Duration(milliseconds: 150), onTimeout: () {});
+    } catch (_) {}
+
+    final expanded = expandUrlsForCookies(urls);
+    final merged = <String, String>{};
+    final byHost = <String, Map<String, String>>{};
+    final schemeByHost = <String, String>{};
+    String? primaryScheme;
+
+    for (final normalized in expanded) {
+      final parsed = Uri.tryParse(normalized);
+      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+        continue;
+      }
+      primaryScheme ??= parsed.scheme;
+      final hostLower = normalizeDomain(parsed.host);
+      schemeByHost[hostLower] ??= parsed.scheme;
+      try {
+        final cookies = await manager
+            .getCookies(url: WebUri(normalized))
+            .timeout(const Duration(seconds: 2));
+        final hostMap = byHost.putIfAbsent(hostLower, () => <String, String>{});
+        for (final c in cookies) {
+          final val = c.value?.toString() ?? '';
+          if (c.name.isEmpty || val.isEmpty) {
+            continue;
+          }
+          hostMap[c.name] = val;
+          merged[c.name] = val;
+          final cDomain = normalizeDomain(c.domain ?? '');
+          if (cDomain.isNotEmpty &&
+              cDomain != hostLower &&
+              !HostUserAgentStore.isPublicSuffix(cDomain) &&
+              hostLower.endsWith('.$cDomain')) {
+            schemeByHost[cDomain] ??= parsed.scheme;
+            byHost.putIfAbsent(cDomain, () => <String, String>{})[c.name] = val;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // `getAllCookies()` reads WKWebsiteDataStore directly on iOS and surfaces
+    // HttpOnly / dot-domain cookies that URL-scoped `getCookies` can miss.
+    var usedAllCookies = false;
+    var allCookiesCount = 0;
+    var allMatchedCf = false;
+    final urlMatchedCf = (merged['cf_clearance']?.isNotEmpty ?? false);
+    if (isApplePlatform || !urlMatchedCf) {
+      usedAllCookies = true;
+      try {
+        final all = await manager
+            .getAllCookies()
+            .timeout(const Duration(seconds: 2));
+        allCookiesCount = all.length;
+        final matched = matchCookiesForUrls(allCookies: all, urls: expanded);
+        allMatchedCf = (matched.merged['cf_clearance']?.isNotEmpty ?? false);
+        for (final entry in matched.merged.entries) {
+          merged.putIfAbsent(entry.key, () => entry.value);
+        }
+        for (final hostEntry in matched.byHost.entries) {
+          final target =
+              byHost.putIfAbsent(hostEntry.key, () => <String, String>{});
+          schemeByHost[hostEntry.key] ??=
+              matched.schemeByHost[hostEntry.key] ?? primaryScheme ?? 'https';
+          for (final kv in hostEntry.value.entries) {
+            target.putIfAbsent(kv.key, () => kv.value);
+          }
+        }
+      } catch (_) {}
+    }
+
+    CloudflareDiagnostics.instance.record('cookie_collect', <String, Object?>{
+      'hosts': byHost.keys.join(','),
+      'count': merged.length,
+      'urlCf': urlMatchedCf,
+      'allApi': usedAllCookies,
+      'allTotal': allCookiesCount,
+      'allCf': allMatchedCf,
+    });
+
+    return (merged: merged, byHost: byHost, schemeByHost: schemeByHost);
+  }
+
+  /// Seeds cookies from [cookieStore] into [manager] safely for [url] without
+  /// overwriting a native `cf_clearance` cookie already held by WebKit.
+  static Future<void> seedCookiesForUrl({
+    required CookieStorePort? cookieStore,
+    required CookieManager manager,
+    required String url,
+  }) async {
+    if (cookieStore == null || url.isEmpty) {
+      return;
+    }
+    final parsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(url));
+    if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+      return;
+    }
+    final stored = await cookieStore.loadCookies(parsed);
+    if (stored.isEmpty) {
+      return;
+    }
+
+    final existingSnapshot = await collectCookiesFromManager(
+      manager: manager,
+      urls: <String>[parsed.toString()],
+    );
+    final existing = existingSnapshot.merged;
+    final webUri = WebUri('${parsed.scheme}://${parsed.host}/');
+    final isSecure = parsed.scheme.toLowerCase() == 'https';
+
+    for (final entry in stored.entries) {
+      final name = entry.key;
+      final value = entry.value;
+      if (name.isEmpty || value.isEmpty) {
+        continue;
+      }
+      if (existing[name] == value) {
+        continue;
+      }
+      // Never overwrite a native WebKit/Chromium `cf_clearance` cookie with a
+      // flat SQLite entry lacking original Domain/Path/HttpOnly attributes.
+      if (name.toLowerCase() == 'cf_clearance' &&
+          (existing[name]?.isNotEmpty ?? false)) {
+        continue;
+      }
+      try {
+        await manager.setCookie(
+          url: webUri,
+          name: name,
+          value: value,
+          path: '/',
+          isSecure: isSecure,
+        );
+      } catch (_) {}
+    }
+  }
+}

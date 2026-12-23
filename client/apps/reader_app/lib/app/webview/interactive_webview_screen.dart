@@ -3,9 +3,12 @@ import 'dart:convert';
 
 import 'package:core_network/core_network.dart';
 import 'package:design_system/design_system.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:reader_app/app/external_url_launcher.dart';
+import 'package:reader_app/app/webview/webview_cookie_sync.dart';
 
 class InteractiveWebViewScreen extends StatefulWidget {
   const InteractiveWebViewScreen({
@@ -169,58 +172,30 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       return;
     }
 
-    final targetUri = Uri.tryParse(_currentUrl);
     final cookieManager = CookieManager.instance();
-    final initialCandidates = _syncUrlCandidates(<String>[_currentUrl, widget.url]);
-    for (final candidate in initialCandidates) {
-      try {
-        for (final c in await cookieManager.getCookies(url: WebUri(candidate))) {
-          final v = c.value?.toString().trim() ?? '';
-          if (c.name == 'cf_clearance' && v.isNotEmpty) {
-            _initialCfClearance = v;
-            break;
-          }
-        }
-      } catch (_) {}
-      if (_initialCfClearance != null) {
-        break;
-      }
+    final initialSnapshot = await WebViewCookieSync.collectCookiesFromManager(
+      manager: cookieManager,
+      urls: <String>[_currentUrl, widget.url],
+    );
+    final initialCf = initialSnapshot.merged['cf_clearance']?.trim();
+    if (initialCf != null && initialCf.isNotEmpty) {
+      _initialCfClearance = initialCf;
     }
 
-    final store = widget.cookieStore;
-    if (targetUri != null && store != null) {
-      final stored = await store.loadCookies(targetUri);
-      final storedCf = stored['cf_clearance']?.trim();
-      if (_initialCfClearance == null &&
-          storedCf != null &&
-          storedCf.isNotEmpty) {
-        _initialCfClearance = storedCf;
-      }
-      if (stored.isNotEmpty) {
-        final webUri = WebUri(_currentUrl);
-        final existing = <String, String>{};
-        try {
-          for (final c in await cookieManager.getCookies(url: webUri)) {
-            final v = c.value?.toString() ?? '';
-            if (c.name.isNotEmpty && v.isNotEmpty) {
-              existing[c.name] = v;
-            }
-          }
-        } catch (_) {}
-        for (final entry in stored.entries) {
-          if (existing[entry.key] == entry.value) {
-            continue;
-          }
-          try {
-            await cookieManager.setCookie(
-              url: webUri,
-              name: entry.key,
-              value: entry.value,
-            );
-          } catch (_) {}
-        }
-      }
-    }
+    CloudflareDiagnostics.instance.record('verify_open', <String, Object?>{
+      'origin': CloudflareDiagnostics.sanitizeOrigin(_currentUrl),
+      'initCf': initialCf != null && initialCf.isNotEmpty,
+      'initCount': initialSnapshot.merged.length,
+      'ua': CloudflareDiagnostics.summarizeUserAgent(
+        WebViewCookieSync.resolveWebViewUserAgent(widget.defaultUserAgent),
+      ),
+    });
+
+    await WebViewCookieSync.seedCookiesForUrl(
+      cookieStore: widget.cookieStore,
+      manager: cookieManager,
+      url: _currentUrl,
+    );
 
     if (!mounted) {
       return;
@@ -232,27 +207,9 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       urlRequest: URLRequest(
         url: WebUri(_currentUrl),
         headers: reqHeaders.isEmpty ? null : reqHeaders,
+        cachePolicy: URLRequestCachePolicy.RELOAD_IGNORING_LOCAL_CACHE_DATA,
       ),
     );
-  }
-
-  static List<String> _syncUrlCandidates(Iterable<String> rawUrls) {
-    final out = <String>{};
-    for (final raw in rawUrls) {
-      final normalized = DioHttpClient.normalizeUrlScheme(raw);
-      final parsed = Uri.tryParse(normalized);
-      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
-        continue;
-      }
-      out.add(normalized);
-      out.add('${parsed.scheme}://${parsed.host}');
-      final host = parsed.host.toLowerCase();
-      final reg = HostUserAgentStore.registrableDomain(host);
-      if (reg != null && reg != host) {
-        out.add('${parsed.scheme}://$reg');
-      }
-    }
-    return out.toList(growable: false);
   }
 
   Future<InteractiveBrowserResult> _collectState({
@@ -339,55 +296,20 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
 
     final collectedCookies = <String, String>{...documentCookies};
     final cookieManager = CookieManager.instance();
-    try {
-      await cookieManager
-          .flush()
-          .timeout(const Duration(milliseconds: 150), onTimeout: () {});
-    } catch (_) {}
-
-    final urlsToSync = _syncUrlCandidates(<String>[_currentUrl, finalUrl, widget.url]);
-    final byHostToSave = <String, Map<String, String>>{};
-    final schemeByHost = <String, String>{};
-    String? primaryScheme;
-
-    for (final normalized in urlsToSync) {
-      final parsed = Uri.tryParse(normalized);
-      if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
-        continue;
-      }
-      primaryScheme ??= parsed.scheme;
-      final hostLower = parsed.host.toLowerCase();
-      schemeByHost[hostLower] ??= parsed.scheme;
-      try {
-        final cookies = await cookieManager.getCookies(url: WebUri(normalized));
-        final hostMap = byHostToSave.putIfAbsent(
-          hostLower,
-          () => <String, String>{},
-        );
-        for (final c in cookies) {
-          final value = c.value?.toString() ?? '';
-          if (c.name.isEmpty || value.isEmpty) {
-            continue;
-          }
-          hostMap[c.name] = value;
-          collectedCookies[c.name] = value;
-          final cDomain = (c.domain ?? '')
-              .trim()
-              .toLowerCase()
-              .replaceFirst(RegExp(r'^\.+'), '');
-          if (cDomain.isNotEmpty &&
-              cDomain != hostLower &&
-              !HostUserAgentStore.isPublicSuffix(cDomain) &&
-              hostLower.endsWith('.$cDomain')) {
-            schemeByHost[cDomain] ??= parsed.scheme;
-            byHostToSave.putIfAbsent(
-              cDomain,
-              () => <String, String>{},
-            )[c.name] = value;
-          }
-        }
-      } catch (_) {}
-    }
+    final urlsToSync = WebViewCookieSync.expandUrlsForCookies(
+      <String>[_currentUrl, finalUrl, widget.url],
+    );
+    final snapshot = await WebViewCookieSync.collectCookiesFromManager(
+      manager: cookieManager,
+      urls: urlsToSync,
+    );
+    final byHostToSave = <String, Map<String, String>>{
+      for (final entry in snapshot.byHost.entries)
+        entry.key: Map<String, String>.from(entry.value),
+    };
+    final schemeByHost = Map<String, String>.from(snapshot.schemeByHost);
+    final String? primaryScheme = schemeByHost.values.firstOrNull;
+    collectedCookies.addAll(snapshot.merged);
 
     if (documentCookies.isNotEmpty) {
       final primaryParsed = Uri.tryParse(DioHttpClient.normalizeUrlScheme(finalUrl)) ??
@@ -421,17 +343,29 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
       currentCfClearance: collectedCookies['cf_clearance'],
     );
 
+    final safeUa = WebViewCookieSync.resolveWebViewUserAgent(ua);
     for (final normalized in urlsToSync) {
       final parsed = Uri.tryParse(normalized);
       if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
         continue;
       }
       if (resolvedCompleted) {
-        widget.userAgentStore?.markVerified(parsed, ua);
-      } else {
-        widget.userAgentStore?.setForUri(parsed, ua);
+        widget.userAgentStore?.markVerified(parsed, safeUa ?? '');
+      } else if (safeUa != null) {
+        widget.userAgentStore?.setForUri(parsed, safeUa);
       }
     }
+
+    CloudflareDiagnostics.instance.record('verify_finish', <String, Object?>{
+      'origin': CloudflareDiagnostics.sanitizeOrigin(_currentUrl),
+      'final': CloudflareDiagnostics.sanitizeOrigin(finalUrl),
+      'btn': markCompleted,
+      'ok': resolvedCompleted,
+      'docCnt': documentCookies.length,
+      'hasCf': collectedCookies['cf_clearance']?.isNotEmpty ?? false,
+      'savedHosts': byHostToSave.keys.join(','),
+      'ua': CloudflareDiagnostics.summarizeUserAgent(safeUa ?? ua),
+    });
 
     return InteractiveBrowserResult(
       html: html,
@@ -527,6 +461,23 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
           ),
           actions: <Widget>[
             IconButton(
+              tooltip: '复制验证诊断',
+              icon: const Icon(Icons.bug_report_outlined, size: 19),
+              onPressed: () async {
+                final report = CloudflareDiagnostics.instance.formatReport(
+                  platformLabel: defaultTargetPlatform.name,
+                );
+                await Clipboard.setData(ClipboardData(text: report));
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    behavior: SnackBarBehavior.floating,
+                    content: Text('已复制验证诊断信息（不含 Cookie 值和账号）'),
+                  ),
+                );
+              },
+            ),
+            IconButton(
               tooltip: '刷新页面',
               icon: const Icon(Icons.refresh_rounded, size: 20),
               onPressed: () => unawaited(_controller?.reload() ?? Future.value()),
@@ -570,7 +521,9 @@ class _InteractiveWebViewScreenState extends State<InteractiveWebViewScreen> {
             useShouldOverrideUrlLoading:
                 widget.shouldOverrideUrlLoading != null,
             useOnDownloadStart: true,
-            userAgent: widget.defaultUserAgent,
+            userAgent: WebViewCookieSync.resolveWebViewUserAgent(
+              widget.defaultUserAgent,
+            ),
           ),
           onWebViewCreated: (controller) {
             _controller = controller;

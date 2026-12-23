@@ -10,6 +10,7 @@ import 'package:feature_reader/src/reader_dictionary_sheet.dart';
 import 'package:feature_reader/src/reader_overlays.dart';
 import 'package:feature_reader/src/reader_platform_controller.dart';
 import 'package:feature_reader/src/reader_sheets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -2419,6 +2420,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       );
                                     }
                                   },
+                          ),
+                        if (_challengeUrl != null)
+                          MinimalPill(
+                            label: '复制诊断',
+                            icon: Icons.bug_report_outlined,
+                            onTap: () {
+                              final report = CloudflareDiagnostics.instance
+                                  .formatReport(
+                                    platformLabel: defaultTargetPlatform.name,
+                                  );
+                              unawaited(
+                                Clipboard.setData(ClipboardData(text: report)),
+                              );
+                              _showToast('已复制验证诊断信息（不含 Cookie 值和账号）');
+                            },
                           ),
                         MinimalPill(
                           label: '重试',

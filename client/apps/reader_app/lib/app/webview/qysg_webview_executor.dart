@@ -778,10 +778,14 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
             headers: response.headers,
             body: response.body,
           );
+          final reqUri = Uri.tryParse(targetUrl);
           if (challenged &&
               method.toUpperCase() == 'GET' &&
-              targetUri != null &&
-              (_userAgentStore?.isRecentlyVerified(targetUri) ?? false)) {
+              ((targetUri != null &&
+                      (_userAgentStore?.isRecentlyVerified(targetUri) ??
+                          false)) ||
+                  (reqUri != null &&
+                      (_userAgentStore?.isRecentlyVerified(reqUri) ?? false)))) {
             final fallback = await _webViewBridge.fetchWithHeadlessWebView(
               url: targetUrl,
               headers: mergedHeaders,

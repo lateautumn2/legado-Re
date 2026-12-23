@@ -112,25 +112,45 @@ class LocalRuleExecutor implements SourceExecutor {
     final response = await _requireHttp().send(request);
     if (bridge != null &&
         _userAgentStore != null &&
-        request.method.toUpperCase() == 'GET' &&
         QysgBridgeHelpers.isAntiBotChallenge(
           statusCode: response.statusCode,
           headers: response.headers,
           body: response.body,
         )) {
-      final uri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(request.url));
-      if (uri != null && _userAgentStore.isRecentlyVerified(uri)) {
+      final reqUri = Uri.tryParse(DioHttpClient.normalizeUrlScheme(request.url));
+      final finalUri = response.finalUrl.isNotEmpty
+          ? Uri.tryParse(DioHttpClient.normalizeUrlScheme(response.finalUrl))
+          : null;
+      final isVerified = (reqUri != null && _userAgentStore.isRecentlyVerified(reqUri)) ||
+          (finalUri != null && _userAgentStore.isRecentlyVerified(finalUri));
+      CloudflareDiagnostics.instance.record('http_cf', <String, Object?>{
+        'origin': CloudflareDiagnostics.sanitizeOrigin(request.url),
+        'final': CloudflareDiagnostics.sanitizeOrigin(response.finalUrl),
+        'code': response.statusCode,
+        'method': request.method.toUpperCase(),
+        'verified': isVerified,
+      });
+      if (isVerified) {
         SourceRequestDeadline.check();
+        final methodUpper = request.method.toUpperCase();
         final fetched = await bridge.fetchWithHeadlessWebView(
           url: request.url,
+          body: methodUpper == 'GET' || methodUpper == 'HEAD'
+              ? null
+              : request.body?.toString(),
           headers: request.headers,
           timeout: SourceRequestDeadline.limitTransportTimeout(request.timeout)!,
         );
-        if (fetched.html.isNotEmpty &&
-            !QysgBridgeHelpers.isAntiBotChallenge(
-              statusCode: 200,
-              body: fetched.html,
-            )) {
+        final fallbackChallenged = QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: 200,
+          body: fetched.html,
+        );
+        CloudflareDiagnostics.instance.record('http_cf_fb', <String, Object?>{
+          'origin': CloudflareDiagnostics.sanitizeOrigin(request.url),
+          'htmlLen': fetched.html.length,
+          'cfPage': fallbackChallenged,
+        });
+        if (fetched.html.isNotEmpty && !fallbackChallenged) {
           return NetworkResponse(
             statusCode: 200,
             body: fetched.html,

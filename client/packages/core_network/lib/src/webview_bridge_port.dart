@@ -288,3 +288,74 @@ abstract interface class WebViewBridgePort {
     bool showVerifyAction = true,
   });
 }
+
+/// Sanitized, in-memory ring buffer for diagnosing Cloudflare / Turnstile
+/// verification issues on real devices (especially iOS) without ever storing
+/// cookie values, query strings, tokens, or user credentials.
+class CloudflareDiagnostics {
+  CloudflareDiagnostics._();
+
+  static final CloudflareDiagnostics instance = CloudflareDiagnostics._();
+  static const int _maxEntries = 18;
+
+  final List<String> _entries = <String>[];
+
+  static String sanitizeOrigin(String? rawUrl) {
+    final trimmed = (rawUrl ?? '').trim();
+    if (trimmed.isEmpty) return '-';
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty) return '-';
+    return '${uri.scheme.isEmpty ? '?' : uri.scheme}://${uri.host}';
+  }
+
+  static String summarizeUserAgent(String? rawUa) {
+    final ua = (rawUa ?? '').trim();
+    if (ua.isEmpty) return 'empty';
+    final platform = ua.contains('iPhone') || ua.contains('iPad')
+        ? 'iOS'
+        : (ua.contains('Android')
+            ? 'Android'
+            : (ua.contains('Macintosh')
+                ? 'macOS'
+                : (ua.contains('Windows') ? 'Windows' : 'other')));
+    final chrome = RegExp(r'Chrome/(\d+)').firstMatch(ua)?.group(1);
+    final version = RegExp(r'Version/([\d.]+)').firstMatch(ua)?.group(1);
+    final webView = ua.contains('; wv');
+    final parts = <String>[
+      platform,
+      if (version != null) 'Safari/$version',
+      if (chrome != null) 'Chrome/$chrome',
+      if (webView) 'wv',
+    ];
+    return parts.join(' ');
+  }
+
+  void record(String stage, Map<String, Object?> fields) {
+    final now = DateTime.now();
+    final ts =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    final details = fields.entries
+        .map((e) => '${e.key}=${e.value}')
+        .join(' ');
+    _entries.add('[$ts] $stage $details');
+    if (_entries.length > _maxEntries) {
+      _entries.removeRange(0, _entries.length - _maxEntries);
+    }
+  }
+
+  String formatReport({String? platformLabel}) {
+    final header = StringBuffer()
+      ..writeln('Legado-Re CF Diagnostics (sanitized)')
+      ..writeln('platform=${platformLabel ?? '-'} entries=${_entries.length}');
+    if (_entries.isEmpty) {
+      header.writeln('(no verification events recorded yet)');
+    } else {
+      for (final line in _entries) {
+        header.writeln(line);
+      }
+    }
+    return header.toString().trimRight();
+  }
+
+  void clear() => _entries.clear();
+}

@@ -1532,7 +1532,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   final ok = await _openChallengeWebView(
                     url: resolved,
                     title: title,
-                    headers: _challengeHeaders,
+                    headers: const <String, String>{},
                   );
                   if (ok && mounted) {
                     if (_selectedSource?.url != source.url) return;
@@ -1553,13 +1553,16 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   }
                   Navigator.of(sheetContext).pop();
                   final trimmedDyn = dynamicUrl?.trim() ?? '';
+                  final useChallengeUrl = _challengeUrl != null &&
+                      _challengeUrl!.trim().isNotEmpty &&
+                      _selectedSource?.url == source.url;
                   final target = (!trimmedDyn.startsWith('[') &&
                           (trimmedDyn.startsWith('http://') ||
                               trimmedDyn.startsWith('https://')))
                       ? trimmedDyn
                       : (source.hasWebLoginUrl
                           ? source.loginUrl!.trim()
-                          : (_challengeUrl ?? source.url));
+                          : (useChallengeUrl ? _challengeUrl! : source.url));
                   if (!target.startsWith('http://') &&
                       !target.startsWith('https://')) {
                     _showDiscoverTip('该书源使用内置弹窗界面，请直接点击上方功能按钮');
@@ -1568,7 +1571,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   final ok = await _openChallengeWebView(
                     url: target,
                     title: '${source.name} - 网页验证',
-                    headers: _challengeHeaders,
+                    headers: useChallengeUrl
+                        ? _challengeHeaders
+                        : const <String, String>{},
                   );
                   if (ok && mounted) {
                     if (_selectedSource?.url != source.url) return;
@@ -1811,6 +1816,7 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
   late List<RowUiItem> _items;
   bool _loadingUi = false;
   bool _runningAction = false;
+  int _actionSeq = 0;
   String? _runningActionLabel;
   bool _saving = false;
 
@@ -1839,7 +1845,15 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
             (item.chars.isNotEmpty
                 ? item.chars.first
                 : (type == 'toggle' ? '开' : ''));
-        _selectedChoices.putIfAbsent(item.name, () => savedVal ?? fallback);
+        final current = _selectedChoices[item.name];
+        if (current == null ||
+            (item.chars.isNotEmpty && !item.chars.contains(current))) {
+          _selectedChoices[item.name] =
+              (savedVal != null &&
+                      (item.chars.isEmpty || item.chars.contains(savedVal)))
+                  ? savedVal
+                  : fallback;
+        }
       } else {
         final existingController = _fieldControllers[item.name];
         if (existingController == null) {
@@ -1923,15 +1937,21 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
 
   Future<void> _handleButtonTap(RowUiItem btn) async {
     final trimmedAction = btn.action?.trim() ?? '';
-    if (!trimmedAction.startsWith('@js') &&
-        !trimmedAction.startsWith('<js>') &&
-        (trimmedAction.startsWith('http://') ||
-            trimmedAction.startsWith('https://')) &&
+    final lowerAction = trimmedAction.toLowerCase();
+    if (!lowerAction.startsWith('@js') &&
+        !lowerAction.startsWith('<js>') &&
+        (lowerAction.startsWith('http://') ||
+            lowerAction.startsWith('https://')) &&
         widget.onOpenWebUrl != null) {
       await widget.onOpenWebUrl!(
         trimmedAction,
         '${widget.source.name} · ${btn.name}',
       );
+      return;
+    }
+
+    if (trimmedAction.isEmpty && !widget.source.isQysg) {
+      widget.onShowTip?.call('「${btn.name}」未配置可执行动作');
       return;
     }
 
@@ -1945,13 +1965,14 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
       return;
     }
 
+    final seq = ++_actionSeq;
     setState(() {
       _runningAction = true;
       _runningActionLabel = btn.name;
     });
     try {
       final feedback = await executor(trimmedAction, _collectFormValues());
-      if (!mounted) {
+      if (!mounted || seq != _actionSeq) {
         return;
       }
       final toast = feedback.toasts.isNotEmpty
@@ -1977,8 +1998,20 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
       if (feedback.refreshExplore || feedback.updatedVariable != null) {
         widget.onAfterActionReload?.call();
       }
+    } on TimeoutException {
+      if (!mounted || seq != _actionSeq) {
+        return;
+      }
+      setState(() {
+        _runningAction = false;
+        _runningActionLabel = null;
+      });
+      widget.onShowTip?.call(
+        '执行「${btn.name}」超时，请检查网络或点击右上角改用网页验证',
+        isError: true,
+      );
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || seq != _actionSeq) {
         return;
       }
       setState(() {
@@ -1986,6 +2019,32 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
         _runningActionLabel = null;
       });
       widget.onShowTip?.call('执行「${btn.name}」失败: $error', isError: true);
+    }
+  }
+
+  Future<void> _handleOpenWebViewTap() async {
+    final opener = widget.onOpenWebView;
+    if (opener == null || _runningAction || _saving) {
+      return;
+    }
+    final seq = ++_actionSeq;
+    setState(() {
+      _runningAction = true;
+      _runningActionLabel = '正在打开网页验证';
+    });
+    try {
+      await opener();
+    } catch (error) {
+      if (mounted && seq == _actionSeq) {
+        widget.onShowTip?.call('打开网页验证失败: $error', isError: true);
+      }
+    } finally {
+      if (mounted && seq == _actionSeq) {
+        setState(() {
+          _runningAction = false;
+          _runningActionLabel = null;
+        });
+      }
     }
   }
 
@@ -2164,8 +2223,9 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
     flushButtons();
 
     final finish = AppComponentStyle.of(context);
+    final maxSheetHeight = (MediaQuery.sizeOf(context).height * 0.78).clamp(280.0, 520.0);
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 500),
+      constraints: BoxConstraints(maxHeight: maxSheetHeight),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2192,7 +2252,7 @@ class _DiscoverVariableSheetBodyState extends State<_DiscoverVariableSheetBody> 
                     tooltip: '网页 / 人机验证',
                     onPressed: (_saving || _runningAction)
                         ? null
-                        : () => unawaited(widget.onOpenWebView!()),
+                        : () => unawaited(_handleOpenWebViewTap()),
                     icon: Icon(
                       Icons.verified_user_outlined,
                       size: 19,
