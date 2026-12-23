@@ -1625,8 +1625,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
         () => showReaderSettingsSheet(
           context: context,
           initialSettings: widget.readerSettings,
-          initialTtsSettings: widget.ttsSettings,
-          onUpdateTtsSettings: widget.onUpdateTtsSettings,
           onUpdateSettings: (next) {
             final prevVol = widget.readerSettings.volumeKeyPageTurn;
             widget.onUpdateReaderSettings(next);

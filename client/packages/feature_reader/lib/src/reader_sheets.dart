@@ -1239,11 +1239,8 @@ Future<void> showReaderSettingsSheet({
   required ReaderSettings initialSettings,
   required ValueChanged<ReaderSettings> onUpdateSettings,
   required VoidCallback onLockScreen,
-  TtsSettings? initialTtsSettings,
-  ValueChanged<TtsSettings>? onUpdateTtsSettings,
 }) {
   var localSettings = initialSettings;
-  var localTtsSettings = initialTtsSettings ?? const TtsSettings();
   const maxAutoTurnSeconds = 30;
   var autoTurnSeconds = localSettings.effectiveAutoTurnSeconds;
 
@@ -1282,11 +1279,6 @@ Future<void> showReaderSettingsSheet({
           void update(ReaderSettings next) {
             setSheetState(() => localSettings = next);
             onUpdateSettings(next);
-          }
-
-          void updateTts(TtsSettings next) {
-            setSheetState(() => localTtsSettings = next);
-            onUpdateTtsSettings?.call(next);
           }
 
           return Column(
@@ -1568,87 +1560,6 @@ Future<void> showReaderSettingsSheet({
                   ),
                 ),
               ]),
-              if (onUpdateTtsSettings != null) ...<Widget>[
-                const SizedBox(height: 14),
-                sectionLabel('TTS 设置'),
-                groupCard(<Widget>[
-                  MinimalSettingRow(
-                    icon: Icons.auto_stories_outlined,
-                    title: '听书自动翻页',
-                    subtitle: '读完当前页后自动翻到下一页',
-                    trailing: Switch.adaptive(
-                      value: localTtsSettings.autoPageTurn,
-                      onChanged: (value) => updateTts(
-                        localTtsSettings.copyWith(autoPageTurn: value),
-                      ),
-                    ),
-                  ),
-                  const HairlineDivider(),
-                  MinimalSettingRow(
-                    icon: Icons.cached_rounded,
-                    title: '朗读缓存',
-                    subtitle: '提前缓存 ${localTtsSettings.cacheSegments} 段（默认 15 段）',
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        MinimalPill(
-                          label: '-1',
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          onTap: localTtsSettings.cacheSegments > 0
-                              ? () => updateTts(
-                                    localTtsSettings.copyWith(
-                                      cacheSegments:
-                                          localTtsSettings.cacheSegments - 1,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                        const SizedBox(width: 6),
-                        MinimalPill(
-                          label: '+1',
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          onTap: localTtsSettings.cacheSegments < 50
-                              ? () => updateTts(
-                                    localTtsSettings.copyWith(
-                                      cacheSegments:
-                                          localTtsSettings.cacheSegments + 1,
-                                    ),
-                                  )
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const HairlineDivider(),
-                  MinimalSettingRow(
-                    icon: Icons.headphones_rounded,
-                    title: '后台播放',
-                    trailing: Switch.adaptive(
-                      value: localTtsSettings.backgroundPlay,
-                      onChanged: (v) => updateTts(
-                        localTtsSettings.copyWith(backgroundPlay: v),
-                      ),
-                    ),
-                  ),
-                  const HairlineDivider(),
-                  MinimalSettingRow(
-                    icon: Icons.graphic_eq_rounded,
-                    title: '同时播放',
-                    trailing: Switch.adaptive(
-                      value: localTtsSettings.allowSimultaneousPlay,
-                      onChanged: (v) => updateTts(
-                        localTtsSettings.copyWith(allowSimultaneousPlay: v),
-                      ),
-                    ),
-                  ),
-                ]),
-              ],
             ],
           );
         },
