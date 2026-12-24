@@ -157,8 +157,22 @@ class LegadoRuleAnalyzer {
             useWebView = wv.trim().toLowerCase() == 'true';
           }
           final rawHeaders = decoded['headers'];
+          Map<dynamic, dynamic>? resolvedHeaders;
           if (rawHeaders is Map) {
-            for (final entry in rawHeaders.entries) {
+            resolvedHeaders = rawHeaders;
+          } else if (rawHeaders is String &&
+              rawHeaders.trim().startsWith('{')) {
+            try {
+              final decodedHeaders = jsonDecode(rawHeaders.trim());
+              if (decodedHeaders is Map) {
+                resolvedHeaders = decodedHeaders;
+              }
+            } catch (_) {
+              // Ignore malformed stringified headers JSON.
+            }
+          }
+          if (resolvedHeaders != null) {
+            for (final entry in resolvedHeaders.entries) {
               if (entry.key is String && entry.value != null) {
                 final k = entry.key as String;
                 final kLower = k.toLowerCase();

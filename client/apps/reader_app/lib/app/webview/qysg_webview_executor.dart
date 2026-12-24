@@ -120,6 +120,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       <String, Map<String, String>>{};
   final Map<String, String> _globalCache = <String, String>{};
   final Map<String, List<String>> _svgStore = <String, List<String>>{};
+  final Map<String, ({String html, int fetchedAtMs})> _remoteHtmlCache =
+      <String, ({String html, int fetchedAtMs})>{};
+  static const int _remoteHtmlTtlMs = 30 * 60 * 1000;
   final List<String> _lastDebugLogs = <String>[];
 
   Future<void> _persistSourceCache(
@@ -154,12 +157,75 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
     return oldestKey;
   }
 
-  String _sessionKey(BookSource source) {
+  String _sessionKey(BookSource source, String effectiveHtml) {
     final digest = sha256
-        .convert(utf8.encode(source.qysgHtml ?? ''))
+        .convert(utf8.encode(effectiveHtml))
         .toString()
         .substring(0, 16);
     return '${source.url}|$digest';
+  }
+
+  Future<String> _resolveEffectiveHtml(BookSource source) async {
+    final raw = (source.qysgHtml ?? '').trim();
+    if (raw.isEmpty) {
+      throw StateError('轻悦时光书源「${source.name}」缺少 HTML 脚本内容');
+    }
+    if (!BookSource.looksLikeQysgRemoteHtmlUrl(raw)) {
+      return raw;
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final cached = _remoteHtmlCache[raw];
+    if (cached != null && nowMs - cached.fetchedAtMs < _remoteHtmlTtlMs) {
+      return cached.html;
+    }
+
+    String? fetchedHtml;
+    Object? lastError;
+    try {
+      final response = await _httpClient.send(
+        NetworkRequest(
+          url: raw,
+          method: 'GET',
+          headers: const <String, String>{
+            'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+          },
+          timeout: const Duration(seconds: 20),
+        ),
+      );
+      if (response.statusCode < 400 &&
+          BookSource.looksLikeQysgHtml(response.body)) {
+        fetchedHtml = response.body;
+      } else if (QysgBridgeHelpers.isAntiBotChallenge(
+        statusCode: response.statusCode,
+        headers: response.headers,
+        body: response.body,
+      )) {
+        final viaWeb = await _webViewBridge.fetchWithHeadlessWebView(
+          url: raw,
+          timeout: const Duration(seconds: 20),
+        );
+        if (BookSource.looksLikeQysgHtml(viaWeb.html)) {
+          fetchedHtml = viaWeb.html;
+        }
+      } else {
+        lastError = StateError('HTTP ${response.statusCode}');
+      }
+    } catch (error) {
+      lastError = error;
+    }
+
+    if (fetchedHtml == null && cached != null) {
+      onLog?.call('远程 QYSG 脚本刷新失败，沿用缓存: $raw ($lastError)');
+      return cached.html;
+    }
+    if (fetchedHtml == null) {
+      throw StateError(
+        '无法拉取远程轻悦时光书源脚本 ($raw)${lastError == null ? '' : ': $lastError'}',
+      );
+    }
+    _remoteHtmlCache[raw] = (html: fetchedHtml, fetchedAtMs: nowMs);
+    return fetchedHtml;
   }
 
   String _devicePlatformName() {
@@ -182,12 +248,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
   }
 
   Future<_QysgRuntimeSession> _acquireSession(BookSource source) async {
-    final html = source.qysgHtml ?? '';
-    if (html.trim().isEmpty) {
-      throw StateError('轻悦时光书源「${source.name}」缺少 HTML 脚本内容');
-    }
+    final html = await _resolveEffectiveHtml(source);
 
-    final key = _sessionKey(source);
+    final key = _sessionKey(source, html);
     final existing = _sessions[key];
     if (existing != null && !existing.disposed) {
       existing.lastUsedMs = DateTime.now().millisecondsSinceEpoch;

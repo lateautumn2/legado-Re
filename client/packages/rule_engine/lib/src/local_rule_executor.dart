@@ -57,7 +57,19 @@ class LocalRuleExecutor implements SourceExecutor {
       return NetworkResponse(statusCode: 200, body: '', finalUrl: dataUrl);
     }
     final meta = dataUrl.substring(5, commaIdx).toLowerCase();
-    final payload = dataUrl.substring(commaIdx + 1).trim();
+    var payload = dataUrl.substring(commaIdx + 1).trim();
+    final optionIdx = payload.indexOf(',{');
+    if (optionIdx > 0) {
+      final candidate = payload.substring(optionIdx + 1).trim();
+      try {
+        final decoded = jsonDecode(candidate);
+        if (decoded is Map) {
+          payload = payload.substring(0, optionIdx).trim();
+        }
+      } catch (_) {
+        // Keep full payload if trailing text is not a JSON option object.
+      }
+    }
     if (meta.contains('base64')) {
       final compact = payload.replaceAll(RegExp(r'\s+'), '');
       final normalized = base64.normalize(
@@ -969,6 +981,16 @@ class LocalRuleExecutor implements SourceExecutor {
       baseUrl: baseUrl,
       keyword: keyword,
       page: page,
+      templateStringSelector: (ctxNode, segment) => _resolveTemplatesAndPutGet(
+        ctxNode,
+        segment,
+        source: source,
+        book: book,
+        chapter: chapter,
+        baseUrl: baseUrl,
+        keyword: keyword,
+        page: page,
+      ),
     );
     if (evaluated == null) {
       return '';
@@ -1282,16 +1304,10 @@ class LocalRuleExecutor implements SourceExecutor {
         } else if (evaluated != null &&
             evaluated.toString().trim().isNotEmpty &&
             evaluated.toString().trim() != 'null') {
-          final str = evaluated.toString().trim();
-          if (str.startsWith('{')) {
-            try {
-              contextNode = jsonDecode(str);
-            } catch (_) {
-              contextNode = evaluated;
-            }
-          } else {
-            contextNode = evaluated;
-          }
+          // Keep JSON string results as String so downstream <js> rules like
+          // `JSON.parse(result)` work identically to Android Legado, while
+          // LegadoRuleAnalyzer still evaluates JSONPath rules on JSON strings.
+          contextNode = evaluated;
         }
       } else {
         final initNodes = await _selectElementsAsync(

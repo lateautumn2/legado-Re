@@ -119,7 +119,7 @@ final class CachedSourceJsEngine implements SourceJsEngine {
 
   @override
   dynamic getGlobal(String name) =>
-      (_vm.globals[name] ?? JSUndefined.instance).primitiveValue;
+      _toDart(_vm.globals[name] ?? JSUndefined.instance);
 
   @override
   void onMessage(String channel, dynamic Function(dynamic) callback) =>

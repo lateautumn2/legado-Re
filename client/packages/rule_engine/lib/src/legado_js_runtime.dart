@@ -216,6 +216,7 @@ class LegadoJsRuntime {
 
   static const Set<String> _asyncJavaMethodNames = <String>{
     'ajax',
+    'ajaxAll',
     'post',
     'connect',
     'webView',
@@ -644,6 +645,81 @@ class LegadoJsRuntime {
         return client.send(req);
       }
 
+      if (op == 'ajaxAll') {
+        final rawUrls = list.length > 1 && list[1] is List
+            ? (list[1] as List).map((e) => e?.toString() ?? '').toList()
+            : <String>[if (rawUrl.isNotEmpty) rawUrl];
+        const maxConcurrency = 6;
+        final results = List<Map<String, Object?>>.filled(
+          rawUrls.length,
+          const <String, Object?>{
+            '__legadoHttpResponse': true,
+            'body': '',
+            'url': '',
+            'code': 0,
+            'headers': <String, String>{},
+            'cookies': '',
+          },
+        );
+        var nextIndex = 0;
+        Future<void> worker() async {
+          while (nextIndex < rawUrls.length) {
+            final idx = nextIndex++;
+            final itemUrl = rawUrls[idx].trim();
+            if (itemUrl.isEmpty) continue;
+            try {
+              final resolved = LegadoRuleAnalyzer.resolveUrl(
+                effectiveBase,
+                itemUrl,
+              );
+              final req = LegadoRuleAnalyzer.parseRequestUrl(
+                resolved,
+                baseUrl: effectiveBase,
+                sourceHeaderJson: safeHeaderJson,
+              );
+              final resp = await dispatchReq(
+                NetworkRequest(
+                  url: req.url,
+                  method: req.method,
+                  headers: req.headers,
+                  body: req.body,
+                  charset: req.charset,
+                  timeout: const Duration(seconds: 20),
+                  useWebView: req.useWebView,
+                ),
+              );
+              final finalUrl =
+                  resp.finalUrl.isNotEmpty ? resp.finalUrl : resolved;
+              await _preloadCookies(source, finalUrl);
+              results[idx] = <String, Object?>{
+                '__legadoHttpResponse': true,
+                'body': resp.body,
+                'url': finalUrl,
+                'code': resp.statusCode,
+                'headers': resp.headers,
+                'cookies': resp.headers['set-cookie'] ?? '',
+              };
+            } catch (_) {
+              results[idx] = <String, Object?>{
+                '__legadoHttpResponse': true,
+                'body': '',
+                'url': itemUrl,
+                'code': 0,
+                'headers': const <String, String>{},
+                'cookies': '',
+              };
+            }
+          }
+        }
+        final workerCount = rawUrls.length < maxConcurrency
+            ? rawUrls.length
+            : maxConcurrency;
+        await Future.wait(
+          List<Future<void>>.generate(workerCount, (_) => worker()),
+        );
+        return results;
+      }
+
       NetworkResponse res;
       if (op == 'post') {
         final body = list.length > 2 ? list[2] : '';
@@ -1057,7 +1133,7 @@ class LegadoJsRuntime {
     interpreter.setGlobal('cache', <String, Object?>{
       'get': ([Object? k]) {
         final scoped = _scopedCacheKey(source, k?.toString() ?? '');
-        return _cacheStore[scoped] ?? '';
+        return _cacheStore[scoped];
       },
       'put': ([Object? k, Object? v]) {
         final scoped = _scopedCacheKey(source, k?.toString() ?? '');
@@ -1078,7 +1154,7 @@ class LegadoJsRuntime {
       },
       'getFromMemory': ([Object? k]) {
         final scoped = _scopedCacheKey(source, k?.toString() ?? '');
-        return _memoryCacheStore[scoped] ?? _cacheStore[scoped] ?? '';
+        return _memoryCacheStore[scoped] ?? _cacheStore[scoped];
       },
       'putMemory': ([Object? k, Object? v]) {
         final scoped = _scopedCacheKey(source, k?.toString() ?? '');
@@ -1348,6 +1424,13 @@ class LegadoJsRuntime {
     __HttpResponse.prototype.toString = function() { return this._body; };
 
     java.ajax = function(u) { return sendMessageAsync('__http__', 'ajax', String(u == null ? '' : u)); };
+    java.ajaxAll = function(urls) {
+      var list = Array.isArray(urls) ? urls.map(function(u) { return String(u == null ? '' : u); }) : (urls == null ? [] : [String(urls)]);
+      return Promise.resolve(sendMessageAsync('__http__', 'ajaxAll', list)).then(function(arr) {
+        if (!Array.isArray(arr)) return [];
+        return arr.map(function(r) { return new __HttpResponse(r); });
+      });
+    };
     java.post = function(u, b, h) {
       return Promise.resolve(sendMessageAsync('__http__', 'post', String(u == null ? '' : u), b == null ? '' : b, h || {})).then(function(r) {
         return new __HttpResponse(r);
@@ -2812,10 +2895,27 @@ class LegadoJsRuntime {
     String? keyword,
     int page = 1,
     bool expectElements = false,
+    Future<String> Function(dynamic node, String segment)?
+        templateStringSelector,
   }) async {
     final trimmed = rule.trim();
     if (trimmed.isEmpty) {
       return initialInput;
+    }
+
+    Future<dynamic> evalNonJsSegment(dynamic node, String segment) async {
+      if (expectElements) {
+        return LegadoRuleAnalyzer.selectElements(node, segment);
+      }
+      if (templateStringSelector != null &&
+          LegadoRuleAnalyzer.hasTemplateOrPutGet(segment)) {
+        return templateStringSelector(node, segment);
+      }
+      return LegadoRuleAnalyzer.selectString(
+        node,
+        segment,
+        baseUrl: baseUrl,
+      );
     }
 
     var current = initialInput;
@@ -2825,25 +2925,18 @@ class LegadoJsRuntime {
     if (firstJsTag != null) {
       final before = rest.substring(0, firstJsTag.start).trim();
       if (before.isNotEmpty) {
-        current = expectElements
-            ? LegadoRuleAnalyzer.selectElements(current, before)
-            : LegadoRuleAnalyzer.selectString(
-                current,
-                before,
-                baseUrl: baseUrl,
-              );
+        current = await evalNonJsSegment(current, before);
       }
 
       var cursor = firstJsTag.start;
       for (final m in _jsBlockTagPattern.allMatches(rest)) {
         final gap = rest.substring(cursor, m.start).trim();
         if (gap.isNotEmpty) {
-          current = _applyNonJsGap(
-            gap,
-            current,
-            baseUrl: baseUrl,
-            expectElements: expectElements,
-          );
+          final normalizedGap =
+              gap.startsWith('@') ? gap.substring(1).trim() : gap;
+          if (normalizedGap.isNotEmpty) {
+            current = await evalNonJsSegment(current, normalizedGap);
+          }
         }
         current = await evaluateScript(
           script: m.group(1) ?? '',
@@ -2871,14 +2964,15 @@ class LegadoJsRuntime {
             keyword: keyword,
             page: page,
             expectElements: expectElements,
+            templateStringSelector: templateStringSelector,
           );
         }
-        return _applyNonJsGap(
-          tail,
-          current,
-          baseUrl: baseUrl,
-          expectElements: expectElements,
-        );
+        final normalizedTail =
+            tail.startsWith('@') ? tail.substring(1).trim() : tail;
+        if (normalizedTail.isNotEmpty) {
+          return evalNonJsSegment(current, normalizedTail);
+        }
+        return current;
       }
       return current;
     }
@@ -2888,13 +2982,7 @@ class LegadoJsRuntime {
       final selectorPart = rest.substring(0, atJsMatch.start).trim();
       final jsCode = rest.substring(atJsMatch.end).trim();
       if (selectorPart.isNotEmpty) {
-        current = expectElements
-            ? LegadoRuleAnalyzer.selectElements(current, selectorPart)
-            : LegadoRuleAnalyzer.selectString(
-                current,
-                selectorPart,
-                baseUrl: baseUrl,
-              );
+        current = await evalNonJsSegment(current, selectorPart);
       }
       return evaluateScript(
         script: jsCode,
@@ -2908,24 +2996,7 @@ class LegadoJsRuntime {
       );
     }
 
-    return expectElements
-        ? LegadoRuleAnalyzer.selectElements(current, trimmed)
-        : LegadoRuleAnalyzer.selectString(current, trimmed, baseUrl: baseUrl);
-  }
-
-  dynamic _applyNonJsGap(
-    String gap,
-    dynamic input, {
-    required String baseUrl,
-    required bool expectElements,
-  }) {
-    final normalized = gap.startsWith('@') ? gap.substring(1).trim() : gap;
-    if (normalized.isEmpty) {
-      return input;
-    }
-    return expectElements
-        ? LegadoRuleAnalyzer.selectElements(input, normalized)
-        : LegadoRuleAnalyzer.selectString(input, normalized, baseUrl: baseUrl);
+    return evalNonJsSegment(current, trimmed);
   }
 
   static dynamic _sanitizeForJs(dynamic value) {

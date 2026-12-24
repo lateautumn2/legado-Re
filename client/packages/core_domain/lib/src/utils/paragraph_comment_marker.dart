@@ -30,6 +30,10 @@ class ParagraphCommentMarker {
     r'''showCmt\s*\(\s*(['"])(.*?)\1(?:\s*,\s*(['"])(.*?)\3)?(?:\s*,\s*(['"])(.*?)\5)?''',
     caseSensitive: false,
   );
+  static final RegExp _showParaChapterPattern = RegExp(
+    r'''(showPara|showChapter)\s*\(\s*(['"])(.*?)\2''',
+    caseSensitive: false,
+  );
   static final RegExp _browserCallPattern = RegExp(
     r'''(?:java\s*\.\s*)?(?:startBrowserDp|startBrowser|startUrl|openUrl)\s*\(\s*(['"])(.*?)\1(?:\s*,\s*(['"])(.*?)\3)?''',
     caseSensitive: false,
@@ -82,6 +86,9 @@ class ParagraphCommentMarker {
   /// so callers can keep the former and strip the latter.
   static bool isChapterReviewSrc(String rawSrc) {
     final lower = _unescapeHtmlEntities(rawSrc).toLowerCase();
+    if (lower.contains('showchapter(')) {
+      return true;
+    }
     if (!lower.contains('showcmt(') && !lower.contains('get_review')) {
       return false;
     }
@@ -110,6 +117,8 @@ class ParagraphCommentMarker {
     String label;
     if (isChapterReview) {
       label = '本章说';
+    } else if (rawText.startsWith('神评论')) {
+      label = '神评论';
     } else {
       label = (rawText.isEmpty || rawText == '0')
           ? ''
@@ -192,6 +201,20 @@ class ParagraphCommentMarker {
         final source = (showCmtMatch.group(4) ?? jsonSource).trim();
         final title = (showCmtMatch.group(6) ?? jsonTitle).trim();
         return (url: url, source: source, title: title.isEmpty ? '段评' : title);
+      }
+    }
+
+    final paraChapterMatch = _showParaChapterPattern.firstMatch(js);
+    if (paraChapterMatch != null) {
+      final fn = (paraChapterMatch.group(1) ?? '').toLowerCase();
+      final url = (paraChapterMatch.group(3) ?? '').trim();
+      if (url.isNotEmpty) {
+        final defaultTitle = fn == 'showchapter' ? '本章说' : '段评';
+        return (
+          url: url,
+          source: jsonSource,
+          title: jsonTitle.isEmpty ? defaultTitle : jsonTitle,
+        );
       }
     }
 

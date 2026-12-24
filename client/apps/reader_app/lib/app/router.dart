@@ -1124,7 +1124,7 @@ class _DiscoverTab extends ConsumerWidget {
           refreshUi: res.refreshUi,
           refreshExplore: res.refreshExplore,
           toasts: res.toasts,
-          message: res.value?.toString(),
+          message: _formatActionFeedbackMessage(res.value),
         );
       },
       onExecuteExploreAction: (source, kind, formValues) async {
@@ -1151,7 +1151,7 @@ class _DiscoverTab extends ConsumerWidget {
           refreshUi: res.refreshUi,
           refreshExplore: res.refreshExplore,
           toasts: res.toasts,
-          message: res.value?.toString(),
+          message: _formatActionFeedbackMessage(res.value),
         );
       },
       onSaveSourceVariable: (source, newVar) =>
@@ -2713,7 +2713,7 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
           updatedUiData: res.updatedUiData,
           refreshUi: res.refreshUi,
           toasts: res.toasts,
-          message: res.value?.toString(),
+          message: _formatActionFeedbackMessage(res.value),
         );
       },
       paragraphCommentWebViewBuilder:
@@ -3343,11 +3343,35 @@ Future<void> _openSourceLogin(
         updatedUiData: res.updatedUiData,
         refreshUi: res.refreshUi,
         toasts: res.toasts,
-        message: res.value?.toString(),
+        message: _formatActionFeedbackMessage(res.value),
       );
     },
     onRefreshFields: () => onlineService.resolveLoginUi(source),
   );
+}
+
+String? _formatActionFeedbackMessage(dynamic value) {
+  if (value == null || value is bool || value is Map || value is List) {
+    return null;
+  }
+  final text = value.toString().trim();
+  if (text.isEmpty) {
+    return null;
+  }
+  final lower = text.toLowerCase();
+  if (lower == 'object' ||
+      lower == '[object object]' ||
+      lower == 'undefined' ||
+      lower == 'null' ||
+      lower == 'true' ||
+      lower == 'false' ||
+      lower == 'nan' ||
+      lower == '{}' ||
+      lower == '[]' ||
+      lower.startsWith('instance of ')) {
+    return null;
+  }
+  return text;
 }
 
 class _SourcesRoute extends ConsumerWidget {

@@ -122,5 +122,48 @@ void main() {
       });
       expect(captured, 'https://example.com/pic.jpg');
     });
+
+    test('parses mowan showPara / showChapter / hot comment SVG badges', () {
+      final bubbleSvg = base64Encode(
+        utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"><text>12</text></svg>'),
+      );
+      final hotSvg = base64Encode(
+        utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"><text>神评论</text><text>这段写得太好了啊真的太棒了</text></svg>'),
+      );
+      final chapterSvg = base64Encode(
+        utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"><text>本章说</text></svg>'),
+      );
+      final html =
+          '<p>正文段落<img src="data:image/svg+xml;base64,$bubbleSvg,{"click":"showPara(\'https://www.mowan.lol/api/comment/para?p=1\' )","style":"text"}"></p>'
+          '<img src="data:image/svg+xml;base64,$hotSvg,{"click":"showPara(\'https://www.mowan.lol/api/comment/para?p=1\' )","style":"FULL"}">'
+          '<img src="data:image/svg+xml;base64,$chapterSvg,{"click":"showChapter(\'https://www.mowan.lol/api/comment/chapter?c=1\' )","style":"FULL"}">';
+
+      final replaced = ParagraphCommentMarker.replaceImgTagsBraceAware(
+        html,
+        (rawSrc) =>
+            (ParagraphCommentMarker.tryParseDpSrc(rawSrc) ??
+                    ParagraphCommentMarker.tryParseSvgCommentSrc(rawSrc) ??
+                    ParagraphCommentMarker.tryParseChapterReviewSrc(rawSrc))
+                ?.encode() ??
+            '',
+      );
+      final extracted = ParagraphCommentMarker.extractMarkers(replaced);
+      expect(extracted.markers, hasLength(3));
+      expect(extracted.markers[0].label, '12');
+      expect(
+        ParagraphCommentMarker.parseShowCmt(extracted.markers[0].action)?.url,
+        'https://www.mowan.lol/api/comment/para?p=1',
+      );
+      expect(
+        ParagraphCommentMarker.parseShowCmt(extracted.markers[0].action)?.title,
+        '段评',
+      );
+      expect(extracted.markers[1].label, '神评论');
+      expect(extracted.markers[2].label, '本章说');
+      expect(
+        ParagraphCommentMarker.parseShowCmt(extracted.markers[2].action)?.title,
+        '本章说',
+      );
+    });
   });
 }

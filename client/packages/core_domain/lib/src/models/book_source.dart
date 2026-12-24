@@ -456,6 +456,11 @@ class BookSource {
     String? rawJson,
   }) {
     final explicitFormat = _asNonEmptyString(json['sourceFormat']);
+    final hasSavedRules = json.containsKey('ruleSearch') ||
+        json.containsKey('ruleExplore') ||
+        json.containsKey('ruleBookInfo') ||
+        json.containsKey('ruleToc') ||
+        json.containsKey('ruleContent');
     final qysgRaw = _asNonEmptyString(json['qysgHtml']) ??
         (() {
           for (final key in const <String>['html', 'code', 'sourceHtml']) {
@@ -466,26 +471,61 @@ class BookSource {
           }
           return null;
         })();
+    final qysgRemoteUrl = qysgRaw != null
+        ? (looksLikeQysgRemoteHtmlUrl(qysgRaw) ? qysgRaw : null)
+        : (hasSavedRules
+            ? null
+            : (() {
+                for (final key in const <String>['html', 'code', 'sourceHtml']) {
+                  final candidate = _asNonEmptyString(json[key]);
+                  if (candidate != null &&
+                      looksLikeQysgRemoteHtmlUrl(candidate)) {
+                    return candidate;
+                  }
+                }
+                return null;
+              })());
 
     if (explicitFormat == 'qysg' ||
-        (qysgRaw != null && qysgRaw.isNotEmpty)) {
-      final html = qysgRaw ?? '';
+        (qysgRaw != null && qysgRaw.isNotEmpty) ||
+        qysgRemoteUrl != null) {
+      final html = qysgRaw ?? qysgRemoteUrl ?? '';
+      final isRemoteUrl = looksLikeQysgRemoteHtmlUrl(html);
       final hintUrl = _asNonEmptyString(json['bookSourceUrl']) ??
           _asNonEmptyString(json['url']);
-      final base = BookSource.fromQysgHtml(
-        html,
-        sourceUrlHint: hintUrl,
-        fallbackName: _asNonEmptyString(json['bookSourceName']) ??
-            _asNonEmptyString(json['name']),
-        groupOverride: _asNonEmptyString(json['bookSourceGroup']) ??
-            _asNonEmptyString(json['group']),
-      );
+      final authorText = _asNonEmptyString(json['author']);
+      final enabledExploreVal = _asBool(json['enabledExplore'], defaultValue: true);
+      final loginFlag = _asBool(json['login'], defaultValue: false);
+      final base = isRemoteUrl
+          ? BookSource(
+              url: hintUrl ?? html,
+              name: _asNonEmptyString(json['bookSourceName']) ??
+                  _asNonEmptyString(json['name']) ??
+                  '轻悦时光书源',
+              group: _asNonEmptyString(json['bookSourceGroup']) ??
+                  _asNonEmptyString(json['group']) ??
+                  '轻悦时光',
+              format: BookSourceFormat.qysg,
+              qysgHtml: html,
+              executionPolicy: SourceExecutionPolicy.preferLocalFallbackRemote,
+              enabled: _asBool(json['enabled'], defaultValue: true),
+              enabledExplore: enabledExploreVal,
+              comment: authorText != null && authorText.isNotEmpty
+                  ? '作者: $authorText'
+                  : '轻悦时光远程 WebView 书源',
+              searchUrl: 'qysg://search',
+              exploreUrl: enabledExploreVal ? 'qysg://explore' : null,
+              loginUrl: loginFlag ? 'qysg://login' : null,
+            )
+          : BookSource.fromQysgHtml(
+              html,
+              sourceUrlHint: hintUrl,
+              fallbackName: _asNonEmptyString(json['bookSourceName']) ??
+                  _asNonEmptyString(json['name']),
+              groupOverride: _asNonEmptyString(json['bookSourceGroup']) ??
+                  _asNonEmptyString(json['group']),
+            );
       final jsonType = _parseBookSourceType(json['bookSourceType']);
-      final hasSavedRules = json.containsKey('ruleSearch') ||
-          json.containsKey('ruleExplore') ||
-          json.containsKey('ruleBookInfo') ||
-          json.containsKey('ruleToc') ||
-          json.containsKey('ruleContent');
       final overriddenType = json.containsKey('bookSourceType')
           ? ((explicitFormat == 'qysg' &&
                   !hasSavedRules &&
@@ -698,6 +738,21 @@ class BookSource {
 
   static List<BookSource> parseListFromJson(String jsonText) {
     return parseSources(jsonText);
+  }
+
+  /// Returns true when [raw] is a valid `http(s)://` URL pointing to a remote
+  /// QYSG HTML book source script (as used in QYSG's `html(html 代码或者网址)`).
+  static bool looksLikeQysgRemoteHtmlUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed.contains('<') ||
+        RegExp(r'\s').hasMatch(trimmed)) {
+      return false;
+    }
+    final uri = Uri.tryParse(trimmed);
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.trim().isNotEmpty;
   }
 
   static bool looksLikeQysgHtml(String raw) {
