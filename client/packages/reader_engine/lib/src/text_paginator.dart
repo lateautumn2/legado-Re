@@ -284,54 +284,55 @@ class TextPaginator implements PageLayoutEngine {
       }
     }
 
-    for (final source in sourceParagraphs) {
-      final style = source.isHeading ? headingStyle : bodyStyle;
-      final textAlign = source.isHeading ? headingAlign : TextAlign.start;
-      final spacingAfter = source.isHeading
-          ? settings.paragraphSpacing + 8.0
-          : settings.paragraphSpacing;
+    try {
+      for (final source in sourceParagraphs) {
+        final style = source.isHeading ? headingStyle : bodyStyle;
+        final textAlign = source.isHeading ? headingAlign : TextAlign.start;
+        final spacingAfter = source.isHeading
+            ? settings.paragraphSpacing + 8.0
+            : settings.paragraphSpacing;
 
-      var remainingText = source.text;
-      var isContinuation = source.isContinuation;
-      var cursorOffset = source.startOffset;
-
-      if (source.isImageTag) {
-        final imageBoxHeight = 220.0.clamp(120.0, columnHeight);
-        if (currentPage.isNotEmpty && imageBoxHeight > remainingHeight) {
-          flushPage();
+        if (source.isImageTag) {
+          final imageBoxHeight = 220.0.clamp(120.0, columnHeight);
+          if (currentPage.isNotEmpty && imageBoxHeight > remainingHeight) {
+            flushPage();
+          }
+          currentPage.add(
+            TextPageParagraph(
+              text: source.text,
+              isHeading: false,
+              isContinuation: source.isContinuation,
+            ),
+          );
+          remainingHeight =
+              (remainingHeight - imageBoxHeight - spacingAfter).clamp(
+            0.0,
+            columnHeight,
+          );
+          continue;
         }
-        currentPage.add(
-          TextPageParagraph(
-            text: remainingText,
-            isHeading: false,
-            isContinuation: isContinuation,
-          ),
-        );
-        remainingHeight =
-            (remainingHeight - imageBoxHeight - spacingAfter).clamp(
-          0.0,
-          columnHeight,
-        );
-        continue;
-      }
 
-      painter.textAlign = textAlign;
-      while (remainingText.isNotEmpty) {
-        painter.text = TextSpan(text: remainingText, style: style);
+        if (source.text.isEmpty) {
+          continue;
+        }
+
+        painter.textAlign = textAlign;
+        painter.text = TextSpan(text: source.text, style: style);
         painter.layout(
           minWidth: source.isHeading ? columnWidth : 0.0,
           maxWidth: columnWidth,
         );
 
         if (painter.height <= remainingHeight) {
-          final sliceStart = cursorOffset >= 0 ? cursorOffset : -1;
-          final sliceEnd =
-              cursorOffset >= 0 ? cursorOffset + remainingText.length : -1;
+          final sliceStart = source.startOffset >= 0 ? source.startOffset : -1;
+          final sliceEnd = source.startOffset >= 0
+              ? source.startOffset + source.text.length
+              : -1;
           currentPage.add(
             TextPageParagraph(
-              text: remainingText,
+              text: source.text,
               isHeading: source.isHeading,
-              isContinuation: isContinuation,
+              isContinuation: source.isContinuation,
               startOffset: sliceStart,
               endOffset: sliceEnd,
               commentMarkers: source.commentMarkers,
@@ -342,92 +343,131 @@ class TextPaginator implements PageLayoutEngine {
             0.0,
             columnHeight,
           );
-          remainingText = '';
-          break;
+          continue;
         }
 
         final lines = painter.computeLineMetrics();
         if (lines.isEmpty) {
-          break;
+          continue;
         }
 
-        var fitLines = 0;
-        var usedHeight = 0.0;
-        for (final line in lines) {
-          if (usedHeight + line.height <= remainingHeight + 0.01) {
-            usedHeight += line.height;
-            fitLines++;
-          } else {
+        var lineIdx = 0;
+        var textStart = 0;
+        var isContinuation = source.isContinuation;
+        final totalLen = source.text.length;
+
+        while (textStart < totalLen && lineIdx < lines.length) {
+          var fitLines = 0;
+          var usedHeight = 0.0;
+          for (var i = lineIdx; i < lines.length; i++) {
+            final lineHeight = lines[i].height;
+            if (usedHeight + lineHeight <= remainingHeight + 0.01) {
+              usedHeight += lineHeight;
+              fitLines++;
+            } else {
+              break;
+            }
+          }
+
+          if (fitLines == 0) {
+            if (currentPage.isNotEmpty) {
+              flushPage();
+              continue;
+            }
+            fitLines = 1;
+            usedHeight = lines[lineIdx].height;
+          }
+
+          if (lineIdx + fitLines >= lines.length) {
+            final tail = source.text.substring(textStart);
+            final sliceStart =
+                source.startOffset >= 0 ? source.startOffset + textStart : -1;
+            final sliceEnd =
+                source.startOffset >= 0 ? source.startOffset + totalLen : -1;
+            currentPage.add(
+              TextPageParagraph(
+                text: tail,
+                isHeading: source.isHeading,
+                isContinuation: isContinuation,
+                startOffset: sliceStart,
+                endOffset: sliceEnd,
+                commentMarkers: source.commentMarkers,
+              ),
+            );
+            final consumedHeight =
+                lineIdx == 0 ? painter.height : usedHeight;
+            remainingHeight =
+                (remainingHeight - consumedHeight - spacingAfter).clamp(
+              0.0,
+              columnHeight,
+            );
             break;
           }
-        }
 
-        if (fitLines == 0) {
-          if (currentPage.isNotEmpty) {
-            flushPage();
-            continue;
+          final lastLine = lines[lineIdx + fitLines - 1];
+          final pos = painter.getPositionForOffset(
+            Offset(columnWidth, lastLine.baseline),
+          );
+          final lineBoundary = painter.getLineBoundary(pos);
+          var splitIndex = lineBoundary.end;
+          if (splitIndex <= textStart) {
+            splitIndex = textStart +
+                (totalLen - textStart >= 2 &&
+                        (source.text.codeUnitAt(textStart) & 0xFC00) ==
+                            0xD800 &&
+                        (source.text.codeUnitAt(textStart + 1) & 0xFC00) ==
+                            0xDC00
+                    ? 2
+                    : 1);
+          } else if (splitIndex < totalLen &&
+              (source.text.codeUnitAt(splitIndex - 1) & 0xFC00) == 0xD800 &&
+              (source.text.codeUnitAt(splitIndex) & 0xFC00) == 0xDC00) {
+            splitIndex += 1;
           }
-          fitLines = 1;
-        }
+          if (splitIndex >= totalLen) {
+            final tail = source.text.substring(textStart);
+            final sliceStart =
+                source.startOffset >= 0 ? source.startOffset + textStart : -1;
+            final sliceEnd =
+                source.startOffset >= 0 ? source.startOffset + totalLen : -1;
+            currentPage.add(
+              TextPageParagraph(
+                text: tail,
+                isHeading: source.isHeading,
+                isContinuation: isContinuation,
+                startOffset: sliceStart,
+                endOffset: sliceEnd,
+                commentMarkers: source.commentMarkers,
+              ),
+            );
+            remainingHeight = 0.0;
+            break;
+          }
 
-        final lastLine = lines[fitLines - 1];
-        final pos = painter.getPositionForOffset(
-          Offset(columnWidth, lastLine.baseline),
-        );
-        final lineBoundary = painter.getLineBoundary(pos);
-        var splitIndex = lineBoundary.end;
-        if (splitIndex <= 0) {
-          splitIndex = remainingText.length >= 2 &&
-                  (remainingText.codeUnitAt(0) & 0xFC00) == 0xD800 &&
-                  (remainingText.codeUnitAt(1) & 0xFC00) == 0xDC00
-              ? 2
-              : 1;
-        } else if (splitIndex < remainingText.length &&
-            (remainingText.codeUnitAt(splitIndex - 1) & 0xFC00) == 0xD800 &&
-            (remainingText.codeUnitAt(splitIndex) & 0xFC00) == 0xDC00) {
-          splitIndex += 1;
-        }
-        if (splitIndex >= remainingText.length) {
-          final sliceStart = cursorOffset >= 0 ? cursorOffset : -1;
-          final sliceEnd =
-              cursorOffset >= 0 ? cursorOffset + remainingText.length : -1;
+          final head = source.text.substring(textStart, splitIndex);
+          final headStart =
+              source.startOffset >= 0 ? source.startOffset + textStart : -1;
+          final headEnd =
+              source.startOffset >= 0 ? source.startOffset + splitIndex : -1;
+
           currentPage.add(
             TextPageParagraph(
-              text: remainingText,
+              text: head,
               isHeading: source.isHeading,
               isContinuation: isContinuation,
-              startOffset: sliceStart,
-              endOffset: sliceEnd,
-              commentMarkers: source.commentMarkers,
+              startOffset: headStart,
+              endOffset: headEnd,
             ),
           );
-          remainingHeight = 0.0;
-          remainingText = '';
-          break;
+          flushPage();
+
+          textStart = splitIndex;
+          lineIdx += fitLines;
+          isContinuation = true;
         }
-
-        final head = remainingText.substring(0, splitIndex);
-        final tail = remainingText.substring(splitIndex);
-        final headStart = cursorOffset >= 0 ? cursorOffset : -1;
-        final headEnd = cursorOffset >= 0 ? cursorOffset + head.length : -1;
-
-        currentPage.add(
-          TextPageParagraph(
-            text: head,
-            isHeading: source.isHeading,
-            isContinuation: isContinuation,
-            startOffset: headStart,
-            endOffset: headEnd,
-          ),
-        );
-        flushPage();
-
-        if (cursorOffset >= 0) {
-          cursorOffset += head.length;
-        }
-        remainingText = tail;
-        isContinuation = true;
       }
+    } finally {
+      painter.dispose();
     }
 
     flushPage();

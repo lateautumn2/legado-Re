@@ -199,6 +199,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _preparedTraditional = false;
   String _preparedDisplayTitle = '';
   String _preparedDisplayContent = '';
+  bool _cachedTitleTraditional = false;
+  List<BookChapter>? _cachedTitleChapters;
+  final Map<int, String> _convertedTitleCache = <int, String>{};
 
   Timer? _autoTurnTimer;
   Ticker? _autoTurnTicker;
@@ -369,6 +372,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   @override
   void dispose() {
+    if (_hasPendingProgressEmit) {
+      _hasPendingProgressEmit = false;
+      _emitProgress(force: true);
+    }
     _routeAnimation?.removeStatusListener(_handleRouteAnimationStatus);
     _autoTurnTimer?.cancel();
     _autoTurnTicker?.dispose();
@@ -607,6 +614,43 @@ class _ReaderScreenState extends State<ReaderScreen> {
           return out.toString();
         })
         .join('\n');
+  }
+
+  String _displayChapterTitleForIndex(int idx) {
+    if (idx < 0 || idx >= widget.chapters.length) {
+      return '';
+    }
+    final trad = widget.readerSettings.traditionalChinese;
+    if (!identical(_cachedTitleChapters, widget.chapters) ||
+        _cachedTitleTraditional != trad) {
+      _convertedTitleCache.clear();
+      _cachedTitleChapters = widget.chapters;
+      _cachedTitleTraditional = trad;
+    }
+    return _convertedTitleCache.putIfAbsent(
+      idx,
+      () => _applyDisplayTransform(widget.chapters[idx].title),
+    );
+  }
+
+  static bool _hasLayoutRelevantSettingsChange(
+    ReaderSettings? previous,
+    ReaderSettings current,
+  ) {
+    if (previous == null) {
+      return true;
+    }
+    if (identical(previous, current)) {
+      return false;
+    }
+    return previous.fontSize != current.fontSize ||
+        previous.lineHeight != current.lineHeight ||
+        previous.paragraphSpacing != current.paragraphSpacing ||
+        previous.horizontalPadding != current.horizontalPadding ||
+        previous.traditionalChinese != current.traditionalChinese ||
+        previous.twoColumnOnWideScreen != current.twoColumnOnWideScreen ||
+        previous.showParagraphComments != current.showParagraphComments ||
+        previous.titleAlignment != current.titleAlignment;
   }
 
   void _ensureChapterPrepared() {
@@ -1026,12 +1070,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
         (_lastViewportSize!.height - viewportSize.height).abs() > 1.0;
     final previousSettings = _lastPaginatedSettings;
     final currentSettings = widget.readerSettings;
-    final settingsChanged = previousSettings != currentSettings &&
-        previousSettings?.copyWith(
-              followAppStyle: currentSettings.followAppStyle,
-              style: currentSettings.style,
-            ) !=
-            currentSettings;
+    final settingsChanged =
+        _hasLayoutRelevantSettingsChange(previousSettings, currentSettings);
     if (!settingsChanged) _lastPaginatedSettings = currentSettings;
     final chapterChanged = _lastPaginatedChapter != _chapterIndex;
     final contentChanged = _lastPaginatedContentVersion != _contentVersion;
@@ -1136,9 +1176,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return ((_chapterIndex + inChapter) / totalChapters).clamp(0.0, 1.0);
   }
 
-  void _emitProgress() {
+  void _emitProgress({bool force = false}) {
     if (_loadingChapter || _loadError != null || widget.chapters.isEmpty) return;
-    if (!_routeOpenSettled) {
+    if (!force && !_routeOpenSettled) {
       _hasPendingProgressEmit = true;
       return;
     }
@@ -1960,10 +2000,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final menuVisible = _showOverlay && !_isScreenLocked;
 
     final prevChapterTitle = _chapterIndex > 0 && _chapterIndex - 1 < widget.chapters.length
-        ? _applyDisplayTransform(widget.chapters[_chapterIndex - 1].title)
+        ? _displayChapterTitleForIndex(_chapterIndex - 1)
         : null;
     final nextChapterTitle = _chapterIndex + 1 < widget.chapters.length
-        ? _applyDisplayTransform(widget.chapters[_chapterIndex + 1].title)
+        ? _displayChapterTitleForIndex(_chapterIndex + 1)
         : null;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -2280,15 +2320,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           ? ReaderBottomDock(
                               chapterIndex: _chapterIndex,
                               totalChapters: totalChapters,
-                              chapterTitleForIndex: (idx) {
-                                if (idx < 0 ||
-                                    idx >= widget.chapters.length) {
-                                  return '';
-                                }
-                                return _applyDisplayTransform(
-                                  widget.chapters[idx].title,
-                                );
-                              },
+                              chapterTitleForIndex: _displayChapterTitleForIndex,
                               pageIndex: _pageIndex,
                               totalPages: totalPages,
                               progress: _computedProgress,

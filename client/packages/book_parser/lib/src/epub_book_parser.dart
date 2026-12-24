@@ -22,6 +22,13 @@ class _ManifestItem {
   final String properties;
 }
 
+class _ArchiveIndex {
+  const _ArchiveIndex({required this.exact, required this.lower});
+
+  final Map<String, ArchiveFile> exact;
+  final Map<String, ArchiveFile> lower;
+}
+
 class EpubBookParser implements BookParser {
   const EpubBookParser();
 
@@ -192,8 +199,9 @@ class EpubBookParser implements BookParser {
     );
   }
 
-  Map<String, ArchiveFile> _indexArchive(Archive archive) {
-    final map = <String, ArchiveFile>{};
+  _ArchiveIndex _indexArchive(Archive archive) {
+    final exact = <String, ArchiveFile>{};
+    final lower = <String, ArchiveFile>{};
     for (final file in archive.files) {
       if (!file.isFile) {
         continue;
@@ -202,9 +210,10 @@ class EpubBookParser implements BookParser {
       if (normalized.isEmpty) {
         continue;
       }
-      map[normalized] = file;
+      exact[normalized] = file;
+      lower.putIfAbsent(normalized.toLowerCase(), () => file);
     }
-    return map;
+    return _ArchiveIndex(exact: exact, lower: lower);
   }
 
   String _normalizeZipPath(String rawPath) {
@@ -237,22 +246,12 @@ class EpubBookParser implements BookParser {
     return clean;
   }
 
-  ArchiveFile? _lookupEntry(Map<String, ArchiveFile> map, String path) {
+  ArchiveFile? _lookupEntry(_ArchiveIndex map, String path) {
     final normalized = _normalizeZipPath(path);
     if (normalized.isEmpty) {
       return null;
     }
-    final exact = map[normalized];
-    if (exact != null) {
-      return exact;
-    }
-    final lower = normalized.toLowerCase();
-    for (final entry in map.entries) {
-      if (entry.key.toLowerCase() == lower) {
-        return entry.value;
-      }
-    }
-    return null;
+    return map.exact[normalized] ?? map.lower[normalized.toLowerCase()];
   }
 
   static int _countNonWhitespaceChars(String text) {
@@ -273,7 +272,7 @@ class EpubBookParser implements BookParser {
     return count;
   }
 
-  String? _findOpfPath(Map<String, ArchiveFile> map) {
+  String? _findOpfPath(_ArchiveIndex map) {
     final container = _lookupEntry(map, 'META-INF/container.xml');
     if (container != null) {
       try {
@@ -291,7 +290,7 @@ class EpubBookParser implements BookParser {
       }
     }
 
-    for (final key in map.keys) {
+    for (final key in map.exact.keys) {
       if (key.toLowerCase().endsWith('.opf')) {
         return key;
       }
@@ -316,7 +315,7 @@ class EpubBookParser implements BookParser {
   /// [imageOutputDir] and returns the saved file path if found.
   String? _extractCoverImage({
     required XmlDocument opfXml,
-    required Map<String, ArchiveFile> entryMap,
+    required _ArchiveIndex entryMap,
     required Map<String, _ManifestItem> manifest,
     required String? imageOutputDir,
   }) {
@@ -456,7 +455,7 @@ class EpubBookParser implements BookParser {
   }
 
   Map<String, String> _parseTocTitles({
-    required Map<String, ArchiveFile> entryMap,
+    required _ArchiveIndex entryMap,
     required Map<String, _ManifestItem> manifest,
     required String? tocId,
   }) {
@@ -608,7 +607,7 @@ class EpubBookParser implements BookParser {
   String _extractReadableParagraphs(
     String html, {
     required String chapterHref,
-    required Map<String, ArchiveFile> entryMap,
+    required _ArchiveIndex entryMap,
     String? imageOutputDir,
   }) {
     final chapterDir = p.posix.dirname(chapterHref);

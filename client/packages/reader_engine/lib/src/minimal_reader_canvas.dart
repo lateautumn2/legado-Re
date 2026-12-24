@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
@@ -118,6 +119,34 @@ class _RenderedParagraphEntry {
   final GlobalKey key;
 }
 
+class _LruCache<K, V> {
+  _LruCache(this.maxEntries);
+
+  final int maxEntries;
+  final LinkedHashMap<K, V> _entries = LinkedHashMap<K, V>();
+
+  bool containsKey(K key) => _entries.containsKey(key);
+
+  V? get(K key) {
+    if (!_entries.containsKey(key)) {
+      return null;
+    }
+    final value = _entries.remove(key) as V;
+    _entries[key] = value;
+    return value;
+  }
+
+  void put(K key, V value) {
+    _entries.remove(key);
+    _entries[key] = value;
+    while (_entries.length > maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  void clear() => _entries.clear();
+}
+
 class _ActiveTextSelection {
   const _ActiveTextSelection({
     required this.startOffset,
@@ -164,6 +193,8 @@ class MinimalReaderCanvas extends StatefulWidget {
     this.onTapNext,
     this.onPreviousChapter,
     this.onNextChapter,
+    this.initialScrollOffset = 0.0,
+    this.onScrollOffsetChanged,
   });
 
   final List<TextPageData> pages;
@@ -201,6 +232,8 @@ class MinimalReaderCanvas extends StatefulWidget {
   final VoidCallback? onTapNext;
   final VoidCallback? onPreviousChapter;
   final VoidCallback? onNextChapter;
+  final double initialScrollOffset;
+  final ValueChanged<double>? onScrollOffsetChanged;
 
   @override
   State<MinimalReaderCanvas> createState() => MinimalReaderCanvasState();
@@ -245,6 +278,24 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   late final AnimationController _turnController;
   late final AnimationController _dragController;
   late final AnimationController _flashController;
+  late final ScrollController _scrollController;
+
+  // Bounded instance-level LRU caches so page turns/drags avoid repeating
+  // base64 decoding, SVG text extraction, and synchronous disk existence checks.
+  static const int _maxCachedDataImageBytes = 12 * 1024 * 1024;
+  final _LruCache<String, Uint8List?> _decodedDataImageCache =
+      _LruCache<String, Uint8List?>(16);
+  final _LruCache<String, String?> _svgTextCache =
+      _LruCache<String, String?>(32);
+  final _LruCache<String, bool> _fileExistsCache =
+      _LruCache<String, bool>(128);
+
+  // Memoized highlight resolution cache.
+  int? _cachedHighlightsChapterIndex;
+  String? _cachedHighlightsBody;
+  List<ReadingHighlight>? _cachedHighlightsSource;
+  List<_ResolvedHighlightSpan> _cachedResolvedHighlights =
+      const <_ResolvedHighlightSpan>[];
 
   _CanvasPageSnapshot? _outgoingSnapshot;
   int _activeTurnDirection = 1;
@@ -310,6 +361,10 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         }
       });
 
+    _scrollController = ScrollController(
+      initialScrollOffset: widget.initialScrollOffset,
+    );
+
     if (widget.flashingHighlightId != null) {
       unawaited(_triggerFlash());
     }
@@ -328,6 +383,10 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     _turnController.dispose();
     _dragController.dispose();
     _flashController.dispose();
+    _scrollController.dispose();
+    _decodedDataImageCache.clear();
+    _svgTextCache.clear();
+    _fileExistsCache.clear();
     super.dispose();
   }
 
@@ -484,13 +543,27 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   }
 
   List<_ResolvedHighlightSpan> _resolveHighlightsForChapter() {
-    if (widget.highlights.isEmpty) {
-      return const <_ResolvedHighlightSpan>[];
-    }
+    final highlights = widget.highlights;
     final body = widget.normalizedChapterBody;
+    final chapterIndex = widget.chapterIndex;
+    if (_cachedHighlightsChapterIndex == chapterIndex &&
+        _cachedHighlightsBody == body &&
+        identical(_cachedHighlightsSource, highlights)) {
+      return _cachedResolvedHighlights;
+    }
+
+    _cachedHighlightsChapterIndex = chapterIndex;
+    _cachedHighlightsBody = body;
+    _cachedHighlightsSource = highlights;
+
+    if (highlights.isEmpty) {
+      _cachedResolvedHighlights = const <_ResolvedHighlightSpan>[];
+      return _cachedResolvedHighlights;
+    }
+
     final result = <_ResolvedHighlightSpan>[];
-    for (final hl in widget.highlights) {
-      if (hl.chapterIndex != widget.chapterIndex) {
+    for (final hl in highlights) {
+      if (hl.chapterIndex != chapterIndex) {
         continue;
       }
       final range = body.isEmpty
@@ -509,6 +582,7 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         );
       }
     }
+    _cachedResolvedHighlights = result;
     return result;
   }
 
@@ -2395,16 +2469,52 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
     ];
   }
 
+  Uint8List? _decodeDataImageCached(String url) {
+    if (_decodedDataImageCache.containsKey(url)) {
+      return _decodedDataImageCache.get(url);
+    }
+    final decoded = DataImageUri.decodeBase64Bytes(url);
+    if (decoded == null || decoded.length <= _maxCachedDataImageBytes) {
+      _decodedDataImageCache.put(url, decoded);
+    }
+    return decoded;
+  }
+
+  String? _extractSvgTextCached(String url) {
+    if (_svgTextCache.containsKey(url)) {
+      return _svgTextCache.get(url);
+    }
+    final extracted = DataImageUri.extractSvgText(url);
+    _svgTextCache.put(url, extracted);
+    return extracted;
+  }
+
+  bool _fileExistsCached(String path) {
+    final cached = _fileExistsCache.get(path);
+    if (cached != null) {
+      return cached;
+    }
+    final exists = File(path).existsSync();
+    _fileExistsCache.put(path, exists);
+    return exists;
+  }
+
   Widget _buildInlineImage(AppTokens tokens, String target) {
     final parsed = MediaStreamTarget.parse(target);
     final resolvedUrl = parsed.url;
     final headers = parsed.headers.isEmpty ? null : parsed.headers;
     final comicMode = widget.scrollParagraphs.isNotEmpty &&
         widget.scrollParagraphs.every((p) => p.isHeading || p.isImageTag);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheWidth =
+        comicMode ? (_contentWidth * dpr).round().clamp(1, 4096) : null;
+    final cacheHeight =
+        comicMode ? null : (220.0 * dpr).round().clamp(1, 2048);
+
     Widget? imageWidget;
     if (DataImageUri.isDataImage(resolvedUrl)) {
       if (DataImageUri.isSvgDataImage(resolvedUrl)) {
-        final extracted = DataImageUri.extractSvgText(resolvedUrl);
+        final extracted = _extractSvgTextCached(resolvedUrl);
         if (extracted != null && extracted.trim().isNotEmpty) {
           return Text(
             extracted,
@@ -2418,13 +2528,15 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         }
         imageWidget = _imageFallback(tokens, 'SVG 图片暂不支持内联渲染');
       } else {
-        final bytes = DataImageUri.decodeBase64Bytes(resolvedUrl);
+        final bytes = _decodeDataImageCached(resolvedUrl);
         if (bytes != null && bytes.isNotEmpty) {
           imageWidget = Image.memory(
             bytes,
             fit: comicMode ? BoxFit.fitWidth : BoxFit.contain,
             width: comicMode ? double.infinity : null,
             height: comicMode ? null : 200,
+            cacheWidth: cacheWidth,
+            cacheHeight: cacheHeight,
             errorBuilder: (_, _, _) => _imageFallback(tokens, '内嵌图片解码失败'),
           );
         } else {
@@ -2439,16 +2551,19 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
         fit: comicMode ? BoxFit.fitWidth : BoxFit.contain,
         width: comicMode ? double.infinity : null,
         height: comicMode ? null : 200,
+        cacheWidth: cacheWidth,
+        cacheHeight: cacheHeight,
         errorBuilder: (_, _, _) => _imageFallback(tokens, '网络图片加载失败'),
       );
     } else if (!resolvedUrl.startsWith('epub://')) {
-      final file = File(resolvedUrl);
-      if (file.existsSync()) {
+      if (_fileExistsCached(resolvedUrl)) {
         imageWidget = Image.file(
-          file,
+          File(resolvedUrl),
           fit: comicMode ? BoxFit.fitWidth : BoxFit.contain,
           width: comicMode ? double.infinity : null,
           height: comicMode ? null : 200,
+          cacheWidth: cacheWidth,
+          cacheHeight: cacheHeight,
           errorBuilder: (_, _, _) => _imageFallback(tokens, '本地插图解码失败'),
         );
       }
@@ -2499,6 +2614,12 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth == 0 &&
+        widget.onScrollOffsetChanged != null &&
+        (notification is ScrollUpdateNotification ||
+            notification is ScrollEndNotification)) {
+      widget.onScrollOffsetChanged!(notification.metrics.pixels);
+    }
     if (_activeSelection == null || _isDraggingHandle) {
       return false;
     }
@@ -2539,6 +2660,7 @@ class MinimalReaderCanvasState extends State<MinimalReaderCanvas>
       child: NotificationListener<ScrollNotification>(
         onNotification: _handleScrollNotification,
         child: ListView.builder(
+          controller: _scrollController,
           physics: _isDraggingHandle
               ? const NeverScrollableScrollPhysics()
               : const BouncingScrollPhysics(),

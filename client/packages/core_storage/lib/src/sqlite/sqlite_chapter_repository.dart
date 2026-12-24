@@ -47,32 +47,50 @@ class SqliteChapterRepository implements ChapterRepository {
       return const <ChapterSearchMatch>[];
     }
     final pattern = '%${escapeSqlLikePattern(q)}%';
+    final baseSnippetLen = q.runes.length + 36;
     final rows = _database.raw.select(
       r'''
-      SELECT chapter_index, title, content
-      FROM book_chapters
-      WHERE book_id = ?
-        AND (
-          LOWER(title) LIKE ? ESCAPE '\'
-          OR LOWER(COALESCE(content, '')) LIKE ? ESCAPE '\'
-        )
-      ORDER BY chapter_index ASC
-      LIMIT ?;
+      SELECT
+        chapter_index,
+        title,
+        CASE
+          WHEN match_pos > 0 THEN
+            SUBSTR(
+              content,
+              MAX(1, match_pos - 18),
+              ? + MIN(18, match_pos - 1)
+            )
+          ELSE NULL
+        END AS snippet
+      FROM (
+        SELECT
+          chapter_index,
+          title,
+          content,
+          INSTR(LOWER(COALESCE(content, '')), ?) AS match_pos
+        FROM book_chapters
+        WHERE book_id = ?
+          AND (
+            LOWER(title) LIKE ? ESCAPE '\'
+            OR LOWER(COALESCE(content, '')) LIKE ? ESCAPE '\'
+          )
+        ORDER BY chapter_index ASC
+        LIMIT ?
+      );
       ''',
-      <Object?>[bookId, pattern, pattern, limit],
+      <Object?>[baseSnippetLen, q, bookId, pattern, pattern, limit],
     );
     return rows
-        .map(
-          (row) => ChapterSearchMatch(
+        .map((row) {
+          final title = row['title'] as String;
+          final rawSnippet = row['snippet'] as String?;
+          final cleaned = rawSnippet?.replaceAll('\n', ' ').trim() ?? '';
+          return ChapterSearchMatch(
             chapterIndex: row['chapter_index'] as int,
-            chapterTitle: row['title'] as String,
-            snippet: buildChapterSearchSnippet(
-              row['title'] as String,
-              row['content'] as String?,
-              q,
-            ),
-          ),
-        )
+            chapterTitle: title,
+            snippet: cleaned.isNotEmpty ? cleaned : title,
+          );
+        })
         .toList(growable: false);
   }
 

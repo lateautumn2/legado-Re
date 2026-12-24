@@ -8,7 +8,6 @@ import 'package:core_storage/src/sqlite/sqlite_book_group_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_book_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_book_source_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_bookmark_repository.dart';
-import 'package:core_storage/src/sqlite/sqlite_chapter_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_reading_highlight_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_replace_rule_repository.dart';
 import 'package:core_storage/src/sqlite/sqlite_settings_repository.dart';
@@ -300,23 +299,14 @@ class WebDavSyncRepository implements SyncRepository {
 
     final sourceRepo = SqliteBookSourceRepository(_db);
     final bookRepo = SqliteBookRepository(_db);
-    final groupRepo = SqliteBookGroupRepository(_db);
-    final bookmarkRepo = SqliteBookmarkRepository(_db);
-    final highlightRepo = SqliteReadingHighlightRepository(_db);
-    final replaceRepo = SqliteReplaceRuleRepository(_db);
-    final settingsRepo = SqliteSettingsRepository(_db);
 
     final existingGroups = preserveLocalDefinitions
-        ? (await groupRepo.listGroups()).map((group) => group.id).toSet()
+        ? _db.raw
+            .select('SELECT id FROM book_groups;')
+            .map((r) => r['id'] as String)
+            .toSet()
         : const <String>{};
-    for (final group in groups) {
-      if (!existingGroups.contains(group.id)) {
-        await groupRepo.upsertGroup(group);
-      }
-    }
 
-    final bookIds = <String>{};
-    final chapterRepo = SqliteChapterRepository(_db);
     final localChapters = <String, List<BookChapter>>{};
     for (final item in _list(decoded['localChapters'])) {
       final row = _asMap(item);
@@ -350,216 +340,515 @@ class WebDavSyncRepository implements SyncRepository {
         ),
       );
     }
-    for (var book in books) {
-      final existing = cloud ? await bookRepo.getBookById(book.id) : null;
-      if (existing != null && existing.isLocal != book.isLocal) continue;
-      final chapters = localChapters[book.id];
-      if (existing == null &&
-          cloud &&
-          book.isLocal &&
-          (chapters == null || chapters.isEmpty)) {
-        // Old WebDAV snapshots contained no readable local chapters.
-        continue;
-      }
-      bookIds.add(book.id);
-      if (existing != null) {
-        if (book.isLocal) {
-          book = book.copyWith(
-            filePath: existing.filePath,
-            originUrl: existing.originUrl,
-            coverUrl: existing.coverUrl,
-          );
-        }
-        // Preserve this device's individually assigned local cover override.
-        if (!book.hasCustomCover && existing.hasCustomCover) {
-          book = book.copyWith(customCoverUrl: existing.customCoverUrl);
-        }
-        if (existing.lastReadAtEpochMs >= book.lastReadAtEpochMs) {
-          book = book.copyWith(
-            currentChapterIndex: existing.currentChapterIndex,
-            currentChapterTitle: existing.currentChapterTitle,
-            currentPageIndex: existing.currentPageIndex,
-            progress: existing.progress,
-            lastReadAtEpochMs: existing.lastReadAtEpochMs,
-          );
-        }
-        if (!includeReadingRecord || existing.readTimeMs > book.readTimeMs) {
-          book = book.copyWith(readTimeMs: existing.readTimeMs);
-        }
-      }
-      await bookRepo.upsertBook(book);
-      if (book.isLocal &&
-          chapters != null &&
-          chapters.isNotEmpty &&
-          _db.raw
-              .select(
-                'SELECT 1 FROM book_chapters WHERE book_id = ? LIMIT 1;',
-                <Object?>[book.id],
-              )
-              .isEmpty) {
-        await chapterRepo.replaceChapters(book.id, chapters);
-      }
-    }
-
-    final existingSources = preserveLocalDefinitions
-        ? (await sourceRepo.listSources()).map((source) => source.url).toSet()
-        : const <String>{};
-    if (sources.isNotEmpty) {
-      await sourceRepo.upsertSources(
-        sources
-            .where((source) => !existingSources.contains(source.url))
-            .toList(),
-      );
-    }
-
-    if (rawSourceVars is Map) {
-      for (final entry in rawSourceVars.entries) {
-        final key = entry.key?.toString() ?? '';
-        final val = entry.value?.toString() ?? '';
-        if (key.isNotEmpty && !existingSources.contains(key)) {
-          await sourceRepo.setSourceVariable(key, val);
-        }
-      }
-    }
-
-    if (rawBookmarks is List || rawHighlights is List) {
-      final existingBookIds = _db.raw
-          .select('SELECT id FROM books;')
-          .map((r) => r['id'] as String)
-          .toSet();
-      existingBookIds.addAll(bookIds);
-      final localBookmarkIds = preserveLocalDefinitions
-          ? (await bookmarkRepo.listAllBookmarks())
-                .map((bookmark) => bookmark.id)
-                .toSet()
-          : const <String>{};
-      final localHighlightTimes = preserveLocalDefinitions
-          ? {
-              for (final note in await highlightRepo.listAllHighlights())
-                note.id: note.updatedAtEpochMs,
-            }
-          : const <String, int>{};
-      if (rawBookmarks is List) {
-        for (final item in rawBookmarks) {
-          final map = _asMap(item);
-          if (map != null) {
-            final bm = _bookmarkFromJson(map);
-            if (bm != null &&
-                !localBookmarkIds.contains(bm.id) &&
-                existingBookIds.contains(bm.bookId)) {
-              await bookmarkRepo.addBookmark(bm);
-            }
-          }
-        }
-      }
-      if (rawHighlights is List) {
-        for (final item in rawHighlights) {
-          final map = _asMap(item);
-          if (map != null) {
-            final hl = ReadingHighlight.fromJson(map);
-            if (hl.id.isNotEmpty &&
-                existingBookIds.contains(hl.bookId) &&
-                hl.updatedAtEpochMs > (localHighlightTimes[hl.id] ?? -1)) {
-              await highlightRepo.upsertHighlight(hl);
-            }
-          }
-        }
-      }
-    }
-
-    if (rawRules is List && (!preserveLocalDefinitions || true)) {
-      final existingRuleIds = preserveLocalDefinitions
-          ? (await replaceRepo.listRules()).map((r) => r.id).toSet()
-          : const <String>{};
-      for (final item in rawRules) {
-        final map = _asMap(item);
-        if (map != null) {
-          final rule = _replaceRuleFromJson(map);
-          if (rule != null &&
-              (!preserveLocalDefinitions ||
-                  !existingRuleIds.contains(rule.id))) {
-            await replaceRepo.upsertRule(rule);
-          }
-        }
-      }
-    }
-
-    if (rawRecords is List) {
-      final stmt = _db.raw.prepare('''
-        INSERT INTO read_records (
-          book_id, book_title, author, cover_url, read_time_ms, last_read_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(book_id) DO UPDATE SET
-          book_title = CASE
-            WHEN excluded.last_read_at >= read_records.last_read_at
-            THEN excluded.book_title
-            ELSE read_records.book_title
-          END,
-          author = CASE
-            WHEN excluded.last_read_at >= read_records.last_read_at
-            THEN excluded.author
-            ELSE read_records.author
-          END,
-          cover_url = CASE
-            WHEN excluded.last_read_at >= read_records.last_read_at
-            THEN COALESCE(NULLIF(excluded.cover_url, ''), read_records.cover_url)
-            ELSE COALESCE(NULLIF(read_records.cover_url, ''), excluded.cover_url)
-          END,
-          read_time_ms = MAX(read_records.read_time_ms, excluded.read_time_ms),
-          last_read_at = MAX(read_records.last_read_at, excluded.last_read_at);
-      ''');
-      try {
-        for (final item in rawRecords) {
-          final map = _asMap(item);
-          final bookId = map?['book_id']?.toString() ?? '';
-          final title = map?['book_title']?.toString() ?? '';
-          if (bookId.isEmpty || title.isEmpty) {
-            continue;
-          }
-          stmt.execute(<Object?>[
-            bookId,
-            title,
-            map?['author']?.toString() ?? '',
-            map?['cover_url']?.toString(),
-            (map?['read_time_ms'] as num?)?.toInt() ?? 0,
-            (map?['last_read_at'] as num?)?.toInt() ?? 0,
-          ]);
-        }
-      } finally {
-        stmt.close();
-      }
-    }
-
-    if (rawDaily is List) {
-      final stmt = _db.raw.prepare('''
-        INSERT INTO read_record_daily (date, read_time_ms, updated_at)
-        VALUES (?, ?, ?)
-        ON CONFLICT(date) DO UPDATE SET
-          read_time_ms = MAX(read_record_daily.read_time_ms, excluded.read_time_ms),
-          updated_at = MAX(read_record_daily.updated_at, excluded.updated_at);
-      ''');
-      try {
-        for (final item in rawDaily) {
-          final map = _asMap(item);
-          final date = map?['date']?.toString() ?? '';
-          if (date.isEmpty) {
-            continue;
-          }
-          stmt.execute(<Object?>[
-            date,
-            (map?['read_time_ms'] as num?)?.toInt() ?? 0,
-            (map?['updated_at'] as num?)?.toInt() ?? 0,
-          ]);
-        }
-      } finally {
-        stmt.close();
-      }
-    }
 
     final settingsMap = _asMap(rawSettings);
-    if (settingsMap != null) {
-      final restoredSettings = AppSettings.fromJson(settingsMap);
-      await settingsRepo.save(restoredSettings);
+    final restoredSettings =
+        settingsMap != null ? AppSettings.fromJson(settingsMap) : null;
+
+    _db.runInTransaction(() {
+      if (groups.isNotEmpty) {
+        final groupStmt = _db.raw.prepare('''
+          INSERT INTO book_groups (
+            id, name, sort_order, show_flag, enable_refresh, book_sort
+          ) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            sort_order = excluded.sort_order,
+            show_flag = excluded.show_flag,
+            enable_refresh = excluded.enable_refresh,
+            book_sort = excluded.book_sort;
+        ''');
+        try {
+          for (final group in groups) {
+            if (!existingGroups.contains(group.id)) {
+              groupStmt.execute(<Object?>[
+                group.id,
+                group.name,
+                group.order,
+                group.show ? 1 : 0,
+                group.enableRefresh ? 1 : 0,
+                group.bookSort,
+              ]);
+            }
+          }
+        } finally {
+          groupStmt.close();
+        }
+      }
+
+      final bookIds = <String>{};
+      if (books.isNotEmpty) {
+        final bookStmt = _db.raw.prepare('''
+          INSERT INTO books (
+            id, title, author, media_type, cover_url, custom_cover_url, origin_url, origin_name,
+            file_path, charset, group_id, latest_chapter_title,
+            current_chapter_index, current_chapter_title, current_page_index,
+            total_chapters, progress, last_read_at, word_count, is_local,
+            intro, kind, book_url, source_url, toc_url, read_time_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            author = excluded.author,
+            media_type = excluded.media_type,
+            cover_url = excluded.cover_url,
+            custom_cover_url = excluded.custom_cover_url,
+            origin_url = excluded.origin_url,
+            origin_name = excluded.origin_name,
+            file_path = excluded.file_path,
+            charset = excluded.charset,
+            group_id = excluded.group_id,
+            latest_chapter_title = excluded.latest_chapter_title,
+            current_chapter_index = excluded.current_chapter_index,
+            current_chapter_title = excluded.current_chapter_title,
+            current_page_index = excluded.current_page_index,
+            total_chapters = excluded.total_chapters,
+            progress = excluded.progress,
+            last_read_at = excluded.last_read_at,
+            word_count = excluded.word_count,
+            is_local = excluded.is_local,
+            intro = excluded.intro,
+            kind = excluded.kind,
+            book_url = excluded.book_url,
+            source_url = excluded.source_url,
+            toc_url = excluded.toc_url,
+            read_time_ms = excluded.read_time_ms;
+        ''');
+        try {
+          for (var book in books) {
+            final existingRows = cloud
+                ? _db.raw.select(
+                    'SELECT * FROM books WHERE id = ? LIMIT 1;',
+                    <Object?>[book.id],
+                  )
+                : const <Map<String, Object?>>[];
+            final existingRow = existingRows.isEmpty ? null : existingRows.first;
+            if (existingRow != null &&
+                ((existingRow['is_local'] as int) == 1) != book.isLocal) {
+              continue;
+            }
+            final chapters = localChapters[book.id];
+            if (existingRow == null &&
+                cloud &&
+                book.isLocal &&
+                (chapters == null || chapters.isEmpty)) {
+              // Old WebDAV snapshots contained no readable local chapters.
+              continue;
+            }
+            bookIds.add(book.id);
+            if (existingRow != null) {
+              if (book.isLocal) {
+                book = book.copyWith(
+                  filePath: existingRow['file_path'] as String?,
+                  originUrl: existingRow['origin_url'] as String,
+                  coverUrl: existingRow['cover_url'] as String?,
+                );
+              }
+              // Preserve this device's individually assigned local cover override.
+              final existingCustomCover =
+                  existingRow['custom_cover_url'] as String?;
+              if (!book.hasCustomCover &&
+                  existingCustomCover != null &&
+                  existingCustomCover.trim().isNotEmpty) {
+                book = book.copyWith(customCoverUrl: existingCustomCover);
+              }
+              final existingLastRead = existingRow['last_read_at'] as int;
+              if (existingLastRead >= book.lastReadAtEpochMs) {
+                book = book.copyWith(
+                  currentChapterIndex:
+                      existingRow['current_chapter_index'] as int,
+                  currentChapterTitle:
+                      existingRow['current_chapter_title'] as String,
+                  currentPageIndex: existingRow['current_page_index'] as int,
+                  progress: (existingRow['progress'] as num).toDouble(),
+                  lastReadAtEpochMs: existingLastRead,
+                );
+              }
+              final existingReadTime =
+                  (existingRow['read_time_ms'] as int?) ?? 0;
+              if (!includeReadingRecord || existingReadTime > book.readTimeMs) {
+                book = book.copyWith(readTimeMs: existingReadTime);
+              }
+            }
+            bookStmt.execute(<Object?>[
+              book.id,
+              book.title,
+              book.author,
+              book.mediaType.name,
+              book.coverUrl,
+              book.customCoverUrl,
+              book.originUrl,
+              book.originName,
+              book.filePath,
+              book.charset,
+              book.groupId,
+              book.latestChapterTitle,
+              book.currentChapterIndex,
+              book.currentChapterTitle,
+              book.currentPageIndex,
+              book.totalChapters,
+              book.progress,
+              book.lastReadAtEpochMs,
+              book.wordCount,
+              book.isLocal ? 1 : 0,
+              book.intro,
+              book.kind,
+              book.bookUrl,
+              book.sourceUrl,
+              book.tocUrl,
+              book.readTimeMs,
+            ]);
+            if (book.isLocal &&
+                chapters != null &&
+                chapters.isNotEmpty &&
+                _db.raw
+                    .select(
+                      'SELECT 1 FROM book_chapters WHERE book_id = ? LIMIT 1;',
+                      <Object?>[book.id],
+                    )
+                    .isEmpty) {
+              final deleteStmt = _db.raw.prepare(
+                'DELETE FROM book_chapters WHERE book_id = ?;',
+              );
+              try {
+                deleteStmt.execute(<Object?>[book.id]);
+              } finally {
+                deleteStmt.close();
+              }
+              final chStmt = _db.raw.prepare('''
+                INSERT INTO book_chapters (
+                  id, book_id, chapter_index, title, url, start_offset, end_offset, is_volume, content
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+              ''');
+              try {
+                for (final chapter in chapters) {
+                  chStmt.execute(<Object?>[
+                    chapter.id,
+                    book.id,
+                    chapter.index,
+                    chapter.title,
+                    chapter.url,
+                    chapter.startOffset,
+                    chapter.endOffset,
+                    chapter.isVolume ? 1 : 0,
+                    chapter.content,
+                  ]);
+                }
+              } finally {
+                chStmt.close();
+              }
+            }
+          }
+        } finally {
+          bookStmt.close();
+        }
+      }
+
+      final existingSources = preserveLocalDefinitions
+          ? _db.raw
+              .select('SELECT url FROM book_sources;')
+              .map((r) => r['url'] as String)
+              .toSet()
+          : const <String>{};
+      if (sources.isNotEmpty) {
+        final sourcesToInsert = sources
+            .where((source) => !existingSources.contains(source.url))
+            .toList(growable: false);
+        if (sourcesToInsert.isNotEmpty) {
+          final maxRows = _db.raw.select(
+            'SELECT COALESCE(MAX(import_order), 0) AS max_order FROM book_sources;',
+          );
+          var nextOrder = (maxRows.first['max_order'] as int?) ?? 0;
+          final srcStmt = _db.raw.prepare('''
+            INSERT INTO book_sources (
+              url, name, group_name, source_type, enabled, enabled_explore,
+              execution_policy, weight, comment, raw_json, import_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+              name = excluded.name,
+              group_name = excluded.group_name,
+              source_type = excluded.source_type,
+              enabled = excluded.enabled,
+              enabled_explore = excluded.enabled_explore,
+              execution_policy = excluded.execution_policy,
+              weight = excluded.weight,
+              comment = excluded.comment,
+              raw_json = excluded.raw_json;
+          ''');
+          try {
+            for (final source in sourcesToInsert) {
+              nextOrder++;
+              srcStmt.execute(<Object?>[
+                source.url,
+                source.name,
+                source.group,
+                source.type.name,
+                source.enabled ? 1 : 0,
+                source.enabledExplore ? 1 : 0,
+                source.executionPolicy.name,
+                source.weight,
+                source.comment,
+                source.rawJson,
+                nextOrder,
+              ]);
+            }
+          } finally {
+            srcStmt.close();
+          }
+        }
+      }
+
+      if (rawSourceVars is Map) {
+        final varStmt = _db.raw.prepare('''
+          INSERT INTO source_variables (source_url, value)
+          VALUES (?, ?)
+          ON CONFLICT(source_url) DO UPDATE SET value = excluded.value;
+        ''');
+        try {
+          for (final entry in rawSourceVars.entries) {
+            final key = entry.key?.toString() ?? '';
+            final val = entry.value?.toString() ?? '';
+            if (key.isNotEmpty && !existingSources.contains(key)) {
+              varStmt.execute(<Object?>[key, val]);
+            }
+          }
+        } finally {
+          varStmt.close();
+        }
+      }
+
+      if (rawBookmarks is List || rawHighlights is List) {
+        final existingBookIds = _db.raw
+            .select('SELECT id FROM books;')
+            .map((r) => r['id'] as String)
+            .toSet();
+        existingBookIds.addAll(bookIds);
+        final localBookmarkIds = preserveLocalDefinitions
+            ? _db.raw
+                .select('SELECT id FROM bookmarks;')
+                .map((r) => r['id'] as String)
+                .toSet()
+            : const <String>{};
+        final localHighlightTimes = preserveLocalDefinitions
+            ? {
+                for (final r in _db.raw.select(
+                  'SELECT id, updated_at FROM reading_highlights;',
+                ))
+                  r['id'] as String: r['updated_at'] as int,
+              }
+            : const <String, int>{};
+        if (rawBookmarks is List) {
+          final bmStmt = _db.raw.prepare('''
+            INSERT INTO bookmarks (
+              id, book_id, chapter_index, chapter_title, excerpt, note, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              chapter_index = excluded.chapter_index,
+              chapter_title = excluded.chapter_title,
+              excerpt = excluded.excerpt,
+              note = excluded.note,
+              created_at = excluded.created_at;
+          ''');
+          try {
+            for (final item in rawBookmarks) {
+              final map = _asMap(item);
+              if (map != null) {
+                final bm = _bookmarkFromJson(map);
+                if (bm != null &&
+                    !localBookmarkIds.contains(bm.id) &&
+                    existingBookIds.contains(bm.bookId)) {
+                  bmStmt.execute(<Object?>[
+                    bm.id,
+                    bm.bookId,
+                    bm.chapterIndex,
+                    bm.chapterTitle,
+                    bm.excerpt,
+                    bm.note,
+                    bm.createdAtEpochMs,
+                  ]);
+                }
+              }
+            }
+          } finally {
+            bmStmt.close();
+          }
+        }
+        if (rawHighlights is List) {
+          final hlStmt = _db.raw.prepare('''
+            INSERT INTO reading_highlights (
+              id, book_id, chapter_index, chapter_title, start_offset, end_offset,
+              selected_text, note, color_index, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              chapter_index = excluded.chapter_index,
+              chapter_title = excluded.chapter_title,
+              start_offset = excluded.start_offset,
+              end_offset = excluded.end_offset,
+              selected_text = excluded.selected_text,
+              note = excluded.note,
+              color_index = excluded.color_index,
+              updated_at = excluded.updated_at;
+          ''');
+          try {
+            for (final item in rawHighlights) {
+              final map = _asMap(item);
+              if (map != null) {
+                final hl = ReadingHighlight.fromJson(map);
+                if (hl.id.isNotEmpty &&
+                    existingBookIds.contains(hl.bookId) &&
+                    hl.updatedAtEpochMs > (localHighlightTimes[hl.id] ?? -1)) {
+                  hlStmt.execute(<Object?>[
+                    hl.id,
+                    hl.bookId,
+                    hl.chapterIndex,
+                    hl.chapterTitle,
+                    hl.startOffset,
+                    hl.endOffset,
+                    hl.selectedText,
+                    hl.note,
+                    hl.colorIndex.clamp(0, 3),
+                    hl.createdAtEpochMs,
+                    hl.updatedAtEpochMs,
+                  ]);
+                }
+              }
+            }
+          } finally {
+            hlStmt.close();
+          }
+        }
+      }
+
+      if (rawRules is List) {
+        final existingRuleIds = preserveLocalDefinitions
+            ? _db.raw
+                .select('SELECT id FROM replace_rules;')
+                .map((r) => r['id'] as String)
+                .toSet()
+            : const <String>{};
+        final ruleStmt = _db.raw.prepare('''
+          INSERT INTO replace_rules (
+            id, name, pattern, replacement, is_regex, enabled, scope
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            pattern = excluded.pattern,
+            replacement = excluded.replacement,
+            is_regex = excluded.is_regex,
+            enabled = excluded.enabled,
+            scope = excluded.scope;
+        ''');
+        try {
+          for (final item in rawRules) {
+            final map = _asMap(item);
+            if (map != null) {
+              final rule = _replaceRuleFromJson(map);
+              if (rule != null &&
+                  (!preserveLocalDefinitions ||
+                      !existingRuleIds.contains(rule.id))) {
+                ruleStmt.execute(<Object?>[
+                  rule.id,
+                  rule.name,
+                  rule.pattern,
+                  rule.replacement,
+                  rule.isRegex ? 1 : 0,
+                  rule.enabled ? 1 : 0,
+                  rule.scope,
+                ]);
+              }
+            }
+          }
+        } finally {
+          ruleStmt.close();
+        }
+      }
+
+      if (rawRecords is List) {
+        final stmt = _db.raw.prepare('''
+          INSERT INTO read_records (
+            book_id, book_title, author, cover_url, read_time_ms, last_read_at
+          ) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(book_id) DO UPDATE SET
+            book_title = CASE
+              WHEN excluded.last_read_at >= read_records.last_read_at
+              THEN excluded.book_title
+              ELSE read_records.book_title
+            END,
+            author = CASE
+              WHEN excluded.last_read_at >= read_records.last_read_at
+              THEN excluded.author
+              ELSE read_records.author
+            END,
+            cover_url = CASE
+              WHEN excluded.last_read_at >= read_records.last_read_at
+              THEN COALESCE(NULLIF(excluded.cover_url, ''), read_records.cover_url)
+              ELSE COALESCE(NULLIF(read_records.cover_url, ''), excluded.cover_url)
+            END,
+            read_time_ms = MAX(read_records.read_time_ms, excluded.read_time_ms),
+            last_read_at = MAX(read_records.last_read_at, excluded.last_read_at);
+        ''');
+        try {
+          for (final item in rawRecords) {
+            final map = _asMap(item);
+            final bookId = map?['book_id']?.toString() ?? '';
+            final title = map?['book_title']?.toString() ?? '';
+            if (bookId.isEmpty || title.isEmpty) {
+              continue;
+            }
+            stmt.execute(<Object?>[
+              bookId,
+              title,
+              map?['author']?.toString() ?? '',
+              map?['cover_url']?.toString(),
+              (map?['read_time_ms'] as num?)?.toInt() ?? 0,
+              (map?['last_read_at'] as num?)?.toInt() ?? 0,
+            ]);
+          }
+        } finally {
+          stmt.close();
+        }
+      }
+
+      if (rawDaily is List) {
+        final stmt = _db.raw.prepare('''
+          INSERT INTO read_record_daily (date, read_time_ms, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(date) DO UPDATE SET
+            read_time_ms = MAX(read_record_daily.read_time_ms, excluded.read_time_ms),
+            updated_at = MAX(read_record_daily.updated_at, excluded.updated_at);
+        ''');
+        try {
+          for (final item in rawDaily) {
+            final map = _asMap(item);
+            final date = map?['date']?.toString() ?? '';
+            if (date.isEmpty) {
+              continue;
+            }
+            stmt.execute(<Object?>[
+              date,
+              (map?['read_time_ms'] as num?)?.toInt() ?? 0,
+              (map?['updated_at'] as num?)?.toInt() ?? 0,
+            ]);
+          }
+        } finally {
+          stmt.close();
+        }
+      }
+
+      if (restoredSettings != null) {
+        final encoded = jsonEncode(restoredSettings.toJson());
+        final settingsStmt = _db.raw.prepare('''
+          INSERT INTO app_kv (key, value) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+        ''');
+        try {
+          settingsStmt.execute(<Object?>['app_settings', encoded]);
+        } finally {
+          settingsStmt.close();
+        }
+      }
+    });
+
+    if (restoredSettings != null) {
       await _onSettingsRestored?.call(restoredSettings);
     }
 
@@ -916,7 +1205,7 @@ class WebDavSyncRepository implements SyncRepository {
     final local = await _exportSnapshot(includeLocalChapters: scope.localBooks);
     final chosen = _scopedSnapshot(local, scope, remote: remote);
     final now = DateTime.now().millisecondsSinceEpoch;
-    final etag = existing.headers['etag'] ?? existing.headers['ETag'];
+    final etag = _header(existing, 'etag');
     final result = await _httpClient.send(
       NetworkRequest(
         url: '$base/$backupFileName',

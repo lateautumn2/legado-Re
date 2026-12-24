@@ -7,61 +7,60 @@ class ChineseConverter {
   static const String _traditional =
       '萬與專業叢東絲丟兩嚴喪個中豐臨為麗舉麼義烏樂喬習鄉書買亂爭於虧雲亞產親褻億僅從侖倉儀們價眾優夥會傘偉傳傷倫偽伯伴伸似但位低住體何餘佛作你傭佩佳使例供依俠侶偵側僑儂侮侯侵便促俄俊俏俗保信修俯俱倍倒候借倦值傾假偏做停健偶偷償儲傲傻像兒允元兄充先光克免兌黨蘭關興兵其具典養兼獸內岡冊再冒寫軍農冠冬冰衝決況凍淨準涼淩減湊凝幾凡鳳憑凱出擊函鑿劃劉則剛創初刪判別利刮到製刷券刺刻劑前劍剔剖剝劇剩剪副割力勸辦功加務劣動助努劫勵勁勞勢勃勇勉勳勘勒勤勾勿包匆化北匠匹區醫十千升午半華協單賣南博占卡盧衛印危即卻卵卷廠廳歷厲壓厭廁廂廈廚去參又及友雙反發取受變敘疊古只叫另隻台史號司歎各合吉吊同後向嚇嗎君吟否吧含聽啟吳吶吸吹吻吾告員呢周味呼命和咱哀品哇哈響哎啞哄哇哥哦哪哭哲唉唐喚售唯唱商啊啥問啟善喊喜喝喧喻喪單嘉器噴噪四回因團園困圍固國圖圓圈在聖堅壇壩墳墜坡坤坪垂壟型壘埃埋城域培基堂堆墮堡堪塑塔塗塞填境墓增墨壁壯聲處備複夏外多夜夠夢大天太夫央失頭奇奈奉奮奎契奔獎套奧女奴奶好如婦媽妖妙妥妨妹妻姆始姐姑姓委姿威娃婭娘娜婆婚婦媒媚嫁嫌嫩子孔字存孝孟孤季學孩孫宅宇守安完宏宗官宙定宜寶實客宣室宮害宴宵家容寬賓宿寂寄密富寒察寡寢實寧審寫寬寵將尊尋對導小少爾塵尚嘗尤就尺尼盡尾局層居屈屋屎屏展屬山歲豈崗島岩嶺岳岸峽峰崎崖崩巔川州巡巢工左巧巨差己已巴巷幣師希帳帕帖簾帝帶幀席幫常幅幕幹平年並幸幻幼廣莊慶庇床序庫應底店廟府度座庭庵庶康庸廉廊廓延建開異棄弄弊式引張彌弦彎弱彈強歸當錄形彩影徹彼往徵待很律後徒得徘徙禦循微德徽心必憶忌忍誌忘忙忠憂快念忽懷態慫怒怕思急怨總恆戀懇惡惱悄悅懸悉悔悟悠患悲情驚惜惠惡懼慘懲憊想愁愈愉意愚感願慈慌慎慕慢慧慨慰慶憂態懷懶懦懷成我戒戰截戴戶房所扁扇手才紮撲打托扛扣執擴掃揚扭扯擾扶批找承技抄把抑抓投抗折撫拋摳掄搶護報抬抱抵抹抽擔拆拉拌拍拐拒拔拖拘拙招拜擬擁攔擰撥擇括拭拯拱拳拷拼拾拿持掛指按挑挖挨挪挫振挺挽捂捆捉捍捎捏捐捕撈損撿換據授掉掌排掏掠探接控推掩措掰揉揍描提插揖搜搞搬搭攜攝擺搖摔摘摩摸撐撒撕撞撤撩播撮撰撲支收改攻放政故效敵敏救教斂敢散敬數整敲文齋斑鬥料斜斤斥斷斯新方旁旅旋族無既日旦舊早時曠旺昂昆昌明昏易星映春昨昭是顯晃晉曬曉晚晨普景晴晶智暫暑暖暗暮暴曲更書曾替最月有朋服朗望朝期木未末本術朱樸朵機殺雜權杆杉李材村杖杜束條來楊傑松板極構析林果枝枯架柏某染柔查柱柳柴栓棲栗校株樣核根格栽桂桃框案桌桐桑檔橋樁梁梅條夢梯械梳檢棉棋棍棒棚森棱棵棺椅植椎椒椰楊楚楷樓概榜榨榮榴榻樂槽模橫櫻橡橘橙機橡欠次歡欣歐欲欺款歇歌歉止正此步武歧歪死殊殘段殺殼毀母每毒比毛毫氏民氣氧水永求匯漢汗汝江池汙湯汪洶汽沃沈沉沙溝沒沫沮河沸油治沼沾沿洩泉泊泌法泛泡波泣泥注淚泰泳澤潔洋灑洗洛洞津洪洲活洽派流淺測濟渾濃浙浦浩浪浮浴海浸消涉湧濤漲涯液涵淋淑淘淡淫深混淹添清淵漸漁滲渠渡渣溫港渴遊渺湖湘灣濕潰濺滋滑滔滾滿濾濫濱灘滴演漠漫漱漲漫潘潛潮澄澈瀾澡澤澳激濁濃濟濕火滅燈灰靈灶灼燦爐炎炒炕炫炮點煉爛烈烘烤煩燒熱焦焰然煞照煮煤照煩熄熊熏熔熟燃燕爆爪爬愛爵父爺爸爽片版牌牙牛牧物牲牽特犀犧犬犯狀猶狂狐狗狠狡獨狹獅猙獄獵猛猜貓獻猴玄率玉王玩玫環現玲玻珊珍珠班現球理琉瑣琢琳琴瓊瑞瑟瑰瑤璃瓜瓦瓶甘甜生用甩田由甲申電男畫暢界畏留畜略番畫異當疏疑療瘋症痕痛癡痹瘟瘦登白百皂的皇皓皮皺盆盈益監盒蓋盤盛盜盟盡眼著睜睡督睛瞎瞞瞧矛矢知矩矯短矮石礦碼砂砍研磚硯碑碎碗碰磁磨示禮社祖祝神祟祥票祭禁禍福禪禾秀私秋種科秒秘租秤秦秧秩積稱移稀稅程稍穩稿稻稼稽稿穆究窮空穿突竊窄竅窯窗立豎站競章童竭端竹竿笑筆笛符第筆等筋築筒答策篩籌簽簡算管箭箱篇籃籬籃粉粒粗粘糧粹精糊糕糖糟係糾紀約紅綱納縱紛紙紋紡紐線練組紳細織終絆紹經結繞繪給絡絕統繼績緒續繩維綿綜綠綢緊線維編緣纏縮繳網羅罰罷罩罪置署羊美羞群羹羽翁翅翔翹翠翼耀老考者而耐耕耗耳聳恥耽職聯聘聚聰聲肉肋肌肚腸股膚肥肩肯育肺腎胃膽背胎胖胞胡胸能脆脈脊髒腦膿腳脫臉臘腐腕腥腮腰腹騰腿膏膀膜膝膠膩膨自臭至致舍舒舞舟航般艦艙色豔藝節蘆芬芭芯花芳蒼蘇苗若苦英蘋範茄莖繭茶草薦荒榮藥荷莉莎莫萊蓮獲菜菩菱菲萃萄萌蘿螢營蕭薩落著葛葡蒂蔣蒙蒜蒸蓄蓉藍蓬蓮蔑蔡蔬薄薪薯藉藏藤藥虎虜虐慮虛蟲虹雖蝦蝕蟻蛇蛋蛙蛛蜜蠟融螺血行街衡衣補表衫襯衰衷袋袍袖襪被襲裁裂裝裕裙褲裳褐褒見觀規覓視覽覺角解觸言訂計認討讓訓議訊記講諱訝許論訟設訪證評識詐訴診詞譯試詩誠話誕詢該詳語誤誘誨說誦請諸諾讀課誰調諒談誼謀諜謊諧謂諺謎謝謠謙謹謬譚譜譴穀豆象豪貌貝貞負貢財責賢敗賬貨質販貪貧購貫賤貼貴貸貿費賀賊賈賄資賞賜賠賴賺賽贊贈贏赤赫走赴趙趕起趁超越趨趣足躍跌跑距跟跨路跳踏踢踩身軀躲車軌軒轉輪軟轟輕載較輔輛輩輝輯輸辭辯辮邊達遷過邁迎運近返還這進遠違連遲追退送適逃選遜透逐遞途通逛逝速造逢連逮週進逸逼遇遍道遺遙遭遮遵避鄰鬱郎鄭郊部郭郵都酌配酒酷酸醉醒采釋裏重野量金鑒針釘釣鈣鈍鈔鐘鈉鋼鉤欽鈕錢鉗鑽鐵鈴鉛鉤鋁銅銘鏟銀鑄鋪鏈銷鎖鋤鍋鏽鋒鋅銳錯錨錫錦鍵鋸鎮鏡長門閃閉問闖閑間悶閘鬧聞閥閣閱閹閾闊隊防陽陰陣階阻阿附際陸陳降限院除險陪隱隔障難雄集雅雇雙雖雜雞離難雪零雷霧雹需震霜霞露青靜非靠面革鞋靶音韻響頁頂頃項順須頑顧頓頒頌預領頗頸頻顆題額顏風飄飆飛食饑飯飲飾飽飼餌饒餅養餓餐餘首香馬驅駁驢駛駐駝駕罵驕駱駭驗騎騙騷騾驟骨高鬢鬥鬧鬱鬼魂魄魏魔魚魯鮮鯉鯨鱷鳥雞鳴鴨鴻鵝鶴鷹鹿麥麻黃黑默點鼠鼻齊齒齡龍龜';
 
-  static Map<String, String>? _s2tMap;
-  static Map<String, String>? _t2sMap;
+  static Map<int, int>? _s2tMap;
+  static Map<int, int>? _t2sMap;
 
-  static Map<String, String> _ensureMap() {
+  static Map<int, int> _ensureMap() {
     final existing = _s2tMap;
     if (existing != null) {
       return existing;
     }
-    final map = <String, String>{};
+    final map = <int, int>{};
     final sRunes = _simplified.runes.toList(growable: false);
     final tRunes = _traditional.runes.toList(growable: false);
     final len = sRunes.length < tRunes.length ? sRunes.length : tRunes.length;
     for (var i = 0; i < len; i++) {
-      final sChar = String.fromCharCode(sRunes[i]);
-      final tChar = String.fromCharCode(tRunes[i]);
-      if (sChar != tChar && !map.containsKey(sChar)) {
-        map[sChar] = tChar;
+      final sRune = sRunes[i];
+      final tRune = tRunes[i];
+      if (sRune != tRune && !map.containsKey(sRune)) {
+        map[sRune] = tRune;
       }
     }
     _s2tMap = map;
     return map;
   }
 
-  static Map<String, String> _ensureT2SMap() {
+  static Map<int, int> _ensureT2SMap() {
     final existing = _t2sMap;
     if (existing != null) {
       return existing;
     }
-    final map = <String, String>{};
+    final map = <int, int>{};
     final sRunes = _simplified.runes.toList(growable: false);
     final tRunes = _traditional.runes.toList(growable: false);
     final len = sRunes.length < tRunes.length ? sRunes.length : tRunes.length;
     for (var i = 0; i < len; i++) {
-      final sChar = String.fromCharCode(sRunes[i]);
-      final tChar = String.fromCharCode(tRunes[i]);
-      if (sChar != tChar && !map.containsKey(tChar)) {
-        map[tChar] = sChar;
+      final sRune = sRunes[i];
+      final tRune = tRunes[i];
+      if (sRune != tRune && !map.containsKey(tRune)) {
+        map[tRune] = sRune;
       }
     }
     _t2sMap = map;
     return map;
   }
 
-  static String _convert(String input, Map<String, String> map) {
+  static String _convert(String input, Map<int, int> map) {
     if (input.isEmpty) {
       return input;
     }
     final buffer = StringBuffer();
     for (final rune in input.runes) {
-      final ch = String.fromCharCode(rune);
-      if (ch == '[' || ch == '\n') {
-        buffer.write(ch);
+      if (rune == 0x5B || rune == 0x0A) {
+        buffer.writeCharCode(rune);
         continue;
       }
-      buffer.write(map[ch] ?? ch);
+      buffer.writeCharCode(map[rune] ?? rune);
     }
     return buffer.toString();
   }

@@ -14,18 +14,20 @@ class TxtBookParser implements BookParser {
   final List<TxtTocRule>? rules;
 
   static const int _fallbackChunkChars = 8000;
+  static const Duration _perRuleTimeout = Duration(seconds: 5);
 
   @override
   bool canParse(String filePath) => filePath.toLowerCase().endsWith('.txt');
 
   @override
-  Future<ParsedBook> parse(String filePath) async {
+  Future<ParsedBook> parse(String filePath, {bool runInline = false}) async {
     final file = File(filePath);
     final bytes = await file.readAsBytes();
     return parseBytes(
       bytes,
       fileName: p.basename(filePath),
       filePath: filePath,
+      runInline: runInline,
     );
   }
 
@@ -34,6 +36,7 @@ class TxtBookParser implements BookParser {
     Uint8List bytes, {
     required String fileName,
     String? filePath,
+    bool runInline = false,
   }) async {
     final decoded = TextDecoder.decode(bytes);
     final normalized = decoded.text
@@ -42,7 +45,10 @@ class TxtBookParser implements BookParser {
 
     final bookTitle = _deriveBookTitle(fileName);
     final bookId = _stableId('$bookTitle-${bytes.length}');
-    final chapters = await _splitInWorker(normalized);
+    final chapters = await _splitChaptersForText(
+      normalized,
+      runInline: runInline,
+    );
     final totalWords = _countNonWhitespaceChars(normalized);
     final firstTitle = chapters.isNotEmpty ? chapters.first.title : '正文';
     final latestTitle = chapters.isNotEmpty ? chapters.last.title : '正文';
@@ -74,33 +80,98 @@ class TxtBookParser implements BookParser {
     );
   }
 
-  Future<List<ParsedChapter>> _splitInWorker(String text) async {
+  Future<List<ParsedChapter>> _splitChaptersForText(
+    String text, {
+    required bool runInline,
+  }) async {
     final active = (rules ?? TxtTocRule.defaults)
         .where((rule) => rule.enabled && !rule.isFallback)
         .map((rule) => rule.pattern)
         .toList(growable: false);
     if (text.trim().isEmpty) return _splitChapters(text, const []);
     if (active.isEmpty) return _splitByChunk(text);
+    if (runInline) return _splitChapters(text, active);
 
-    final result = ReceivePort();
-    Isolate? worker;
-    try {
-      worker = await Isolate.spawn(
-        _splitTxtInIsolate,
-        (reply: result.sendPort, text: text, patterns: active),
-        onError: result.sendPort,
-        onExit: result.sendPort,
-      );
-      final message = await result.first.timeout(const Duration(seconds: 5));
-      if (message is List<ParsedChapter>) return message;
-      return _splitByChunk(text);
-    } on TimeoutException {
-      // A pathological imported regex must not hang the app or lose the text.
-      return _splitByChunk(text);
-    } finally {
-      worker?.kill(priority: Isolate.immediate);
-      result.close();
+    String? bestPattern;
+    var bestMatchCount = 0;
+    var startIndex = 0;
+
+    while (startIndex < active.length) {
+      final result = ReceivePort();
+      Isolate? worker;
+      final controller = StreamController<dynamic>();
+      final sub = result.listen(controller.add);
+      final iter = StreamIterator<dynamic>(controller.stream);
+      var currentRuleIndex = startIndex;
+      try {
+        worker = await Isolate.spawn(
+          _probeTxtRulesInIsolate,
+          (
+            reply: result.sendPort,
+            text: text,
+            patterns: active,
+            startIndex: startIndex,
+          ),
+          onError: result.sendPort,
+          onExit: result.sendPort,
+        );
+        var finishedAll = false;
+        while (await iter.moveNext().timeout(_perRuleTimeout)) {
+          final message = iter.current;
+          if (message is ({int ruleIndex, int matchCount})) {
+            currentRuleIndex = message.ruleIndex + 1;
+            if (message.matchCount > bestMatchCount) {
+              bestMatchCount = message.matchCount;
+              bestPattern = active[message.ruleIndex];
+            }
+          } else if (message == #done) {
+            finishedAll = true;
+            break;
+          } else {
+            // Isolate exited or errored; advance past the failing rule.
+            currentRuleIndex++;
+            break;
+          }
+        }
+        startIndex = finishedAll ? active.length : currentRuleIndex;
+      } on TimeoutException {
+        // Skip only the pathological rule and continue checking the rest.
+        startIndex = currentRuleIndex + 1;
+      } finally {
+        worker?.kill(priority: Isolate.immediate);
+        await iter.cancel();
+        await sub.cancel();
+        await controller.close();
+        result.close();
+      }
     }
+
+    if (bestPattern == null) {
+      return _splitByChunk(text);
+    }
+    return _splitChapters(text, <String>[bestPattern]);
+  }
+
+  static int _countRuleMatches(String text, String pattern) {
+    final RegExp rule;
+    try {
+      rule = TxtTocRule.compile(pattern);
+    } on FormatException {
+      return 0;
+    }
+    final matches = rule
+        .allMatches(text)
+        .where(
+          (match) =>
+              match.start != match.end && match.group(0)!.trim().isNotEmpty,
+        )
+        .toList(growable: false);
+    if (matches.length >= 2 ||
+        (matches.length == 1 &&
+            text.substring(0, matches.first.start).trim().isEmpty)) {
+      return matches.length;
+    }
+    return 0;
   }
 
   static List<ParsedChapter> _splitChapters(
@@ -232,7 +303,21 @@ class TxtBookParser implements BookParser {
   }
 
   int _countNonWhitespaceChars(String text) {
-    return text.replaceAll(RegExp(r'\s+'), '').length;
+    var count = 0;
+    for (var i = 0; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      if (code != 0x20 &&
+          code != 0x09 &&
+          code != 0x0A &&
+          code != 0x0D &&
+          code != 0x0B &&
+          code != 0x0C &&
+          code != 0xA0 &&
+          code != 0x3000) {
+        count++;
+      }
+    }
+    return count;
   }
 
   String _stableId(String input) {
@@ -245,6 +330,15 @@ class TxtBookParser implements BookParser {
   }
 }
 
-void _splitTxtInIsolate(
-  ({SendPort reply, String text, List<String> patterns}) args,
-) => args.reply.send(TxtBookParser._splitChapters(args.text, args.patterns));
+void _probeTxtRulesInIsolate(
+  ({SendPort reply, String text, List<String> patterns, int startIndex}) args,
+) {
+  for (var i = args.startIndex; i < args.patterns.length; i++) {
+    final matchCount = TxtBookParser._countRuleMatches(
+      args.text,
+      args.patterns[i],
+    );
+    args.reply.send((ruleIndex: i, matchCount: matchCount));
+  }
+  args.reply.send(#done);
+}
