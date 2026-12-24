@@ -1521,16 +1521,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                         ? Duration.zero
                         : const Duration(milliseconds: 220),
                     curve: Curves.easeOutCubic,
-                    child: AnimatedOpacity(
-                      opacity: hiddenByDirection ? 0.0 : 1.0,
-                      duration: reducedMotion
-                          ? Duration.zero
-                          : const Duration(milliseconds: 180),
-                      curve: Curves.easeOut,
-                      child: IgnorePointer(
-                        ignoring: hiddenByDirection,
-                        child: child,
-                      ),
+                    child: IgnorePointer(
+                      ignoring: hiddenByDirection,
+                      child: child,
                     ),
                   ),
                 ),

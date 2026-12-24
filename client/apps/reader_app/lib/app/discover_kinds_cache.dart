@@ -11,6 +11,7 @@ class DiscoverKindsCache {
   final LegadoDatabase? _database;
   final _pending = <String, Future<List<ExploreKind>>>{};
   final _last = <String, List<ExploreKind>>{};
+  int _generation = 0;
   static const _prefix = 'discover_kinds_v1:';
   static const _maxEntries = 128;
   static const _maxPayload = 512 * 1024;
@@ -43,14 +44,18 @@ class DiscoverKindsCache {
     final existing = _pending[key];
     if (existing != null) return existing;
     final next = Future.sync(fetch);
+    final gen = _generation;
     _pending[key] = next;
     try {
       final kinds = List<ExploreKind>.unmodifiable(await next);
-      // A transient empty response must not overwrite a usable version.
-      if (kinds.isNotEmpty) _save(key, kinds);
+      // A transient empty response must not overwrite a usable version, and
+      // an in-flight fetch from before clear() must not repopulate the cache.
+      if (kinds.isNotEmpty && gen == _generation) _save(key, kinds);
       return kinds;
     } finally {
-      _pending.removeWhere((entry, _) => entry == key);
+      if (gen == _generation) {
+        _pending.removeWhere((entry, _) => entry == key);
+      }
     }
   }
 
@@ -121,6 +126,7 @@ class DiscoverKindsCache {
 
   /// Removes cached discovery control snapshots from both memory and SQLite.
   int clear() {
+    _generation++;
     final memoryCount = _last.length;
     _last.clear();
     _pending.clear();

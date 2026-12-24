@@ -66,7 +66,9 @@ Future<Widget> _prepareApplication() async {
         }
       }
     }
-  } catch (_) {}
+  } catch (error) {
+    debugPrint('Legado: failed to load host_user_agents: $error');
+  }
 
   return ProviderScope(
     overrides: [

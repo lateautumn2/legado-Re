@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:path/path.dart' as p;
 
 enum AppLogLevel { info, warn, error }
@@ -101,8 +102,14 @@ class AppLogStore {
   File? _currentErrorFile;
   String? _currentErrorDateKey;
   bool _hooksInstalled = false;
+  bool _notifyScheduled = false;
+  Timer? _runtimeFlushTimer;
+  final Map<String, StringBuffer> _pendingRuntimeLines =
+      <String, StringBuffer>{};
   Future<void> _errorWriteChain = Future<void>.value();
   Future<void> _runtimeWriteChain = Future<void>.value();
+
+  static const Duration _runtimeFlushDelay = Duration(milliseconds: 300);
 
   static final RegExp _runtimeFilePattern = RegExp(
     r'^runtime_log_(\d{4}-\d{2}-\d{2})\.txt$',
@@ -219,7 +226,7 @@ class AppLogStore {
     _activeDateKey = today;
     _runtimeGeneration++;
     _runtime.clear();
-    revision.value++;
+    _notify();
     unawaited(_cleanupOldRuntimeFiles(today));
   }
 
@@ -289,11 +296,43 @@ class AppLogStore {
           );
         }
       }
+      // Strip any overlapping suffix from loaded lines that was already
+      // recorded in memory and flushed before readAsString() ran (e.g. the
+      // initial '启动应用' event on startup).
+      if (_runtime.isNotEmpty && parsed.isNotEmpty) {
+        final existingLines = _runtime
+            .map((e) => e.formatRuntimeLine())
+            .toList(growable: false);
+        final parsedLines = parsed
+            .map((e) => e.formatRuntimeLine())
+            .toList(growable: false);
+        final maxOverlap = existingLines.length < parsedLines.length
+            ? existingLines.length
+            : parsedLines.length;
+        var overlap = 0;
+        for (var k = maxOverlap; k >= 1; k--) {
+          var matched = true;
+          for (var i = 0; i < k; i++) {
+            if (parsedLines[parsedLines.length - k + i] != existingLines[i]) {
+              matched = false;
+              break;
+            }
+          }
+          if (matched) {
+            overlap = k;
+            break;
+          }
+        }
+        if (overlap > 0) {
+          parsed.removeRange(parsed.length - overlap, parsed.length);
+        }
+      }
+      if (parsed.isEmpty) return;
       _runtime.insertAll(0, parsed);
       if (_runtime.length > maxRuntimeEntries) {
         _runtime.removeRange(0, _runtime.length - maxRuntimeEntries);
       }
-      revision.value++;
+      _notify();
     } catch (_) {}
   }
 
@@ -334,25 +373,72 @@ class AppLogStore {
     if (_runtime.length > maxRuntimeEntries) {
       _runtime.removeRange(0, _runtime.length - maxRuntimeEntries);
     }
-    revision.value++;
-    unawaited(_appendRuntimeToDisk(today, entry));
+    _notify();
+    _appendRuntimeToDisk(today, entry);
     if (level == AppLogLevel.error) {
       unawaited(_appendErrorToDisk(entry));
     }
   }
 
-  Future<void> _appendRuntimeToDisk(String today, AppLogEntry entry) {
-    final file = _runtimeFileFor(today);
-    if (file == null) return Future<void>.value();
-    final line = '${entry.formatRuntimeLine()}\n';
+  void _notify() {
+    SchedulerBinding? binding;
+    try {
+      binding = SchedulerBinding.instance;
+    } catch (_) {
+      binding = null;
+    }
+    if (binding != null &&
+        binding.schedulerPhase != SchedulerPhase.idle &&
+        binding.schedulerPhase != SchedulerPhase.postFrameCallbacks) {
+      if (_notifyScheduled) return;
+      _notifyScheduled = true;
+      binding.addPostFrameCallback((_) {
+        _notifyScheduled = false;
+        revision.value++;
+      });
+      return;
+    }
+    revision.value++;
+  }
+
+  void _appendRuntimeToDisk(String today, AppLogEntry entry) {
+    if (_effectiveLogsDir == null) return;
+    _pendingRuntimeLines
+        .putIfAbsent(today, StringBuffer.new)
+        .writeln(entry.formatRuntimeLine());
+    _runtimeFlushTimer ??= Timer(_runtimeFlushDelay, () {
+      unawaited(_drainRuntimeBuffer());
+    });
+  }
+
+  Future<void> _drainRuntimeBuffer() {
+    _runtimeFlushTimer?.cancel();
+    _runtimeFlushTimer = null;
+    if (_pendingRuntimeLines.isEmpty) {
+      return _runtimeWriteChain;
+    }
+    final batch = Map<String, String>.fromEntries(
+      _pendingRuntimeLines.entries.map(
+        (e) => MapEntry(e.key, e.value.toString()),
+      ),
+    );
+    _pendingRuntimeLines.clear();
     final next = _runtimeWriteChain.then((_) async {
-      try {
-        final parent = file.parent;
-        if (!await parent.exists()) {
-          await parent.create(recursive: true);
-        }
-        await file.writeAsString(line, mode: FileMode.append, flush: true);
-      } catch (_) {}
+      for (final entry in batch.entries) {
+        final file = _runtimeFileFor(entry.key);
+        if (file == null || entry.value.isEmpty) continue;
+        try {
+          final parent = file.parent;
+          if (!await parent.exists()) {
+            await parent.create(recursive: true);
+          }
+          await file.writeAsString(
+            entry.value,
+            mode: FileMode.append,
+            flush: true,
+          );
+        } catch (_) {}
+      }
     });
     _runtimeWriteChain = next;
     return next;
@@ -389,7 +475,7 @@ class AppLogStore {
 
   /// Waits for any pending runtime and error log writes to finish.
   Future<void> flush() async {
-    await _runtimeWriteChain;
+    await _drainRuntimeBuffer();
     await _errorWriteChain;
   }
 
@@ -398,7 +484,12 @@ class AppLogStore {
     _activeDateKey = today;
     _runtimeGeneration++;
     _runtime.clear();
-    revision.value++;
+    _pendingRuntimeLines.remove(today);
+    if (_pendingRuntimeLines.isEmpty) {
+      _runtimeFlushTimer?.cancel();
+      _runtimeFlushTimer = null;
+    }
+    _notify();
     final file = _runtimeFileFor(today);
     if (file != null) {
       _runtimeWriteChain = _runtimeWriteChain.then((_) async {
@@ -448,7 +539,7 @@ class AppLogStore {
     }
   }
 
-  bool _isOwnedErrorFile(String filePath) {
+  Future<bool> _isOwnedErrorFile(String filePath) async {
     final dir = _effectiveLogsDir;
     if (dir == null) return false;
     final name = p.basename(filePath);
@@ -456,13 +547,13 @@ class AppLogStore {
         !p.equals(p.normalize(p.dirname(filePath)), p.normalize(dir.path))) {
       return false;
     }
-    final type = FileSystemEntity.typeSync(filePath, followLinks: false);
+    final type = await FileSystemEntity.type(filePath, followLinks: false);
     return type != FileSystemEntityType.link;
   }
 
   Future<String> readErrorLogFile(String filePath) async {
     await flush();
-    if (!_isOwnedErrorFile(filePath)) return '';
+    if (!await _isOwnedErrorFile(filePath)) return '';
     try {
       final file = File(filePath);
       if (!await file.exists()) return '';
@@ -474,7 +565,7 @@ class AppLogStore {
 
   Future<bool> deleteErrorLogFile(String filePath) async {
     await flush();
-    if (!_isOwnedErrorFile(filePath)) return false;
+    if (!await _isOwnedErrorFile(filePath)) return false;
     try {
       final file = File(filePath);
       if (await file.exists()) {

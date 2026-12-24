@@ -147,7 +147,7 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
           ? _materialPage(state, child)
           : NoTransitionPage<void>(key: state.pageKey, child: child);
 
-  return GoRouter(
+  final router = GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: '/bookshelf',
     routes: <RouteBase>[
@@ -456,6 +456,8 @@ final Provider<GoRouter> goRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(router.dispose);
+  return router;
 });
 
 void _openBookReaderRoute(
@@ -792,10 +794,14 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           ref.read(appSettingsProvider.notifier).setBookshelfLayout(layout),
       onChangeSort: (sort) => ref
           .read(appSettingsProvider.notifier)
-          .updateSettings(settings.copyWith(bookshelfSort: sort)),
+          .updateSettings(
+            ref.read(appSettingsProvider).copyWith(bookshelfSort: sort),
+          ),
       onChangeGridColumns: (cols) => ref
           .read(appSettingsProvider.notifier)
-          .updateSettings(settings.copyWith(bookshelfGridColumns: cols)),
+          .updateSettings(
+            ref.read(appSettingsProvider).copyWith(bookshelfGridColumns: cols),
+          ),
       onImportLocalBook: () => unawaited(_handleImport(context)),
       onRefreshAllToc: (orderedBooks, onActiveBook) async {
         AppLogStore.instance.event('开始批量刷新目录（${orderedBooks.length} 本）');
@@ -803,7 +809,9 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
           orderedBooks,
           onActiveBook: onActiveBook,
         );
-        await ref.read(booksProvider.notifier).refresh();
+        if (context.mounted) {
+          await ref.read(booksProvider.notifier).refresh();
+        }
         AppLogStore.instance.event('批量刷新目录完成（成功 ${updated.succeeded} 本）');
         return updated;
       },
@@ -826,7 +834,9 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
         final updated = customCoverPath == null
             ? latest.copyWith(clearCustomCover: true)
             : latest.copyWith(customCoverUrl: customCoverPath);
-        await ref.read(booksProvider.notifier).updateBook(updated);
+        if (context.mounted) {
+          await ref.read(booksProvider.notifier).updateBook(updated);
+        }
         AppLogStore.instance.event(
           customCoverPath == null
               ? '清除自定义封面《${latest.title}》'
@@ -835,7 +845,7 @@ class _BookshelfTabState extends ConsumerState<_BookshelfTab> {
       },
       onRefreshBookToc: (book) async {
         final updated = await onlineService.refreshAllOnlineBooksToc([book]);
-        if (updated.succeeded > 0) {
+        if (updated.succeeded > 0 && context.mounted) {
           await ref.read(booksProvider.notifier).refresh();
         }
         AppLogStore.instance.event(
@@ -1424,10 +1434,11 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       );
     }
 
-    final shelfBooks = ref.watch(booksProvider);
+    final savedBook = ref.watch(
+      booksProvider.select((books) => _findBook(books, book.id)),
+    );
     final userGroups = ref.watch(bookGroupsProvider);
     final onlineService = ref.read(onlineBookServiceProvider);
-    final savedBook = ref.read(booksProvider.notifier).findById(book.id);
 
     return BookInfoScreen(
       initialBook: book,
@@ -1463,7 +1474,8 @@ class _BookInfoRouteState extends ConsumerState<_BookInfoRoute> {
       },
       onLoadCandidates: onlineService.findChangeSourceCandidates,
       onSwitchSource: (currentBook, candidate) async {
-        final saveOnShelf = shelfBooks.any((b) => b.id == currentBook.id);
+        final saveOnShelf =
+            ref.read(booksProvider).any((b) => b.id == currentBook.id);
         final switched = await onlineService.changeBookSource(
           currentBook,
           candidate,
@@ -2270,8 +2282,28 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
   String? _challengeUrl;
   Map<String, String> _challengeHeaders = const <String, String>{};
   late final ReadRecordsNotifier _readRecordsNotifier;
+  late final AppLifecycleListener _lifecycle;
   Book? _activeBook;
   int _sessionStartMs = 0;
+  int _chapterLoadToken = 0;
+
+  void _flushReadingSession() {
+    final book = _activeBook;
+    if (book != null && _sessionStartMs > 0) {
+      final startedAt = _sessionStartMs;
+      _sessionStartMs = 0;
+      final endedAt = DateTime.now().millisecondsSinceEpoch;
+      final delta = endedAt - startedAt;
+      if (delta > 0) {
+        unawaited(_readRecordsNotifier.recordDuration(
+          book: book,
+          deltaMs: delta,
+          startedAtEpochMs: startedAt,
+          endedAtEpochMs: endedAt,
+        ));
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -2280,24 +2312,23 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
     _transientBook = widget.transientBook;
     _chapters = widget.transientChapters;
     _sessionStartMs = DateTime.now().millisecondsSinceEpoch;
+    _lifecycle = AppLifecycleListener(
+      onPause: _flushReadingSession,
+      onInactive: _flushReadingSession,
+      onHide: _flushReadingSession,
+      onResume: () {
+        if (_sessionStartMs == 0) {
+          _sessionStartMs = DateTime.now().millisecondsSinceEpoch;
+        }
+      },
+    );
     unawaited(_loadMetadata());
   }
 
   @override
   void dispose() {
-    final book = _activeBook;
-    if (book != null && _sessionStartMs > 0) {
-      final endedAt = DateTime.now().millisecondsSinceEpoch;
-      final delta = endedAt - _sessionStartMs;
-      if (delta > 0) {
-        unawaited(_readRecordsNotifier.recordDuration(
-          book: book,
-          deltaMs: delta,
-          startedAtEpochMs: _sessionStartMs,
-          endedAtEpochMs: endedAt,
-        ));
-      }
-    }
+    _lifecycle.dispose();
+    _flushReadingSession();
     super.dispose();
   }
 
@@ -2452,10 +2483,14 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
 
     final settings = ref.watch(appSettingsProvider);
     final sources = ref.watch(sourcesProvider);
-    final bookmarks =
-        ref.watch(bookmarksMapProvider)[book.id] ?? const <Bookmark>[];
-    final highlights =
-        ref.watch(highlightsMapProvider)[book.id] ?? const <ReadingHighlight>[];
+    final bookmarks = ref.watch(
+          bookmarksMapProvider.select((m) => m[book.id]),
+        ) ??
+        const <Bookmark>[];
+    final highlights = ref.watch(
+          highlightsMapProvider.select((m) => m[book.id]),
+        ) ??
+        const <ReadingHighlight>[];
     final onlineService = ref.read(onlineBookServiceProvider);
     final sourceHeaders = onlineService.headersForBook(book, sources);
 
@@ -2549,13 +2584,17 @@ class _ReaderRouteState extends ConsumerState<_ReaderRoute> {
       matchedSource: matchedSource,
       sourceHeaders: sourceHeaders,
       loadChapterContent: (chapter, {forceRefresh = false}) async {
+        final loadToken = ++_chapterLoadToken;
         final content = await onlineService.loadChapterContent(
           book,
           chapter,
           applyReplaceRules: settings.enableReplaceRules,
           forceRefresh: forceRefresh,
         );
-        if (mounted && settings.preloadChapterCount > 0 && !book.isLocal) {
+        if (mounted &&
+            loadToken == _chapterLoadToken &&
+            settings.preloadChapterCount > 0 &&
+            !book.isLocal) {
           unawaited(onlineService.prefetchNextChapters(
             book,
             chapter,
@@ -3114,6 +3153,9 @@ class _AudioRoute extends StatelessWidget {
           loadAudioUrl: (chapter) => ref
               .read(onlineBookServiceProvider)
               .loadMediaStreamUrl(book, chapter),
+          onRefreshEpisode: (chapter) => ref
+              .read(onlineBookServiceProvider)
+              .loadMediaStreamUrl(book, chapter, forceRefresh: true),
           onChapterChanged: onChapterChanged,
           onVerifyChallenge: (url, title, challengeHeaders) =>
               _verifyMediaChallenge(ref, url, title, challengeHeaders),
@@ -3153,6 +3195,9 @@ class _MangaRoute extends StatelessWidget {
           loadChapterImages: (chapter) => ref
               .read(onlineBookServiceProvider)
               .loadMangaChapterImages(book, chapter),
+          onRefreshChapter: (chapter) => ref
+              .read(onlineBookServiceProvider)
+              .loadMangaChapterImages(book, chapter, forceRefresh: true),
           onChapterChanged: onChapterChanged,
           onVerifyChallenge: (url, title, challengeHeaders) =>
               _verifyMediaChallenge(ref, url, title, challengeHeaders),
@@ -3175,7 +3220,9 @@ class _VideoRoute extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final shelfBooks = ref.watch(booksProvider);
+    final inShelf = ref.watch(
+      booksProvider.select((books) => books.any((b) => b.id == bookId)),
+    );
     return _MediaBookChapterHost(
       bookId: bookId,
       transientBook: transientBook,
@@ -3183,7 +3230,6 @@ class _VideoRoute extends ConsumerWidget {
       fallbackTitle: '视频播放',
       keepSnapshotWhenRemovedFromShelf: true,
       builder: (_, innerRef, book, chapters, headers, onChapterChanged) {
-        final inShelf = shelfBooks.any((b) => b.id == book.id);
         return VideoPlayerScreen(
           book: book,
           chapters: chapters,
@@ -3191,7 +3237,9 @@ class _VideoRoute extends ConsumerWidget {
           httpHeaders: headers,
           inBookshelf: inShelf,
           onToggleShelf: () async {
-            if (inShelf) {
+            final currentlyInShelf =
+                innerRef.read(booksProvider).any((b) => b.id == book.id);
+            if (currentlyInShelf) {
               await innerRef.read(booksProvider.notifier).removeBook(book.id);
             } else {
               await innerRef
@@ -3203,6 +3251,9 @@ class _VideoRoute extends ConsumerWidget {
           loadVideoUrl: (chapter) => innerRef
               .read(onlineBookServiceProvider)
               .loadMediaStreamUrl(book, chapter),
+          onRefreshEpisode: (chapter) => innerRef
+              .read(onlineBookServiceProvider)
+              .loadMediaStreamUrl(book, chapter, forceRefresh: true),
           onChapterChanged: onChapterChanged,
           onVerifyChallenge: (url, title, challengeHeaders) =>
               _verifyMediaChallenge(innerRef, url, title, challengeHeaders),

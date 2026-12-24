@@ -98,6 +98,8 @@ class ShelfCoverOrigin {
 
   bool get isAttached => _activeKey.currentContext != null;
 
+  void dispose() => hidden.dispose();
+
   void bindExternalKey(GlobalKey key) {
     _externalKey = key;
   }

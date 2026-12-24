@@ -1152,9 +1152,11 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
         24;
     final visibleBooks = _visibleBooks;
     final resume = _lastReadBook(visibleBooks);
-    _origins.removeWhere(
-      (_, origin) => !origin.isAttached && !origin.hidden.value,
-    );
+    _origins.removeWhere((_, origin) {
+      final remove = !origin.isAttached && !origin.hidden.value;
+      if (remove) origin.dispose();
+      return remove;
+    });
     final headerContentTop = topPadding + 10.0;
     final searchRowHeight = _searchingShelf ? 58.0 : 0.0;
     final headerHeight =
@@ -1222,12 +1224,7 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                                 ),
                               ],
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: BackdropFilter(
-                          enabled: isLiquid,
-                          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                          child: Container(
+                      child: Container(
                             height: AppMetrics.tapTarget + 2,
                             padding: const EdgeInsets.symmetric(horizontal: 4),
                             decoration: BoxDecoration(
@@ -1370,8 +1367,6 @@ class _BookshelfScreenState extends State<BookshelfScreen> {
                         ],
                       ),
                             ),
-                          ),
-                        ),
                       ),
                   ],
                 ),

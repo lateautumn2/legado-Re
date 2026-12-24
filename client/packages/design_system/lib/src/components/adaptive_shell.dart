@@ -1034,10 +1034,7 @@ class _AdaptiveBranchTransitionState extends State<AdaptiveBranchTransition>
                 position: active
                     ? slide
                     : const AlwaysStoppedAnimation(Offset.zero),
-                child: FadeTransition(
-                  opacity: active ? _progress : kAlwaysCompleteAnimation,
-                  child: widget.branches[index],
-                ),
+                child: widget.branches[index],
               ),
             ),
           ),
@@ -1315,24 +1312,22 @@ class _AdaptiveShellState extends State<AdaptiveShell>
                                                 ignoring: _dockCollapsed,
                                                 child: ExcludeSemantics(
                                                   excluding: _dockCollapsed,
-                                                  child: Opacity(
-                                                    opacity: Curves.easeOutCubic
-                                                        .transform(orbVisible),
-                                                    child: Transform.translate(
-                                                      offset: Offset(
-                                                        14.0 * t,
-                                                        0,
-                                                      ),
-                                                      child: Transform.scale(
-                                                        scale: 0.72 +
-                                                            0.28 * orbVisible,
-                                                        child: OverflowBox(
-                                                          minWidth: 54,
-                                                          maxWidth: 54,
-                                                          minHeight: 54,
-                                                          maxHeight: 54,
-                                                          child: orbChild,
-                                                        ),
+                                                  child: Transform.translate(
+                                                    offset: Offset(
+                                                      14.0 * t,
+                                                      0,
+                                                    ),
+                                                    child: Transform.scale(
+                                                      scale: Curves.easeOutCubic
+                                                          .transform(
+                                                            orbVisible,
+                                                          ),
+                                                      child: OverflowBox(
+                                                        minWidth: 54,
+                                                        maxWidth: 54,
+                                                        minHeight: 54,
+                                                        maxHeight: 54,
+                                                        child: orbChild,
                                                       ),
                                                     ),
                                                   ),

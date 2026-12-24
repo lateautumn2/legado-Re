@@ -502,19 +502,63 @@ void _saveKvStringMap(
 final Provider<LegadoJsRuntime> legadoJsRuntimeProvider =
     Provider<LegadoJsRuntime>((ref) {
   final db = ref.watch(databaseProvider);
+  Timer? cacheSaveTimer;
+  Timer? loginSaveTimer;
+  Map<String, String>? pendingCache;
+  Map<String, String>? pendingLogin;
+
+  void flushPending() {
+    cacheSaveTimer?.cancel();
+    cacheSaveTimer = null;
+    loginSaveTimer?.cancel();
+    loginSaveTimer = null;
+    if (pendingCache != null) {
+      final next = pendingCache!;
+      pendingCache = null;
+      _saveKvStringMap(db, 'legado_js_cache_v1', next);
+    }
+    if (pendingLogin != null) {
+      final next = pendingLogin!;
+      pendingLogin = null;
+      _saveKvStringMap(db, 'legado_js_login_info_v1', next);
+    }
+  }
+
+  ref.onDispose(flushPending);
+
   return LegadoJsRuntime(
     httpClient: ref.watch(httpClientProvider),
     cookieStore: ref.watch(cookieStoreProvider),
     webViewBridge: ref.watch(webViewBridgeProvider),
+    compilationCache: SourceJsCompilationCache(),
     initialCacheStore: _loadKvStringMap(db, 'legado_js_cache_v1'),
     initialLoginInfoStore: _loadKvStringMap(db, 'legado_js_login_info_v1'),
     onCacheChanged: db == null
         ? null
-        : (cache) => _saveKvStringMap(db, 'legado_js_cache_v1', cache),
+        : (cache) {
+            pendingCache = cache;
+            cacheSaveTimer?.cancel();
+            cacheSaveTimer = Timer(const Duration(milliseconds: 250), () {
+              final next = pendingCache;
+              pendingCache = null;
+              if (next != null) {
+                _saveKvStringMap(db, 'legado_js_cache_v1', next);
+              }
+            });
+          },
     onLoginInfoChanged: db == null
         ? null
-        : (loginInfo) =>
-            _saveKvStringMap(db, 'legado_js_login_info_v1', loginInfo),
+        : (loginInfo) {
+            pendingLogin = loginInfo;
+            loginSaveTimer?.cancel();
+            loginSaveTimer = Timer(const Duration(milliseconds: 120), () {
+              final next = pendingLogin;
+              pendingLogin = null;
+              if (next != null) {
+                _saveKvStringMap(db, 'legado_js_login_info_v1', next);
+              }
+            });
+          },
   );
 });
 
@@ -906,12 +950,15 @@ class AllBookmarksNotifier extends Notifier<List<Bookmark>> {
   List<Bookmark> build() => ref.watch(initialAllBookmarksProvider);
 
   Future<void> refresh() async {
-    state = await ref.read(bookmarkRepositoryProvider).listAllBookmarks();
+    final items = await ref.read(bookmarkRepositoryProvider).listAllBookmarks();
+    if (!ref.mounted) return;
+    state = items;
   }
 
   Future<void> removeBookmark(Bookmark bm) async {
     state = state.where((b) => b.id != bm.id).toList(growable: false);
     await ref.read(bookmarkRepositoryProvider).removeBookmark(bm.id);
+    if (!ref.mounted) return;
     await ref.read(bookmarksMapProvider.notifier).loadForBook(bm.bookId);
   }
 }
@@ -946,8 +993,13 @@ class BookmarksMapNotifier extends Notifier<Map<String, List<Bookmark>>> {
       bookmark.bookId: next,
     };
     unawaited(() async {
-      await ref.read(bookmarkRepositoryProvider).addBookmark(bookmark);
-      await ref.read(allBookmarksProvider.notifier).refresh();
+      try {
+        await ref.read(bookmarkRepositoryProvider).addBookmark(bookmark);
+        if (!ref.mounted) return;
+        await ref.read(allBookmarksProvider.notifier).refresh();
+      } catch (error) {
+        debugPrint('Legado: addBookmark failed: $error');
+      }
     }());
   }
 
@@ -960,8 +1012,13 @@ class BookmarksMapNotifier extends Notifier<Map<String, List<Bookmark>>> {
       bookId: next,
     };
     unawaited(() async {
-      await ref.read(bookmarkRepositoryProvider).removeBookmark(bookmarkId);
-      await ref.read(allBookmarksProvider.notifier).refresh();
+      try {
+        await ref.read(bookmarkRepositoryProvider).removeBookmark(bookmarkId);
+        if (!ref.mounted) return;
+        await ref.read(allBookmarksProvider.notifier).refresh();
+      } catch (error) {
+        debugPrint('Legado: removeBookmark failed: $error');
+      }
     }());
   }
 }
@@ -1075,16 +1132,21 @@ class SearchKeywordsNotifier extends Notifier<List<SearchKeyword>> {
 
   Future<void> recordKeyword(String word) async {
     await ref.read(searchKeywordRepositoryProvider).recordKeyword(word);
-    state = await ref.read(searchKeywordRepositoryProvider).listKeywords();
+    final items = await ref.read(searchKeywordRepositoryProvider).listKeywords();
+    if (!ref.mounted) return;
+    state = items;
   }
 
   Future<void> removeKeyword(String word) async {
     await ref.read(searchKeywordRepositoryProvider).removeKeyword(word);
-    state = await ref.read(searchKeywordRepositoryProvider).listKeywords();
+    final items = await ref.read(searchKeywordRepositoryProvider).listKeywords();
+    if (!ref.mounted) return;
+    state = items;
   }
 
   Future<void> clearAll() async {
     await ref.read(searchKeywordRepositoryProvider).clearAll();
+    if (!ref.mounted) return;
     state = const <SearchKeyword>[];
   }
 }
@@ -1169,25 +1231,35 @@ class ReplaceRulesNotifier extends Notifier<List<ReplaceRule>> {
 
   Future<void> upsertRule(ReplaceRule rule) async {
     await ref.read(replaceRuleRepositoryProvider).upsertRule(rule);
-    state = await ref.read(replaceRuleRepositoryProvider).listRules();
+    ref.read(onlineBookServiceProvider).invalidateReplaceRulesCache();
+    final items = await ref.read(replaceRuleRepositoryProvider).listRules();
+    if (!ref.mounted) return;
+    state = items;
   }
 
   Future<void> toggleEnabled(String id, bool enabled) async {
     await ref
         .read(replaceRuleRepositoryProvider)
         .setEnabled(id, enabled: enabled);
+    ref.read(onlineBookServiceProvider).invalidateReplaceRulesCache();
+    if (!ref.mounted) return;
     state = state
         .map((r) => r.id == id ? r.copyWith(enabled: enabled) : r)
         .toList(growable: false);
   }
 
   Future<void> refresh() async {
-    state = await ref.read(replaceRuleRepositoryProvider).listRules();
+    final items = await ref.read(replaceRuleRepositoryProvider).listRules();
+    if (!ref.mounted) return;
+    state = items;
   }
 
   Future<void> removeRule(String id) async {
     await ref.read(replaceRuleRepositoryProvider).removeRule(id);
-    state = await ref.read(replaceRuleRepositoryProvider).listRules();
+    ref.read(onlineBookServiceProvider).invalidateReplaceRulesCache();
+    final items = await ref.read(replaceRuleRepositoryProvider).listRules();
+    if (!ref.mounted) return;
+    state = items;
   }
 }
 
@@ -1264,7 +1336,9 @@ class SourcesNotifier extends Notifier<List<BookSource>> {
     }
     final repo = ref.read(bookSourceRepositoryProvider);
     await repo.upsertSources(parsed);
-    state = await repo.listSources();
+    final nextSources = await repo.listSources();
+    if (!ref.mounted) return parsed.length;
+    state = nextSources;
     return parsed.length;
   }
 
@@ -1301,13 +1375,17 @@ class SourcesNotifier extends Notifier<List<BookSource>> {
   }
 
   Future<void> refresh() async {
-    state = await ref.read(bookSourceRepositoryProvider).listSources();
+    final nextSources = await ref.read(bookSourceRepositoryProvider).listSources();
+    if (!ref.mounted) return;
+    state = nextSources;
   }
 
   Future<void> saveSource(BookSource source) async {
     final repo = ref.read(bookSourceRepositoryProvider);
     await repo.upsertSource(source);
-    state = await repo.listSources();
+    final nextSources = await repo.listSources();
+    if (!ref.mounted) return;
+    state = nextSources;
   }
 
   Future<void> saveSourceVariable(BookSource source, String newVariable) async {

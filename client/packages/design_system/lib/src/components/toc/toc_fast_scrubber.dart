@@ -248,17 +248,24 @@ class _TocFastScrubberState extends State<TocFastScrubber> {
               right: _bubbleRightOffset,
               top: bubbleTop,
               child: IgnorePointer(
-                child: AnimatedOpacity(
-                  opacity: _isDragging ? 1.0 : 0.0,
-                  duration: reduced ? Duration.zero : _bubbleFadeDuration,
-                  curve: AppMotion.settle,
-                  child: _ScrubberPreviewBubble(
-                    chapterNumber: safeDataIndex + 1,
-                    itemCount: widget.itemCount,
-                    title: chapterTitle,
-                    maxWidth: bubbleMaxWidth,
-                    isLiquid: isLiquid,
-                    tokens: tokens,
+                child: Visibility(
+                  visible: _isDragging,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: AnimatedScale(
+                    scale: _isDragging ? 1.0 : 0.0,
+                    alignment: Alignment.centerRight,
+                    duration: reduced ? Duration.zero : _bubbleFadeDuration,
+                    curve: AppMotion.settle,
+                    child: _ScrubberPreviewBubble(
+                      chapterNumber: safeDataIndex + 1,
+                      itemCount: widget.itemCount,
+                      title: chapterTitle,
+                      maxWidth: bubbleMaxWidth,
+                      isLiquid: isLiquid,
+                      blurEnabled: isLiquid && _isDragging,
+                      tokens: tokens,
+                    ),
                   ),
                 ),
               ),
@@ -312,6 +319,7 @@ class _ScrubberPreviewBubble extends StatelessWidget {
     required this.title,
     required this.maxWidth,
     required this.isLiquid,
+    required this.blurEnabled,
     required this.tokens,
   });
 
@@ -320,6 +328,7 @@ class _ScrubberPreviewBubble extends StatelessWidget {
   final String title;
   final double maxWidth;
   final bool isLiquid;
+  final bool blurEnabled;
   final AppTokens tokens;
 
   @override
@@ -346,7 +355,7 @@ class _ScrubberPreviewBubble extends StatelessWidget {
         child: ClipRRect(
           borderRadius: borderRadius,
           child: BackdropFilter(
-            enabled: isLiquid,
+            enabled: blurEnabled,
             filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

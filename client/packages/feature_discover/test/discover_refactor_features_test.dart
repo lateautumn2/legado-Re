@@ -328,18 +328,18 @@ void main() {
       // Scroll down far -> floating category bar hides.
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
       await tester.pumpAndSettle();
-      final opacityDown = tester
-          .widget<AnimatedOpacity>(find.byType(AnimatedOpacity).first)
-          .opacity;
-      expect(opacityDown, 0.0);
+      final slideDown = tester
+          .widget<AnimatedSlide>(find.byType(AnimatedSlide).first)
+          .offset;
+      expect(slideDown.dy, lessThan(-1.0));
 
       // Slight upward scroll -> category bar slides cleanly back BELOW top bar!
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 80));
       await tester.pumpAndSettle();
-      final opacityUp = tester
-          .widget<AnimatedOpacity>(find.byType(AnimatedOpacity).first)
-          .opacity;
-      expect(opacityUp, 1.0);
+      final slideUp = tester
+          .widget<AnimatedSlide>(find.byType(AnimatedSlide).first)
+          .offset;
+      expect(slideUp, Offset.zero);
       expect(
         tester.getRect(find.text('男频')).top,
         greaterThanOrEqualTo(titleBottom),

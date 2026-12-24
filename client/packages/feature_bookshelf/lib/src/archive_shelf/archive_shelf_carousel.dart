@@ -53,7 +53,7 @@ class ArchiveShelfCarousel extends StatefulWidget {
 
 class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
     with SingleTickerProviderStateMixin {
-  ScrollController? _scroll;
+  late final ScrollController _scroll;
   late final _WavePose _pose;
   late final ValueNotifier<int> _active;
   late final AnimationController _entrance;
@@ -85,6 +85,7 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
     );
     _entrance.addListener(_pose.entranceTick);
     _active = ValueNotifier<int>(initial);
+    _scroll = ScrollController(keepScrollOffset: false)..addListener(_scrolled);
   }
 
   @override
@@ -128,13 +129,19 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
         _command++;
         _targetIndex = null;
         _hapticGesture = false;
-        if (_scroll?.hasClients == true) {
-          _scroll!.jumpTo(_pose.logicalFocus * _pose.pitch);
+        if (_scroll.hasClients) {
+          _scroll.jumpTo(_pose.logicalFocus * _pose.pitch);
         }
       } else {
         _pose.move(_pose.logicalFocus);
       }
     }
+    final activeIds = widget.books.map((b) => b.id).toSet();
+    _origins.removeWhere((id, origin) {
+      final remove = !activeIds.contains(id) && !origin.hidden.value;
+      if (remove) origin.dispose();
+      return remove;
+    });
     _active.value = widget.books.isEmpty
         ? 0
         : _pose.logicalFocus.round() % widget.books.length;
@@ -148,8 +155,8 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
   }
 
   void _scrolled() {
-    if (_scroll?.hasClients != true || widget.books.isEmpty) return;
-    _pose.move(_scroll!.offset / _pose.pitch);
+    if (!_scroll.hasClients || widget.books.isEmpty) return;
+    _pose.move(_scroll.offset / _pose.pitch);
     final lane = _pose.logicalFocus.round();
     final bookIdx = _positiveMod(lane, widget.books.length);
     if (_active.value != bookIdx) {
@@ -176,7 +183,8 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
 
   void _tapSlot(int slot) {
     if (widget.books.isEmpty) return;
-    final idle = _scroll?.position.isScrollingNotifier.value != true;
+    final idle =
+        !_scroll.hasClients || !_scroll.position.isScrollingNotifier.value;
     if ((_pose.focus - slot).abs() < 0.05 && idle) {
       _openSlot(slot);
     } else {
@@ -185,22 +193,22 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
   }
 
   Future<void> _centre(int logicalLane) async {
-    if (widget.books.length < 2 || _scroll?.hasClients != true) return;
+    if (widget.books.length < 2 || !_scroll.hasClients) return;
     var targetLane = logicalLane;
     if (!_pose.repeatFill) {
       targetLane = targetLane.clamp(0, widget.books.length - 1);
     }
     final targetOffset = targetLane * _pose.pitch;
-    if ((_scroll!.offset - targetOffset).abs() < 0.5) return;
+    if ((_scroll.offset - targetOffset).abs() < 0.5) return;
     _finishEntrance();
     final command = ++_command;
     _targetIndex = targetLane;
     if (!_hapticGesture) _lastDetent = _pose.logicalFocus.round();
     _hapticGesture = true;
     if (_reduced) {
-      _scroll!.jumpTo(targetOffset);
+      _scroll.jumpTo(targetOffset);
     } else {
-      await _scroll!.animateTo(
+      await _scroll.animateTo(
         targetOffset,
         duration: const Duration(milliseconds: 420),
         curve: const Cubic(0.2, 1.06, 0.35, 1),
@@ -233,8 +241,8 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
     _command++;
     _targetIndex = null;
     _hapticGesture = false;
-    if (_scroll?.hasClients == true) {
-      final pos = _scroll!.position;
+    if (_scroll.hasClients) {
+      final pos = _scroll.position;
       if (pos is ScrollPositionWithSingleContext) {
         pos.goIdle();
       }
@@ -252,8 +260,12 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
 
   @override
   void dispose() {
-    _scroll?.removeListener(_scrolled);
-    _scroll?.dispose();
+    for (final origin in _origins.values) {
+      origin.dispose();
+    }
+    _origins.clear();
+    _scroll.removeListener(_scrolled);
+    _scroll.dispose();
     _entrance.removeListener(_pose.entranceTick);
     _entrance.dispose();
     _pose.dispose();
@@ -284,10 +296,6 @@ class _ArchiveShelfCarouselState extends State<ArchiveShelfCarousel>
         final rowHeight = ArchiveShelfGeometry.rowHeight(cover, height);
 
         _pose.configure(width, pitch);
-        _scroll ??= ScrollController(
-          initialScrollOffset: _pose.logicalFocus * pitch,
-          keepScrollOffset: false,
-        )..addListener(_scrolled);
 
         return CustomPaint(
           painter: _PaperGridPainter(lineColor: gridColor),
@@ -875,8 +883,15 @@ class _WavePose extends ChangeNotifier {
   double viewport = 360;
   double pitch = ArchiveShelfGeometry.pitchFor(360);
   bool _configured = false;
+  bool _needsInitialOffset = true;
   int edgeSlots = 15;
   bool holdLayoutFocus = false;
+
+  bool consumeInitialOffset() {
+    if (!_needsInitialOffset) return false;
+    _needsInitialOffset = false;
+    return logicalFocus != 0;
+  }
 
   int get count => _count;
   set count(int value) {
@@ -1148,7 +1163,14 @@ class ArchiveShelfSceneRender extends RenderBox
         break;
       }
     }
-    _pose.move(_scrollOffset.pixels / _pose.pitch, notify: false);
+    if (_pose.consumeInitialOffset()) {
+      final target = _pose.logicalFocus * _pose.pitch;
+      if ((_scrollOffset.pixels - target).abs() > 0.001) {
+        _scrollOffset.correctBy(target - _scrollOffset.pixels);
+      }
+    } else {
+      _pose.move(_scrollOffset.pixels / _pose.pitch, notify: false);
+    }
     _boxes.clear();
     _x.clear();
     final start = _pose.viewport / 2 -

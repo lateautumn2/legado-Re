@@ -139,14 +139,11 @@ Future<T?> showTocAdaptiveSheet<T>({
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       if (reduced) return child;
       final progress = animation.drive(CurveTween(curve: AppMotion.settle));
-      return FadeTransition(
-        opacity: progress,
-        child: SlideTransition(
-          position: progress.drive(
-            Tween<Offset>(begin: const Offset(0.14, 0), end: Offset.zero),
-          ),
-          child: child,
+      return SlideTransition(
+        position: progress.drive(
+          Tween<Offset>(begin: const Offset(0.14, 0), end: Offset.zero),
         ),
+        child: child,
       );
     },
   );

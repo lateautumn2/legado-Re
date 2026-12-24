@@ -206,12 +206,6 @@ Future<T?> showFloatingMenu<T>({
         ),
       );
     },
-    transitionBuilder: (context, animation, secondaryAnimation, child) =>
-        reduceMotion
-        ? child
-        : FadeTransition(
-            opacity: animation.drive(CurveTween(curve: AppMotion.settle)),
-            child: child,
-          ),
+    transitionBuilder: (context, animation, secondaryAnimation, child) => child,
   );
 }

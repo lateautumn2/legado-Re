@@ -649,10 +649,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
     _webDavDebounce = Timer(const Duration(milliseconds: 350), _flushWebDav);
   }
 
-  void _flushWebDav() {
-    if (!mounted) return;
-    _webDavDebounce?.cancel();
-    _webDavDebounce = null;
+  void _commitWebDavEdits() {
     final nextUrl = _webDavController.text.trim();
     final nextAccount = _accountController.text.trim();
     final nextPassword = _passwordController.text;
@@ -670,9 +667,23 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
     }
   }
 
+  void _flushWebDav() {
+    if (!mounted) return;
+    _webDavDebounce?.cancel();
+    _webDavDebounce = null;
+    _commitWebDavEdits();
+  }
+
   @override
   void dispose() {
-    _webDavDebounce?.cancel();
+    if (_webDavDebounce?.isActive == true) {
+      _webDavDebounce?.cancel();
+      _webDavDebounce = null;
+      _commitWebDavEdits();
+    } else {
+      _webDavDebounce?.cancel();
+      _webDavDebounce = null;
+    }
     _webDavController.dispose();
     _accountController.dispose();
     _passwordController.dispose();

@@ -43,6 +43,12 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(ref.read(startupWebDavSyncProvider.future));
     });
+    final settings = ref.read(appSettingsProvider);
+    ref.read(bookCoverCacheProvider).setUnifiedCoverConfig(
+          path: settings.activeUnifiedCoverPath,
+          applyToUnadded: settings.unifiedCoverApplyToUnadded,
+          notify: false,
+        );
   }
 
   Future<void> _syncAtSuspend() => _suspendedSync ??= _uploadOnClose();
@@ -72,14 +78,18 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
 
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(appSettingsProvider);
+    final themeCfg = ref.watch(
+      appSettingsProvider.select(
+        (s) => (
+          s.themePreset,
+          s.accentPreset,
+          s.activeAccentRgb,
+          s.appStyle,
+        ),
+      ),
+    );
     final router = ref.watch(goRouterProvider);
     final coverCache = ref.watch(bookCoverCacheProvider);
-    coverCache.setUnifiedCoverConfig(
-      path: settings.activeUnifiedCoverPath,
-      applyToUnadded: settings.unifiedCoverApplyToUnadded,
-      notify: false,
-    );
     ref.listen<(String?, bool)>(
       appSettingsProvider.select(
         (s) => (s.activeUnifiedCoverPath, s.unifiedCoverApplyToUnadded),
@@ -98,17 +108,17 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
       // wipe reveals crisp final colors without double crossfading.
       themeAnimationDuration: Duration.zero,
       theme: AppTheme.build(
-        settings.themePreset,
-        settings.accentPreset,
-        customAccentRgb: settings.activeAccentRgb,
-        appStyle: settings.appStyle,
+        themeCfg.$1,
+        themeCfg.$2,
+        customAccentRgb: themeCfg.$3,
+        appStyle: themeCfg.$4,
         platformBrightness: Brightness.light,
       ),
       darkTheme: AppTheme.build(
-        settings.themePreset,
-        settings.accentPreset,
-        customAccentRgb: settings.activeAccentRgb,
-        appStyle: settings.appStyle,
+        themeCfg.$1,
+        themeCfg.$2,
+        customAccentRgb: themeCfg.$3,
+        appStyle: themeCfg.$4,
         platformBrightness: Brightness.dark,
       ),
       routerConfig: router,
@@ -120,7 +130,7 @@ class _LegadoAppState extends ConsumerState<LegadoApp> {
         // between "follow system" and the matching preset (e.g. paperLight on a
         // light OS) does not sweep a phantom ring across an unchanged screen.
         final themeKey = (
-          settings.appStyle,
+          themeCfg.$4,
           theme.brightness,
           theme.scaffoldBackgroundColor.toARGB32(),
           theme.colorScheme.primary.toARGB32(),
