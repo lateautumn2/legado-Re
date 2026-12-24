@@ -58,10 +58,83 @@ class OnlineBookService {
   final void Function(String message)? onTocLog;
 
   final _activePrefetch = <(String, String, int)>{};
+  final _inFlightChapters = <(String, String, int), Future<String>>{};
   Set<(String, String, int)> _wantedPrefetch = {};
   List<(Book, BookSource, BookChapter)> _pendingPrefetch = [];
   bool _prefetchClosed = false;
   int _prefetchGeneration = 0;
+  List<ReplaceRule>? _cachedReplaceRules;
+  DateTime? _cachedReplaceRulesAt;
+  static const Duration _replaceRulesCacheTtl = Duration(seconds: 15);
+
+  void invalidateReplaceRulesCache() {
+    _cachedReplaceRules = null;
+    _cachedReplaceRulesAt = null;
+  }
+
+  Future<List<ReplaceRule>> _getEffectiveReplaceRules() async {
+    final cached = _cachedReplaceRules;
+    final cachedAt = _cachedReplaceRulesAt;
+    if (cached != null &&
+        cachedAt != null &&
+        DateTime.now().difference(cachedAt) < _replaceRulesCacheTtl) {
+      return cached;
+    }
+    final rules = List<ReplaceRule>.unmodifiable(<ReplaceRule>[
+      ...await _replaceRuleRepo.listRules(),
+      ..._defaultCleanupRules,
+    ]);
+    _cachedReplaceRules = rules;
+    _cachedReplaceRulesAt = DateTime.now();
+    return rules;
+  }
+
+  Future<String> _fetchChapterRawCoalesced(
+    Book book,
+    BookSource source,
+    BookChapter chapter, {
+    bool allowCoalesce = true,
+    Duration? timeout,
+    bool Function()? canStart,
+    bool saveAsPrefetch = false,
+  }) async {
+    final key = (book.id, chapter.url, chapter.index);
+    if (allowCoalesce) {
+      final existing = _inFlightChapters[key];
+      if (existing != null) {
+        return existing;
+      }
+    }
+    final future = (() async {
+      final result = await _router.getContent(
+        source,
+        book,
+        chapter,
+        timeout: timeout,
+        canStart: canStart,
+      );
+      final rawText = result.data;
+      if (rawText.trim().isNotEmpty && (canStart?.call() ?? true)) {
+        if (saveAsPrefetch) {
+          await _chapterRepo.savePrefetchedChapter(chapter, rawText);
+        } else {
+          await _chapterRepo.saveChapterContent(book.id, chapter.index, rawText);
+        }
+      }
+      return rawText;
+    })();
+    if (!allowCoalesce) {
+      return future;
+    }
+    _inFlightChapters[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightChapters[key], future)) {
+        unawaited(_inFlightChapters.remove(key));
+      }
+    }
+  }
 
   void stopPrefetch() {
     _prefetchClosed = true;
@@ -978,41 +1051,34 @@ class OnlineBookService {
     required bool applyReplaceRules,
     bool forceRefresh = false,
   }) async {
-    final rules = applyReplaceRules
-        ? <ReplaceRule>[
-            ...await _replaceRuleRepo.listRules(),
-            ..._defaultCleanupRules,
-          ]
-        : const <ReplaceRule>[];
     final scopeUrl =
         book.sourceUrl.isNotEmpty ? book.sourceUrl : book.originUrl;
+
+    Future<String> applyIfNeeded(String text, {String? sourceUrl}) async {
+      if (!applyReplaceRules) {
+        return text;
+      }
+      final rules = await _getEffectiveReplaceRules();
+      return _replaceEngine.apply(
+        text,
+        rules,
+        bookTitle: book.title,
+        sourceUrl: sourceUrl ?? scopeUrl,
+      );
+    }
 
     if (!forceRefresh || book.isLocal) {
       final cached =
           await _chapterRepo.getChapterContent(book.id, chapter.index);
       if (cached != null && cached.trim().isNotEmpty) {
-        return applyReplaceRules
-            ? _replaceEngine.apply(
-                cached,
-                rules,
-                bookTitle: book.title,
-                sourceUrl: scopeUrl,
-              )
-            : cached;
+        return applyIfNeeded(cached);
       }
     }
 
     if (book.isLocal) {
       // The saved body was already checked above, even for a local refresh.
       final rawLocal = chapter.content ?? '本章暂无正文内容。';
-      return applyReplaceRules
-          ? _replaceEngine.apply(
-              rawLocal,
-              rules,
-              bookTitle: book.title,
-              sourceUrl: scopeUrl,
-            )
-          : rawLocal;
+      return applyIfNeeded(rawLocal);
     }
 
     final source = await _findSourceByUrlOrName(
@@ -1023,22 +1089,27 @@ class OnlineBookService {
       throw StateError('未找到对应书源 (${book.originName})，无法加载章节内容。');
     }
 
-    final result = await _router.getContent(source, book, chapter);
-    final rawText = result.data;
+    String rawText;
+    try {
+      rawText = await _fetchChapterRawCoalesced(
+        book,
+        source,
+        chapter,
+        allowCoalesce: !forceRefresh,
+      );
+    } on SourceRequestSupersededException {
+      if (forceRefresh) rethrow;
+      rawText = await _fetchChapterRawCoalesced(
+        book,
+        source,
+        chapter,
+        allowCoalesce: false,
+      );
+    }
     if (rawText.trim().isEmpty) {
       throw StateError('书源返回空正文。');
     }
-    final processed = applyReplaceRules
-        ? _replaceEngine.apply(
-            rawText,
-            rules,
-            bookTitle: book.title,
-            sourceUrl: source.url,
-          )
-        : rawText;
-
-    await _chapterRepo.saveChapterContent(book.id, chapter.index, rawText);
-    return processed;
+    return applyIfNeeded(rawText, sourceUrl: source.url);
   }
 
   /// Fetch a fresh catalog only if the detail page and cache have none.
@@ -1096,16 +1167,13 @@ class OnlineBookService {
     if (source == null || !source.enabled || chapter.url.trim().isEmpty) {
       throw StateError('本章没有可用的书源或链接');
     }
-    final result = await _router.getContent(
-      source,
+    final content = await _fetchChapterRawCoalesced(
       book,
+      source,
       chapter,
       canStart: () => !isCancelled(),
+      saveAsPrefetch: true,
     );
-    final content = result.data;
-    if (!isCancelled() && content.trim().isNotEmpty) {
-      await _chapterRepo.savePrefetchedChapter(chapter, content);
-    }
     return content;
   }
 
@@ -1170,16 +1238,14 @@ class OnlineBookService {
               stored.content?.trim().isNotEmpty == true) {
             return;
           }
-          final result = await _router.getContent(
-            source,
+          await _fetchChapterRawCoalesced(
             book,
+            source,
             chapter,
             timeout: Duration(seconds: source.isQysg ? 45 : 20),
             canStart: () => !_prefetchClosed && _wantedPrefetch.contains(key),
+            saveAsPrefetch: true,
           );
-          if (!_prefetchClosed && result.data.trim().isNotEmpty) {
-            await _chapterRepo.savePrefetchedChapter(chapter, result.data);
-          }
         } catch (_) {
           // Background caching must not interrupt the reading page.
         } finally {
@@ -1303,12 +1369,14 @@ class OnlineBookService {
 
   Future<List<String>> loadMangaChapterImages(
     Book book,
-    BookChapter chapter,
-  ) async {
+    BookChapter chapter, {
+    bool forceRefresh = false,
+  }) async {
     final raw = await loadChapterContent(
       book,
       chapter,
       applyReplaceRules: false,
+      forceRefresh: forceRefresh,
     );
     final urls = <String>[];
     final seen = <String>{};
@@ -1357,7 +1425,11 @@ class OnlineBookService {
     return urls;
   }
 
-  Future<String?> loadMediaStreamUrl(Book book, BookChapter chapter) async {
+  Future<String?> loadMediaStreamUrl(
+    Book book,
+    BookChapter chapter, {
+    bool forceRefresh = false,
+  }) async {
     final direct = chapter.url.trim();
     final directParsed = MediaStreamTarget.parse(direct, stripFragment: true);
     if (_looksLikeMediaUrl(directParsed.url)) {
@@ -1367,6 +1439,7 @@ class OnlineBookService {
       book,
       chapter,
       applyReplaceRules: false,
+      forceRefresh: forceRefresh,
     );
     final srcMatch = RegExp(
       r'''<(?:video|audio|source|iframe)\b[^>]*src\s*=\s*(?:"([^"]*)"|'([^']*)')''',

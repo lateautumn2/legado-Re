@@ -1,3 +1,4 @@
+export 'src/cached_source_js.dart' show SourceJsCompilationCache;
 export 'src/dictionary_lookup.dart';
 export 'src/legado_js_runtime.dart';
 export 'src/local_rule_executor.dart';

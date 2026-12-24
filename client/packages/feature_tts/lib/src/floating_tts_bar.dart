@@ -546,6 +546,7 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     }
     _consecutiveEmptySkips = 0;
     final next = (_segmentIndex + delta).clamp(0, _segments.length - 1);
+    final playGen = ++_speakRequestToken;
     setState(() {
       _segmentIndex = next;
       _playing = true;
@@ -553,6 +554,9 @@ class _FloatingTtsBarState extends State<FloatingTtsBar>
     });
     _notifyPlaying(true);
     await _activeEngine.stop();
+    if (!mounted || !_playing || playGen != _speakRequestToken) {
+      return;
+    }
     await _speakCurrentSegment();
   }
 

@@ -171,6 +171,7 @@ class ReadAloudEdgeEngine
   final AudioPlayer? _injectedPlayer;
 
   AudioPlayer? _ownedPlayer;
+  HttpClient? _sharedHttpClient;
   VoidCallback? _onCompletion;
   ValueChanged<String>? _onError;
   StreamSubscription<void>? _completeSub;
@@ -578,6 +579,12 @@ class ReadAloudEdgeEngine
     );
   }
 
+  HttpClient _ensureHttpClient() {
+    return _sharedHttpClient ??= HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..userAgent = _userAgent;
+  }
+
   Future<Uint8List> _synthesizeOnce(
     String text, {
     required double rate,
@@ -596,9 +603,7 @@ class ReadAloudEdgeEngine
 
     final rng = math.Random.secure();
     final wsKey = base64Encode(List<int>.generate(16, (_) => rng.nextInt(256)));
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 12)
-      ..userAgent = _userAgent;
+    final client = _ensureHttpClient();
     WebSocket? ws;
     try {
       final req = await client.openUrl('GET', uri).timeout(
@@ -622,7 +627,6 @@ class ReadAloudEdgeEngine
         if (res.statusCode == HttpStatus.forbidden && allowClockRetry) {
           _calibrateClockSkewFromHeaders(res.headers);
           await res.drain<void>();
-          client.close(force: true);
           return await _synthesizeOnce(text, rate: rate, allowClockRetry: false);
         }
         await res.drain<void>();
@@ -699,7 +703,6 @@ class ReadAloudEdgeEngine
       }
     } finally {
       await ws?.close();
-      client.close(force: true);
     }
   }
 
@@ -798,6 +801,9 @@ class ReadAloudEdgeEngine
     _byteCache.clear();
     _onCompletion = null;
     _onError = null;
+    final client = _sharedHttpClient;
+    _sharedHttpClient = null;
+    client?.close(force: true);
     await _completeSub?.cancel();
     _completeSub = null;
     try {

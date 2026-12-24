@@ -128,7 +128,11 @@ class TocRuleWorker {
     try {
       final budget = remaining();
       final value = switch (call.kind) {
-        _Rpc.http => await http!.send(call.data as NetworkRequest),
+        _Rpc.http => await _sendHttp(
+          http!,
+          call.data as NetworkRequest,
+          budget,
+        ),
         _Rpc.cookies => await cookies!.loadCookies(call.data as Uri),
         _Rpc.saveCookies => await _saveCookies(cookies!, call.data),
         _Rpc.removeCookieKeys => await _removeCookieKeys(cookies!, call.data),
@@ -150,6 +154,30 @@ class TocRuleWorker {
     } catch (error) {
       call.reply.send(_Answer(error: _transferError(error)));
     }
+  }
+
+  static Future<NetworkResponse> _sendHttp(
+    HttpClientPort http,
+    NetworkRequest request,
+    Duration budget,
+  ) {
+    if (budget <= Duration.zero) {
+      throw TimeoutException('TOC rule worker timed out', budget);
+    }
+    final effectiveTimeout = request.timeout < budget ? request.timeout : budget;
+    return http.send(
+      NetworkRequest(
+        url: request.url,
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+        charset: request.charset,
+        timeout: effectiveTimeout,
+        followRedirects: request.followRedirects,
+        useWebView: request.useWebView,
+        coalescingScope: request.coalescingScope,
+      ),
+    );
   }
 
   static Future<Object?> _saveCookies(

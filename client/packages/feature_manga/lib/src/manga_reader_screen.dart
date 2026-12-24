@@ -15,6 +15,7 @@ class MangaReaderScreen extends StatefulWidget {
     this.chapters = const <BookChapter>[],
     this.initialChapterIndex = 0,
     this.loadChapterImages,
+    this.onRefreshChapter,
     this.imageHeaders = const <String, String>{},
     this.onChapterChanged,
     this.onVerifyChallenge,
@@ -24,6 +25,7 @@ class MangaReaderScreen extends StatefulWidget {
   final List<BookChapter> chapters;
   final int initialChapterIndex;
   final Future<List<String>> Function(BookChapter chapter)? loadChapterImages;
+  final Future<List<String>> Function(BookChapter chapter)? onRefreshChapter;
   final Map<String, String> imageHeaders;
   final ValueChanged<int>? onChapterChanged;
   final Future<bool> Function(
@@ -52,7 +54,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
   int _currentPageIndex = 0;
   List<String> _imageUrls = const <String>[];
   final Map<int, int> _pageReloadSalts = <int, int>{};
+  static const int _maxDecodedDataUrls = 40;
   final Map<String, Uint8List> _decodedDataUrls = <String, Uint8List>{};
+  final Map<String, bool> _localFileExists = <String, bool>{};
   final TransformationController _pageZoomController = TransformationController();
   bool _pageZoomed = false;
 
@@ -73,8 +77,10 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
   }
 
   void _precacheNearby(int currentIndex) {
-    if (!mounted) return;
+    final generation = _loadGeneration;
+    if (!mounted || generation != _loadGeneration) return;
     for (var offset = 1; offset <= 2; offset++) {
+      if (!mounted || generation != _loadGeneration) return;
       final idx = currentIndex + offset;
       if (idx < 0 || idx >= _imageUrls.length) continue;
       final target = MediaStreamTarget.parse(
@@ -113,7 +119,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
     super.dispose();
   }
 
-  List<String> _extractUrlsFromText(String raw) {
+  Future<List<String>> _extractUrlsFromText(String raw) async {
     final urls = <String>[];
     final seen = <String>{};
     for (final line in raw.split(RegExp(r'[\r\n]+'))) {
@@ -127,20 +133,44 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       }
       final parsed = MediaStreamTarget.parse(candidate);
       final cleanUrl = parsed.url;
-      if ((cleanUrl.startsWith('http://') ||
-              cleanUrl.startsWith('https://') ||
-              cleanUrl.startsWith('data:image/') ||
-              File(cleanUrl).existsSync()) &&
-          seen.add(candidate)) {
+      final isRemoteOrData =
+          cleanUrl.startsWith('http://') ||
+          cleanUrl.startsWith('https://') ||
+          cleanUrl.startsWith('data:image/');
+      final isExistingFile =
+          !isRemoteOrData && cleanUrl.isNotEmpty && await File(cleanUrl).exists();
+      if ((isRemoteOrData || isExistingFile) && seen.add(candidate)) {
         urls.add(candidate);
       }
     }
     return urls;
   }
 
+  Future<Map<String, bool>> _resolveLocalFileExistence(
+    List<String> images,
+  ) async {
+    final resolved = <String, bool>{};
+    for (final source in images) {
+      final url = MediaStreamTarget.parse(
+        source,
+        baseHeaders: widget.imageHeaders,
+      ).url;
+      if (url.isEmpty ||
+          url.startsWith('http://') ||
+          url.startsWith('https://') ||
+          url.startsWith('data:image/') ||
+          resolved.containsKey(url)) {
+        continue;
+      }
+      resolved[url] = await File(url).exists();
+    }
+    return resolved;
+  }
+
   Future<void> _loadChapter(
     int index, {
     bool notifyChapterChange = true,
+    bool forceRefresh = false,
   }) async {
     if (widget.chapters.isEmpty) {
       setState(() {
@@ -155,6 +185,8 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
     final generation = ++_loadGeneration;
     final safeIdx = index.clamp(0, widget.chapters.length - 1);
     final chapter = widget.chapters[safeIdx];
+    _decodedDataUrls.clear();
+    _localFileExists.clear();
     setState(() {
       _chapterIndex = safeIdx;
       _currentPageIndex = 0;
@@ -165,7 +197,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
 
     if (notifyChapterChange) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && generation == _loadGeneration) {
           widget.onChapterChanged?.call(safeIdx);
         }
       });
@@ -173,14 +205,21 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
 
     try {
       var images = <String>[];
-      if (widget.loadChapterImages != null) {
+      final refreshLoader = widget.onRefreshChapter;
+      if (forceRefresh && refreshLoader != null) {
+        images = await refreshLoader(chapter);
+      } else if (widget.loadChapterImages != null) {
         images = await widget.loadChapterImages!(chapter);
       } else if (chapter.content != null && chapter.content!.trim().isNotEmpty) {
-        images = _extractUrlsFromText(chapter.content!);
+        images = await _extractUrlsFromText(chapter.content!);
       }
+      final fileExistsMap = await _resolveLocalFileExistence(images);
       if (!mounted || generation != _loadGeneration) {
         return;
       }
+      _localFileExists
+        ..clear()
+        ..addAll(fileExistsMap);
       setState(() {
         _loading = false;
         _imageUrls = images;
@@ -193,6 +232,13 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       }
       if (_pageController.hasClients) {
         _pageController.jumpToPage(0);
+      }
+      if (images.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && generation == _loadGeneration) {
+            _precacheNearby(0);
+          }
+        });
       }
     } on AntiBotChallengeException catch (error) {
       if (!mounted || generation != _loadGeneration) {
@@ -220,7 +266,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
     final challenge = _pendingChallenge;
     final verifier = widget.onVerifyChallenge;
     if (challenge == null || verifier == null) {
-      await _loadChapter(_chapterIndex, notifyChapterChange: false);
+      await _loadChapter(
+        _chapterIndex,
+        notifyChapterChange: false,
+        forceRefresh: true,
+      );
       return;
     }
     final ok = await verifier(
@@ -229,7 +279,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       challenge.headers,
     );
     if (ok && mounted) {
-      await _loadChapter(_chapterIndex, notifyChapterChange: false);
+      await _loadChapter(
+        _chapterIndex,
+        notifyChapterChange: false,
+        forceRefresh: true,
+      );
     }
   }
 
@@ -341,19 +395,34 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       );
     }
 
+    final mq = MediaQuery.maybeOf(context);
+    int? cacheWidth;
+    if (mq != null &&
+        mq.size.width.isFinite &&
+        mq.size.width > 0 &&
+        mq.devicePixelRatio.isFinite &&
+        mq.devicePixelRatio > 0) {
+      cacheWidth = (mq.size.width * mq.devicePixelRatio).round().clamp(1, 4096);
+    }
+
     if (url.startsWith('data:image/')) {
       final commaIdx = url.indexOf(',');
       if (commaIdx > 0) {
         try {
-          final bytes = _decodedDataUrls.putIfAbsent(
-            url,
-            () => base64Decode(
+          var bytes = _decodedDataUrls.remove(url);
+          if (bytes == null) {
+            bytes = base64Decode(
               base64.normalize(url.substring(commaIdx + 1).trim()),
-            ),
-          );
+            );
+            while (_decodedDataUrls.length >= _maxDecodedDataUrls) {
+              _decodedDataUrls.remove(_decodedDataUrls.keys.first);
+            }
+          }
+          _decodedDataUrls[url] = bytes;
           return Image.memory(
             bytes,
             key: key,
+            cacheWidth: cacheWidth,
             fit: _webtoonMode ? BoxFit.fitWidth : BoxFit.contain,
             width: _webtoonMode ? double.infinity : null,
             errorBuilder: (_, error, _) => buildErrorCard('$error'),
@@ -369,6 +438,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
         url,
         key: key,
         headers: headers,
+        cacheWidth: cacheWidth,
         fit: _webtoonMode ? BoxFit.fitWidth : BoxFit.contain,
         width: _webtoonMode ? double.infinity : null,
         loadingBuilder: (context, child, progress) {
@@ -400,11 +470,11 @@ class _MangaReaderScreenState extends State<MangaReaderScreen> {
       );
     }
 
-    final file = File(url);
-    if (file.existsSync()) {
+    if (_localFileExists[url] == true) {
       return Image.file(
-        file,
+        File(url),
         key: key,
+        cacheWidth: cacheWidth,
         fit: _webtoonMode ? BoxFit.fitWidth : BoxFit.contain,
         width: _webtoonMode ? double.infinity : null,
         errorBuilder: (_, error, _) => buildErrorCard('$error'),

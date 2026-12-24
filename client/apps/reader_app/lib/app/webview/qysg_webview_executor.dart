@@ -122,19 +122,37 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
   final Map<String, List<String>> _svgStore = <String, List<String>>{};
   final Map<String, ({String html, int fetchedAtMs})> _remoteHtmlCache =
       <String, ({String html, int fetchedAtMs})>{};
+  final Map<String, Future<String>> _inFlightRemoteHtml =
+      <String, Future<String>>{};
+  final Map<String, Timer> _cachePersistTimers = <String, Timer>{};
+  final Map<String, String> _pendingCachePayloads = <String, String>{};
   static const int _remoteHtmlTtlMs = 30 * 60 * 1000;
+  static const Duration _cachePersistDebounce = Duration(milliseconds: 250);
   final List<String> _lastDebugLogs = <String>[];
 
   Future<void> _persistSourceCache(
     String sourceUrl,
     Map<String, String> cacheMap,
   ) async {
+    if (onSaveSourceCache == null) {
+      return;
+    }
+    _pendingCachePayloads[sourceUrl] = jsonEncode(cacheMap);
+    _cachePersistTimers.remove(sourceUrl)?.cancel();
+    _cachePersistTimers[sourceUrl] = Timer(_cachePersistDebounce, () {
+      unawaited(_flushSourceCache(sourceUrl));
+    });
+  }
+
+  Future<void> _flushSourceCache(String sourceUrl) async {
+    _cachePersistTimers.remove(sourceUrl)?.cancel();
+    final payload = _pendingCachePayloads.remove(sourceUrl);
     final saver = onSaveSourceCache;
-    if (saver == null) {
+    if (saver == null || payload == null) {
       return;
     }
     try {
-      await saver(sourceUrl, jsonEncode(cacheMap));
+      await saver(sourceUrl, payload);
     } catch (_) {}
   }
 
@@ -180,52 +198,70 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
       return cached.html;
     }
 
-    String? fetchedHtml;
-    Object? lastError;
-    try {
-      final response = await _httpClient.send(
-        NetworkRequest(
-          url: raw,
-          method: 'GET',
-          headers: const <String, String>{
-            'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-          },
-          timeout: const Duration(seconds: 20),
-        ),
-      );
-      if (response.statusCode < 400 &&
-          BookSource.looksLikeQysgHtml(response.body)) {
-        fetchedHtml = response.body;
-      } else if (QysgBridgeHelpers.isAntiBotChallenge(
-        statusCode: response.statusCode,
-        headers: response.headers,
-        body: response.body,
-      )) {
-        final viaWeb = await _webViewBridge.fetchWithHeadlessWebView(
-          url: raw,
-          timeout: const Duration(seconds: 20),
-        );
-        if (BookSource.looksLikeQysgHtml(viaWeb.html)) {
-          fetchedHtml = viaWeb.html;
-        }
-      } else {
-        lastError = StateError('HTTP ${response.statusCode}');
-      }
-    } catch (error) {
-      lastError = error;
+    final existing = _inFlightRemoteHtml[raw];
+    if (existing != null) {
+      return existing;
     }
 
-    if (fetchedHtml == null && cached != null) {
-      onLog?.call('远程 QYSG 脚本刷新失败，沿用缓存: $raw ($lastError)');
-      return cached.html;
-    }
-    if (fetchedHtml == null) {
-      throw StateError(
-        '无法拉取远程轻悦时光书源脚本 ($raw)${lastError == null ? '' : ': $lastError'}',
+    final future = () async {
+      String? fetchedHtml;
+      Object? lastError;
+      try {
+        final response = await _httpClient.send(
+          NetworkRequest(
+            url: raw,
+            method: 'GET',
+            headers: const <String, String>{
+              'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+            },
+            timeout: const Duration(seconds: 20),
+          ),
+        );
+        if (response.statusCode < 400 &&
+            BookSource.looksLikeQysgHtml(response.body)) {
+          fetchedHtml = response.body;
+        } else if (QysgBridgeHelpers.isAntiBotChallenge(
+          statusCode: response.statusCode,
+          headers: response.headers,
+          body: response.body,
+        )) {
+          final viaWeb = await _webViewBridge.fetchWithHeadlessWebView(
+            url: raw,
+            timeout: const Duration(seconds: 20),
+          );
+          if (BookSource.looksLikeQysgHtml(viaWeb.html)) {
+            fetchedHtml = viaWeb.html;
+          }
+        } else {
+          lastError = StateError('HTTP ${response.statusCode}');
+        }
+      } catch (error) {
+        lastError = error;
+      }
+
+      if (fetchedHtml == null && cached != null) {
+        onLog?.call('远程 QYSG 脚本刷新失败，沿用缓存: $raw ($lastError)');
+        return cached.html;
+      }
+      if (fetchedHtml == null) {
+        throw StateError(
+          '无法拉取远程轻悦时光书源脚本 ($raw)${lastError == null ? '' : ': $lastError'}',
+        );
+      }
+      _remoteHtmlCache[raw] = (
+        html: fetchedHtml,
+        fetchedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
+      return fetchedHtml;
+    }();
+    _inFlightRemoteHtml[raw] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightRemoteHtml[raw], future)) {
+        unawaited(_inFlightRemoteHtml.remove(raw));
+      }
     }
-    _remoteHtmlCache[raw] = (html: fetchedHtml, fetchedAtMs: nowMs);
-    return fetchedHtml;
   }
 
   String _devicePlatformName() {
@@ -1536,6 +1572,10 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
 
   @override
   Future<void> dispose() async {
+    final pendingSources = _cachePersistTimers.keys.toList(growable: false);
+    for (final sourceUrl in pendingSources) {
+      await _flushSourceCache(sourceUrl);
+    }
     final current = _sessions.values.toList(growable: false);
     _sessions.clear();
     for (final session in current) {
@@ -1544,6 +1584,9 @@ class QysgWebViewExecutor implements QysgSourceExecutorPort {
         await session.headless.dispose();
       } catch (_) {}
     }
+    _remoteHtmlCache.clear();
+    _sourceCaches.clear();
+    _svgStore.clear();
   }
 }
 

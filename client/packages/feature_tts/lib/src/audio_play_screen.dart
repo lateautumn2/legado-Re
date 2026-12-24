@@ -17,6 +17,7 @@ class AudioPlayScreen extends StatefulWidget {
     this.chapters = const <BookChapter>[],
     this.initialChapterIndex = 0,
     this.loadAudioUrl,
+    this.onRefreshEpisode,
     this.requestHeaders = const <String, String>{},
     this.onChapterChanged,
     this.onOpenBookInfo,
@@ -27,6 +28,7 @@ class AudioPlayScreen extends StatefulWidget {
   final List<BookChapter> chapters;
   final int initialChapterIndex;
   final Future<String?> Function(BookChapter chapter)? loadAudioUrl;
+  final Future<String?> Function(BookChapter chapter)? onRefreshEpisode;
   final Map<String, String> requestHeaders;
   final ValueChanged<int>? onChapterChanged;
   final VoidCallback? onOpenBookInfo;
@@ -44,6 +46,7 @@ class AudioPlayScreen extends StatefulWidget {
 class _AudioPlayScreenState extends State<AudioPlayScreen> {
   AudioPlayer? _audioPlayer;
   VideoPlayerController? _mediaController;
+  final Expando<bool> _mediaControllerDisposed = Expando<bool>();
   HttpServer? _proxyServer;
   HttpClient? _proxyClient;
 
@@ -57,6 +60,9 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
   int _loadGeneration = 0;
   bool _loading = false;
   bool _isPlaying = false;
+  bool _wasPlaying = false;
+  bool _isSeeking = false;
+  double _seekDraftMs = 0.0;
   bool _completionDispatched = false;
   double _speed = 1.0;
   int _sleepMinutes = 0;
@@ -89,16 +95,25 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     }
   }
 
+  Future<void> _safeDisposeMediaController(
+    VideoPlayerController? controller,
+  ) async {
+    if (controller == null || _mediaControllerDisposed[controller] == true) {
+      return;
+    }
+    _mediaControllerDisposed[controller] = true;
+    controller.removeListener(_onMediaControllerChanged);
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
   Future<void> _disposeBackends() async {
     _completionDispatched = false;
+    _wasPlaying = false;
     final media = _mediaController;
     _mediaController = null;
-    if (media != null) {
-      media.removeListener(_onMediaControllerChanged);
-      try {
-        await media.dispose();
-      } catch (_) {}
-    }
+    await _safeDisposeMediaController(media);
 
     await _stateSub?.cancel();
     _stateSub = null;
@@ -140,6 +155,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     }
     final value = controller.value;
     if (value.hasError && _errorMessage == null) {
+      _wasPlaying = false;
       setState(() {
         _isPlaying = false;
         _errorMessage = '音频解码失败: ${value.errorDescription ?? '播放异常'}';
@@ -151,14 +167,20 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     }
     final duration = value.duration;
     final position = value.position;
+    final wasPlaying = _wasPlaying;
+    _wasPlaying = value.isPlaying;
     final ended =
+        wasPlaying &&
+        !_isSeeking &&
         duration > Duration.zero &&
         !value.isPlaying &&
         position >= duration - const Duration(milliseconds: 250);
 
     setState(() {
       _isPlaying = value.isPlaying;
-      _position = position;
+      if (!_isSeeking) {
+        _position = position;
+      }
       _duration = duration;
     });
 
@@ -216,7 +238,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
         });
       });
       _positionSub = player.onPositionChanged.listen((pos) {
-        if (!mounted) {
+        if (!mounted || _isSeeking) {
           return;
         }
         setState(() => _position = pos);
@@ -293,6 +315,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     int index, {
     required bool autoPlay,
     bool notifyChapterChange = true,
+    bool forceRefresh = false,
   }) async {
     if (widget.chapters.isEmpty) {
       return;
@@ -319,7 +342,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
 
     if (notifyChapterChange) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && generation == _loadGeneration) {
           widget.onChapterChanged?.call(safeIdx);
         }
       });
@@ -327,7 +350,10 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
 
     try {
       String? rawUrl;
-      if (widget.loadAudioUrl != null) {
+      final refreshLoader = widget.onRefreshEpisode;
+      if (forceRefresh && refreshLoader != null) {
+        rawUrl = await refreshLoader(chapter);
+      } else if (widget.loadAudioUrl != null) {
         rawUrl = await widget.loadAudioUrl!(chapter);
       } else if (chapter.url.trim().isNotEmpty) {
         rawUrl = chapter.url.trim();
@@ -402,7 +428,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
         if (!mounted ||
             generation != _loadGeneration ||
             !identical(_mediaController, controller)) {
-          await controller.dispose();
+          await _safeDisposeMediaController(controller);
           return;
         }
         controller.addListener(_onMediaControllerChanged);
@@ -410,11 +436,12 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
         if (autoPlay) {
           await controller.play();
         }
+        _wasPlaying = controller.value.isPlaying;
         setState(() {
           _loading = false;
           _duration = controller!.value.duration;
           _position = controller.value.position;
-          _isPlaying = controller.value.isPlaying || autoPlay;
+          _isPlaying = controller.value.isPlaying;
           _errorMessage = null;
         });
         return;
@@ -422,23 +449,17 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
         if (identical(_mediaController, controller)) {
           _mediaController = null;
         }
-        try {
-          await controller?.dispose();
-        } catch (_) {}
+        await _safeDisposeMediaController(controller);
       } on UnimplementedError {
         if (identical(_mediaController, controller)) {
           _mediaController = null;
         }
-        try {
-          await controller?.dispose();
-        } catch (_) {}
+        await _safeDisposeMediaController(controller);
       } catch (error) {
         if (identical(_mediaController, controller)) {
           _mediaController = null;
         }
-        try {
-          await controller?.dispose();
-        } catch (_) {}
+        await _safeDisposeMediaController(controller);
         if (!mounted || generation != _loadGeneration) {
           return;
         }
@@ -461,6 +482,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     try {
       final sourceUrl = await _resolveAudioPlayersPlayableUrl(target);
       if (!mounted || generation != _loadGeneration) {
+        await _closeProxy();
         return;
       }
       await player.setPlaybackRate(_speed);
@@ -477,6 +499,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
         });
       }
     } on MissingPluginException {
+      await _closeProxy();
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loading = false;
@@ -484,6 +507,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
         });
       }
     } catch (error) {
+      await _closeProxy();
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loading = false;
@@ -519,6 +543,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     final media = _mediaController;
     if (media != null && media.value.isInitialized) {
       if (media.value.isPlaying) {
+        _wasPlaying = false;
         await media.pause();
       } else {
         await media.play();
@@ -572,6 +597,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     setState(() => _sleepMinutes = nextMin);
     if (nextMin > 0) {
       _sleepTimer = Timer(Duration(minutes: nextMin), () async {
+        _wasPlaying = false;
         try {
           await _mediaController?.pause();
           await _audioPlayer?.pause();
@@ -590,7 +616,12 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     final challenge = _pendingChallenge;
     final verifier = widget.onVerifyChallenge;
     if (challenge == null || verifier == null) {
-      await _loadAndPlayChapter(_chapterIndex, autoPlay: true);
+      await _loadAndPlayChapter(
+        _chapterIndex,
+        autoPlay: true,
+        notifyChapterChange: false,
+        forceRefresh: true,
+      );
       return;
     }
     final ok = await verifier(
@@ -599,7 +630,12 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
       challenge.headers,
     );
     if (ok && mounted) {
-      await _loadAndPlayChapter(_chapterIndex, autoPlay: true);
+      await _loadAndPlayChapter(
+        _chapterIndex,
+        autoPlay: true,
+        notifyChapterChange: false,
+        forceRefresh: true,
+      );
     }
   }
 
@@ -690,8 +726,12 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
     final maxMs = _duration.inMilliseconds > 0
         ? _duration.inMilliseconds.toDouble()
         : 1.0;
-    final currentMs =
-        _position.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
+    final currentMs = _isSeeking
+        ? _seekDraftMs.clamp(0.0, maxMs)
+        : _position.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
+    final displayedPosition = _isSeeking
+        ? Duration(milliseconds: currentMs.round())
+        : _position;
 
     return Scaffold(
       backgroundColor: tokens.canvasBg,
@@ -775,10 +815,24 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
                   value: currentMs,
                   min: 0,
                   max: maxMs,
+                  onChangeStart: _duration.inMilliseconds > 0
+                      ? (v) {
+                          setState(() {
+                            _isSeeking = true;
+                            _seekDraftMs = v;
+                          });
+                        }
+                      : null,
                   onChanged: _duration.inMilliseconds > 0
+                      ? (v) => setState(() => _seekDraftMs = v)
+                      : null,
+                  onChangeEnd: _duration.inMilliseconds > 0
                       ? (v) async {
                           final target = Duration(milliseconds: v.round());
-                          setState(() => _position = target);
+                          setState(() {
+                            _isSeeking = false;
+                            _position = target;
+                          });
                           try {
                             final media = _mediaController;
                             if (media != null && media.value.isInitialized) {
@@ -796,7 +850,7 @@ class _AudioPlayScreenState extends State<AudioPlayScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
                       Text(
-                        _formatDuration(_position),
+                        _formatDuration(displayedPosition),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       Text(

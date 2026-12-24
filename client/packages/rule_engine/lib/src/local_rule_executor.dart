@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:core_domain/core_domain.dart';
 import 'package:core_network/core_network.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:rule_engine/src/cached_source_js.dart';
 import 'package:rule_engine/src/legado_js_runtime.dart';
@@ -9,6 +10,74 @@ import 'package:rule_engine/src/qysg_executor_port.dart';
 import 'package:rule_engine/src/rule_analyzer.dart';
 import 'package:rule_engine/src/source_executor.dart';
 import 'package:rule_engine/src/toc_rule_worker.dart';
+
+class _ParsedPageCache {
+  _ParsedPageCache(this.raw);
+
+  final String raw;
+  dom.Element? _htmlRoot;
+  bool _htmlParsed = false;
+  dynamic _json;
+  bool _jsonAttempted = false;
+
+  dom.Element? get htmlRoot {
+    if (!_htmlParsed) {
+      _htmlParsed = true;
+      final doc = html_parser.parse(raw);
+      _htmlRoot = doc.documentElement ?? doc.body;
+    }
+    return _htmlRoot;
+  }
+
+  dynamic get jsonValue {
+    if (!_jsonAttempted) {
+      _jsonAttempted = true;
+      final trimmed = raw.trimLeft();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map || decoded is List) {
+            _json = decoded;
+          }
+        } catch (_) {}
+      }
+    }
+    return _json;
+  }
+
+  dynamic nodeForRule(String? rule) {
+    if (rule == null) {
+      return raw;
+    }
+    final trimmed = rule.trim();
+    if (trimmed.isEmpty ||
+        LegadoJsRuntime.containsJs(trimmed) ||
+        LegadoRuleAnalyzer.hasTemplateOrPutGet(trimmed)) {
+      return raw;
+    }
+    final lower = trimmed.toLowerCase();
+    if (trimmed.startsWith(r'$.') ||
+        trimmed.startsWith(r'$[') ||
+        lower.startsWith('@json:')) {
+      return jsonValue ?? raw;
+    }
+    if (!lower.startsWith('@css:') &&
+        !lower.startsWith('@xpath:') &&
+        !trimmed.startsWith('@@') &&
+        !trimmed.startsWith('//') &&
+        !trimmed.startsWith('./') &&
+        !lower.startsWith('class.') &&
+        !lower.startsWith('id.') &&
+        !lower.startsWith('tag.') &&
+        !lower.startsWith('text.') &&
+        lower != 'children' &&
+        !trimmed.contains('@') &&
+        jsonValue != null) {
+      return jsonValue;
+    }
+    return htmlRoot ?? raw;
+  }
+}
 
 class LocalRuleExecutor implements SourceExecutor {
   LocalRuleExecutor({
@@ -1322,50 +1391,57 @@ class LocalRuleExecutor implements SourceExecutor {
       }
     }
 
+    final bool hasInitRule = initRule != null && initRule.trim().isNotEmpty;
+    final bookInfoPage = (!hasInitRule && contextNode is String)
+        ? _ParsedPageCache(contextNode)
+        : null;
+    dynamic nodeFor(String? rule) =>
+        bookInfoPage != null ? bookInfoPage.nodeForRule(rule) : contextNode;
+
     final title = await _selectStringAsync(
-      contextNode,
+      nodeFor(infoRule?.name),
       infoRule?.name,
       source: source,
       book: tempBook,
       baseUrl: finalUrl,
     );
     final author = await _selectStringAsync(
-      contextNode,
+      nodeFor(infoRule?.author),
       infoRule?.author,
       source: source,
       book: tempBook,
       baseUrl: finalUrl,
     );
     final cover = await _selectStringAsync(
-      contextNode,
+      nodeFor(infoRule?.coverUrl),
       infoRule?.coverUrl,
       source: source,
       book: tempBook,
       baseUrl: finalUrl,
     );
     final latest = await _selectStringAsync(
-      contextNode,
+      nodeFor(infoRule?.lastChapter),
       infoRule?.lastChapter,
       source: source,
       book: tempBook,
       baseUrl: finalUrl,
     );
     final intro = await _selectStringAsync(
-      contextNode,
+      nodeFor(infoRule?.intro),
       infoRule?.intro,
       source: source,
       book: tempBook,
       baseUrl: finalUrl,
     );
     final kind = await _selectStringAsync(
-      contextNode,
+      nodeFor(infoRule?.kind),
       infoRule?.kind,
       source: source,
       book: tempBook,
       baseUrl: finalUrl,
     );
     final rawToc = await _selectStringAsync(
-      contextNode,
+      nodeFor(infoRule?.tocUrl),
       infoRule?.tocUrl,
       source: source,
       book: tempBook,
@@ -1477,7 +1553,7 @@ class LocalRuleExecutor implements SourceExecutor {
         response.finalUrl.isNotEmpty ? response.finalUrl : request.url;
 
     Future<List<String>> extractNextUrls(
-      String pageBody,
+      _ParsedPageCache pageCache,
       String pageFinalUrl,
     ) async {
       final nextRule = ruleToc.nextTocUrl?.trim() ?? '';
@@ -1485,7 +1561,7 @@ class LocalRuleExecutor implements SourceExecutor {
         return const <String>[];
       }
       final raw = await _selectStringAsync(
-        pageBody,
+        pageCache.nodeForRule(nextRule),
         nextRule,
         source: source,
         book: book,
@@ -1509,12 +1585,12 @@ class LocalRuleExecutor implements SourceExecutor {
     }
 
     Future<void> parsePageChapters(
-      String pageBody,
+      _ParsedPageCache pageCache,
       String pageFinalUrl,
       List<({String title, String url, bool isVolume})> out,
     ) async {
       final items = await _selectElementsAsync(
-        pageBody,
+        pageCache.nodeForRule(listRule),
         listRule,
         source: source,
         baseUrl: pageFinalUrl,
@@ -1559,13 +1635,14 @@ class LocalRuleExecutor implements SourceExecutor {
     }
 
     final rawChapters = <({String title, String url, bool isVolume})>[];
-    await parsePageChapters(response.body, firstFinalUrl, rawChapters);
+    final firstPageCache = _ParsedPageCache(response.body);
+    await parsePageChapters(firstPageCache, firstFinalUrl, rawChapters);
 
     final visitedRequests = <String>{?_requestPageKey(request)};
     final parsedPages = <String>{?_responsePageKey(request, firstFinalUrl)};
-    final firstNextUrls = await extractNextUrls(response.body, firstFinalUrl);
+    final firstNextUrls = await extractNextUrls(firstPageCache, firstFinalUrl);
 
-    Future<(String, String)?> loadNextPage(String url) async {
+    Future<(_ParsedPageCache, String)?> loadNextPage(String url) async {
       final nextReq = await _buildRequest(url, source: source);
       final key = _requestPageKey(nextReq);
       if (key == null ||
@@ -1585,8 +1662,9 @@ class LocalRuleExecutor implements SourceExecutor {
           : nextReq.url;
       final finalKey = _responsePageKey(nextReq, nextFinal);
       if (finalKey != null && !parsedPages.add(finalKey)) return null;
-      await parsePageChapters(nextRes.body, nextFinal, rawChapters);
-      return (nextRes.body, nextFinal);
+      final nextPageCache = _ParsedPageCache(nextRes.body);
+      await parsePageChapters(nextPageCache, nextFinal, rawChapters);
+      return (nextPageCache, nextFinal);
     }
 
     if (firstNextUrls.length == 1) {
@@ -1735,8 +1813,9 @@ class LocalRuleExecutor implements SourceExecutor {
     var currentFinalUrl = firstFinalUrl;
 
     for (var pageIdx = 0; pageIdx < 25; pageIdx++) {
+      final pageCache = _ParsedPageCache(currentBody);
       final pageRaw = await _selectStringAsync(
-        currentBody,
+        pageCache.nodeForRule(contentRule),
         contentRule,
         source: source,
         book: book,
@@ -1753,7 +1832,7 @@ class LocalRuleExecutor implements SourceExecutor {
         break;
       }
       final rawNext = await _selectStringAsync(
-        currentBody,
+        pageCache.nodeForRule(nextContentRule),
         nextContentRule,
         source: source,
         book: book,

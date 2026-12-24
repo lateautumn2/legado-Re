@@ -14,6 +14,7 @@ class VideoPlayerScreen extends StatefulWidget {
     this.chapters = const <BookChapter>[],
     this.initialChapterIndex = 0,
     this.loadVideoUrl,
+    this.onRefreshEpisode,
     this.httpHeaders = const <String, String>{},
     this.onChapterChanged,
     this.inBookshelf = true,
@@ -25,6 +26,7 @@ class VideoPlayerScreen extends StatefulWidget {
   final List<BookChapter> chapters;
   final int initialChapterIndex;
   final Future<String?> Function(BookChapter chapter)? loadVideoUrl;
+  final Future<String?> Function(BookChapter chapter)? onRefreshEpisode;
   final Map<String, String> httpHeaders;
   final ValueChanged<int>? onChapterChanged;
   final bool inBookshelf;
@@ -46,6 +48,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   late final TabController _tabController;
   VideoPlayerController? _controller;
+  final Expando<bool> _controllerDisposed = Expando<bool>();
 
   late int _chapterIndex;
   int _loadGeneration = 0;
@@ -59,6 +62,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   Timer? _autoHideTimer;
   bool _isSeeking = false;
   double _seekDraftMs = 0.0;
+  bool _wasPlaying = false;
   bool _autoAdvancing = false;
 
   @override
@@ -112,13 +116,22 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     super.dispose();
   }
 
+  Future<void> _safeDisposeController(VideoPlayerController? controller) async {
+    if (controller == null || _controllerDisposed[controller] == true) {
+      return;
+    }
+    _controllerDisposed[controller] = true;
+    controller.removeListener(_onControllerTick);
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
   void _disposeController() {
     final old = _controller;
     _controller = null;
-    if (old != null) {
-      old.removeListener(_onControllerTick);
-      unawaited(old.dispose());
-    }
+    _wasPlaying = false;
+    unawaited(_safeDisposeController(old));
   }
 
   void _onControllerTick() {
@@ -127,6 +140,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       return;
     }
     if (controller.value.hasError && _errorMessage == null) {
+      _wasPlaying = false;
       setState(() {
         _errorMessage = '视频播放错误: ${controller.value.errorDescription ?? '无法解码流'}';
       });
@@ -134,10 +148,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
     final dur = controller.value.duration;
     final pos = controller.value.position;
+    final isPlaying = controller.value.isPlaying;
+    final wasPlaying = _wasPlaying;
+    _wasPlaying = isPlaying;
     if (!_autoAdvancing &&
+        wasPlaying &&
+        !isPlaying &&
+        !_isSeeking &&
         controller.value.isInitialized &&
         dur > Duration.zero &&
-        !controller.value.isPlaying &&
         pos >= dur - const Duration(milliseconds: 300) &&
         _chapterIndex + 1 < widget.chapters.length) {
       _autoAdvancing = true;
@@ -158,6 +177,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     int index, {
     required bool autoPlay,
     bool notifyChapterChange = true,
+    bool forceRefresh = false,
   }) async {
     if (widget.chapters.isEmpty) {
       return;
@@ -176,7 +196,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     if (notifyChapterChange) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && generation == _loadGeneration) {
           widget.onChapterChanged?.call(safeIdx);
         }
       });
@@ -184,7 +204,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     try {
       String? url;
-      if (widget.loadVideoUrl != null) {
+      final refreshLoader = widget.onRefreshEpisode;
+      if (forceRefresh && refreshLoader != null) {
+        url = await refreshLoader(chapter);
+      } else if (widget.loadVideoUrl != null) {
         url = await widget.loadVideoUrl!(chapter);
       } else if (chapter.url.trim().isNotEmpty) {
         url = chapter.url.trim();
@@ -227,7 +250,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (!mounted ||
           generation != _loadGeneration ||
           !identical(_controller, controller)) {
-        await controller.dispose();
+        await _safeDisposeController(controller);
         return;
       }
       controller.addListener(_onControllerTick);
@@ -235,11 +258,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (autoPlay) {
         await controller.play();
       }
+      _wasPlaying = controller.value.isPlaying;
       setState(() => _loadingStream = false);
     } on AntiBotChallengeException catch (error) {
       final failed = _controller;
       _controller = null;
-      if (failed != null) unawaited(failed.dispose());
+      unawaited(_safeDisposeController(failed));
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
@@ -250,7 +274,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     } on MissingPluginException {
       final failed = _controller;
       _controller = null;
-      if (failed != null) unawaited(failed.dispose());
+      unawaited(_safeDisposeController(failed));
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
@@ -260,7 +284,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     } catch (error) {
       final failed = _controller;
       _controller = null;
-      if (failed != null) unawaited(failed.dispose());
+      unawaited(_safeDisposeController(failed));
       if (mounted && generation == _loadGeneration) {
         setState(() {
           _loadingStream = false;
@@ -274,7 +298,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final challenge = _pendingChallenge;
     final verifier = widget.onVerifyChallenge;
     if (challenge == null || verifier == null) {
-      await _loadEpisode(_chapterIndex, autoPlay: true, notifyChapterChange: false);
+      await _loadEpisode(
+        _chapterIndex,
+        autoPlay: true,
+        notifyChapterChange: false,
+        forceRefresh: true,
+      );
       return;
     }
     final ok = await verifier(
@@ -283,7 +312,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       challenge.headers,
     );
     if (ok && mounted) {
-      await _loadEpisode(_chapterIndex, autoPlay: true, notifyChapterChange: false);
+      await _loadEpisode(
+        _chapterIndex,
+        autoPlay: true,
+        notifyChapterChange: false,
+        forceRefresh: true,
+      );
     }
   }
 
@@ -293,6 +327,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       return;
     }
     if (controller.value.isPlaying) {
+      _wasPlaying = false;
       await controller.pause();
     } else {
       await controller.play();

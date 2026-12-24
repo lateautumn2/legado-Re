@@ -66,7 +66,11 @@ class LegadoJsRuntime {
   }
 
   static final Object _contextVarsZoneKey = Object();
+  static final Object _preloadedCookieHostsZoneKey = Object();
   static const String _cacheNsSeparator = '\u0000';
+  static const int _maxCandidateHostsCacheEntries = 16;
+  static const int _maxPreparedLibrariesEntries = 16;
+  static const int _maxPreparedLibrariesChars = 2 * 1024 * 1024;
 
   final HttpClientPort? _httpClient;
   final CookieStorePort? _cookieStore;
@@ -81,6 +85,32 @@ class LegadoJsRuntime {
   final Map<String, String> _runtimeVariables = <String, String>{};
   final Map<String, String> _loginInfoStore = <String, String>{};
   final _preparedLibraries = <String, ({String code, Set<String> asyncFns})>{};
+  int _preparedLibrariesChars = 0;
+  final _candidateHostsCache =
+      <String, ({String variable, String jsLib, List<String> hosts})>{};
+
+  Set<String>? get _activePreloadedCookieHosts {
+    final scoped = Zone.current[_preloadedCookieHostsZoneKey];
+    if (scoped is Set<String>) {
+      return scoped;
+    }
+    return null;
+  }
+
+  void _invalidatePreloadedCookieHost(String? rawTarget) {
+    final preloaded = _activePreloadedCookieHosts;
+    if (preloaded == null || preloaded.isEmpty) {
+      return;
+    }
+    if (rawTarget == null || rawTarget.trim().isEmpty) {
+      preloaded.clear();
+      return;
+    }
+    final uri = _tryParseCookieUri(rawTarget);
+    if (uri != null && uri.host.isNotEmpty) {
+      preloaded.remove(uri.host.toLowerCase());
+    }
+  }
 
   Map<String, String> get _activeContextStore {
     final scoped = Zone.current[_contextVarsZoneKey];
@@ -107,7 +137,10 @@ class LegadoJsRuntime {
     };
     return runZoned(
       action,
-      zoneValues: <Object, Object>{_contextVarsZoneKey: store},
+      zoneValues: <Object, Object>{
+        _contextVarsZoneKey: store,
+        _preloadedCookieHostsZoneKey: <String>{},
+      },
     );
   }
 
@@ -138,16 +171,25 @@ class LegadoJsRuntime {
   ({String code, Set<String> asyncFns}) _prepareLibrary(String source) {
     // Large jsLibs are repeated for every chapter field. Only reuse normalized
     // source text, never VM state, script results, login state or callbacks.
-    if (source.length > 256 * 1024) {
-      return _rewriteAsyncJs(_normalizeTemplateEscapes(source));
-    }
     final cached = _preparedLibraries.remove(source);
-    final prepared =
-        cached ?? _rewriteAsyncJs(_normalizeTemplateEscapes(source));
-    if (_preparedLibraries.length >= 4) {
-      _preparedLibraries.remove(_preparedLibraries.keys.first);
+    if (cached != null) {
+      _preparedLibraries[source] = cached;
+      return cached;
+    }
+    final prepared = _rewriteAsyncJs(_normalizeTemplateEscapes(source));
+    final entryChars = source.length + prepared.code.length;
+    if (entryChars > _maxPreparedLibrariesChars) {
+      return prepared;
+    }
+    while (_preparedLibraries.isNotEmpty &&
+        (_preparedLibraries.length >= _maxPreparedLibrariesEntries ||
+            _preparedLibrariesChars + entryChars > _maxPreparedLibrariesChars)) {
+      final oldestKey = _preparedLibraries.keys.first;
+      final oldest = _preparedLibraries.remove(oldestKey)!;
+      _preparedLibrariesChars -= oldestKey.length + oldest.code.length;
     }
     _preparedLibraries[source] = prepared;
+    _preparedLibrariesChars += entryChars;
     return prepared;
   }
 
@@ -270,19 +312,55 @@ class LegadoJsRuntime {
     }
   }
 
-  Future<void> _preloadCookies(BookSource? source, String baseUrl) async {
+  List<String> _cachedSourceCandidateHosts(BookSource source) {
+    final variable = source.variable;
+    final jsLib = source.jsLib ?? '';
+    final key = source.url;
+    final cached = _candidateHostsCache.remove(key);
+    if (cached != null &&
+        cached.variable == variable &&
+        cached.jsLib == jsLib) {
+      _candidateHostsCache[key] = cached;
+      return cached.hosts;
+    }
+    final extracted = <String>{};
+    _collectCandidateHostsFromText(variable, extracted);
+    _collectCandidateHostsFromText(jsLib, extracted);
+    final hosts = extracted.toList(growable: false);
+    while (_candidateHostsCache.length >= _maxCandidateHostsCacheEntries) {
+      _candidateHostsCache.remove(_candidateHostsCache.keys.first);
+    }
+    _candidateHostsCache[key] = (
+      variable: variable,
+      jsLib: jsLib,
+      hosts: hosts,
+    );
+    return hosts;
+  }
+
+  Future<void> _preloadCookies(
+    BookSource? source,
+    String baseUrl, {
+    bool forceRefresh = false,
+  }) async {
     final store = _cookieStore;
     if (store == null) {
       return;
+    }
+    if (forceRefresh) {
+      _invalidatePreloadedCookieHost(baseUrl);
     }
     final candidates = <String>{
       if (baseUrl.isNotEmpty) baseUrl,
       if (source != null && source.url.isNotEmpty) source.url,
     };
     if (source != null) {
-      _collectCandidateHostsFromText(source.variable, candidates);
-      _collectCandidateHostsFromText(source.jsLib, candidates);
+      for (final host in _cachedSourceCandidateHosts(source)) {
+        if (candidates.length >= 24) break;
+        candidates.add(host);
+      }
     }
+    final preloadedHosts = _activePreloadedCookieHosts;
     for (final raw in candidates) {
       final normalized = DioHttpClient.normalizeUrlScheme(raw);
       var uri = Uri.tryParse(normalized);
@@ -294,16 +372,22 @@ class LegadoJsRuntime {
       if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
         continue;
       }
+      final hostKey = uri.host.toLowerCase();
+      if (!forceRefresh &&
+          preloadedHosts != null &&
+          preloadedHosts.contains(hostKey)) {
+        continue;
+      }
       final map = await store.loadCookies(uri);
+      preloadedHosts?.add(hostKey);
       if (map.isNotEmpty) {
         final cookieHeader = map.entries
             .map((e) => '${e.key}=${e.value}')
             .join('; ');
         _runtimeVariables['cookie:$raw'] = cookieHeader;
-        _runtimeVariables['cookie:${uri.host.toLowerCase()}'] = cookieHeader;
+        _runtimeVariables['cookie:$hostKey'] = cookieHeader;
         for (final entry in map.entries) {
-          _runtimeVariables['cookieKey:${uri.host.toLowerCase()}:${entry.key}'] =
-              entry.value;
+          _runtimeVariables['cookieKey:$hostKey:${entry.key}'] = entry.value;
           _runtimeVariables['cookieKey:$raw:${entry.key}'] = entry.value;
         }
       }
@@ -392,13 +476,14 @@ class LegadoJsRuntime {
     }
     if (uri != null && uri.host.isNotEmpty) {
       final host = uri.host.toLowerCase();
+      _invalidatePreloadedCookieHost(host);
       _runtimeVariables['cookie:$host'] = cookieStr;
       for (final entry in map.entries) {
         _runtimeVariables['cookieKey:$host:${entry.key}'] = entry.value;
         _runtimeVariables['cookieKey:$target:${entry.key}'] = entry.value;
       }
       if (_cookieStore != null && map.isNotEmpty) {
-        _cookieStore.saveCookies(uri, map);
+        unawaited(_cookieStore.saveCookies(uri, map).catchError((_) {}));
       }
     }
   }
@@ -690,7 +775,7 @@ class LegadoJsRuntime {
               );
               final finalUrl =
                   resp.finalUrl.isNotEmpty ? resp.finalUrl : resolved;
-              await _preloadCookies(source, finalUrl);
+              await _preloadCookies(source, finalUrl, forceRefresh: true);
               results[idx] = <String, Object?>{
                 '__legadoHttpResponse': true,
                 'body': resp.body,
@@ -764,7 +849,7 @@ class LegadoJsRuntime {
 
       final resolvedFinalUrl =
           res.finalUrl.isNotEmpty ? res.finalUrl : targetUrl;
-      await _preloadCookies(source, resolvedFinalUrl);
+      await _preloadCookies(source, resolvedFinalUrl, forceRefresh: true);
       if (QysgBridgeHelpers.isAntiBotChallenge(
         statusCode: res.statusCode,
         headers: res.headers,
@@ -1112,6 +1197,7 @@ class LegadoJsRuntime {
         final uri = _tryParseCookieUri(target);
         if (uri != null && uri.host.isNotEmpty) {
           final hostLower = uri.host.toLowerCase();
+          _invalidatePreloadedCookieHost(hostLower);
           _runtimeVariables.remove('cookie:$hostLower');
           _runtimeVariables.removeWhere(
             (k, _) => k.startsWith('cookieKey:$hostLower:'),
