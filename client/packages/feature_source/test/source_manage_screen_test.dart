@@ -247,7 +247,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('搜索'));
+    expect(find.text('搜索'), findsNothing);
+    await tester.tap(find.text('HTML / 网址'));
     await tester.pumpAndSettle();
     expect(find.textContaining('async function search'), findsOneWidget);
   });
