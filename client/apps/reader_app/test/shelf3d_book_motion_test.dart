@@ -97,10 +97,12 @@ void main() {
     final hingeSize = tester.getSize(find.byKey(const ValueKey('reader-book-hinge')));
     final paperRect = tester
         .widget<ClipRRect>(
-          find.descendant(
-            of: find.byKey(const ValueKey('reader-book-body-layer')),
-            matching: find.byType(ClipRRect),
-          ),
+          find
+              .descendant(
+                of: find.byKey(const ValueKey('reader-book-body-layer')),
+                matching: find.byType(ClipRRect),
+              )
+              .first,
         )
         .clipper!
         .getClip(tester.getSize(find.byKey(const ValueKey('reader-book-body-layer'))))

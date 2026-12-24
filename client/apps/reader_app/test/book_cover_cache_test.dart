@@ -139,10 +139,10 @@ void main() {
         bookCovers: cache,
       );
       final imageRow = manager.categories.first;
-      expect(await imageRow.measure!(), '${first.length * 2} B');
+      expect(await imageRow.measure!(), '${first.length} B');
       final inFlight = cache.load(b);
       await started.future;
-      expect(await imageRow.clear!(), '已清理图片缓存');
+      expect(await imageRow.clear!(), '已清理图片磁盘缓存');
       finish.complete(second);
       expect(await inFlight, isNull);
       expect(await cache.sizeBytes(), 0);

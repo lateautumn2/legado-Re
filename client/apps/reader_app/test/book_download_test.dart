@@ -384,8 +384,8 @@ void main() {
     await tester.tap(find.text('取消下载'));
     await tester.pump();
     expect(find.text('正在取消…'), findsOneWidget);
-    final cancelButton = tester.widget<OutlinedButton>(
-      find.widgetWithText(OutlinedButton, '取消下载'),
+    final cancelButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, '正在清理…'),
     );
     expect(cancelButton.onPressed, isNull);
     expect(isCancelled(), isTrue);

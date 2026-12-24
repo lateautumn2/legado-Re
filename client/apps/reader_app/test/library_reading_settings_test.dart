@@ -229,11 +229,13 @@ void main() {
       of: find.widgetWithText(MinimalSettingRow, '启用正文替换净化规则'),
       matching: find.byType(Switch),
     );
+    await tester.ensureVisible(purificationSwitch);
+    await tester.pumpAndSettle();
     expect(tester.widget<Switch>(purificationSwitch).value, isFalse);
     await tester.tap(purificationSwitch);
     await tester.pumpAndSettle();
 
-    await tester.drag(find.byType(ListView).first, const Offset(0, 320));
+    await tester.drag(find.byType(ListView).first, const Offset(0, 600));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('书架排序'));
     await tester.pumpAndSettle();
@@ -242,15 +244,22 @@ void main() {
     await tester.tap(find.text('书名升序'));
     await tester.pumpAndSettle();
 
-    final ttsCacheIncrease = find.descendant(
-      of: find.widgetWithText(MinimalSettingRow, '朗读缓存'),
-      matching: find.text('+1'),
+    final ttsSlider = find.byKey(const ValueKey('tts-cache-segments-slider'));
+    await tester.scrollUntilVisible(
+      ttsSlider,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
-    await tester.ensureVisible(ttsCacheIncrease);
-    expect(find.text('提前缓存后续 15 段（默认 15 段）'), findsOneWidget);
-    await tester.tap(ttsCacheIncrease);
+    expect(find.text('15 段'), findsOneWidget);
+    final sliderWidget = tester.widget<Slider>(ttsSlider);
+    sliderWidget.onChanged!(16);
     await tester.pumpAndSettle();
-    expect(find.text('提前缓存后续 16 段（默认 15 段）'), findsOneWidget);
+    expect(find.text('16 段'), findsOneWidget);
 
     final backgroundPlaySwitch = find.descendant(
       of: find.widgetWithText(MinimalSettingRow, '后台播放'),
@@ -295,6 +304,11 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    final collapsedDock = find.byKey(const ValueKey('dock-collapsed-pill'));
+    if (collapsedDock.evaluate().isNotEmpty) {
+      await tester.tap(collapsedDock);
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('书架'));
     await tester.pumpAndSettle();
     expect(find.text(_novel.title), findsWidgets);

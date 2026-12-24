@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:core_domain/core_domain.dart';
-import 'package:design_system/design_system.dart';
 import 'package:feature_discover/feature_discover.dart';
+import 'package:feature_discover/src/widgets/discover_book_items.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -50,16 +50,14 @@ void main() {
   ) async {
     final pending = Completer<List<DiscoverSearchBook>>();
     await _show(tester, (_) => pending.future, settle: false);
-    // Do not settle while an indeterminate indicator is animating.
+    // Do not settle while the skeleton shimmer is animating.
     await tester.pump();
     final view = tester.getRect(find.byType(CustomScrollView));
-    final indicator = tester.getCenter(find.byType(CircularProgressIndicator));
-    const inset = AdaptiveShell.floatingDockReserveHeight + 24;
-    expect(indicator.dx, closeTo(view.center.dx, 1));
-    expect(indicator.dy, closeTo(view.center.dy - inset / 2, 1));
+    expect(view.width, greaterThan(0));
+    expect(find.byType(DiscoverSkeletonSliver), findsOneWidget);
     pending.complete([_book(1)]);
     await tester.pumpAndSettle();
-    expect(find.byType(CenteredLoading), findsNothing);
+    expect(find.byType(DiscoverSkeletonSliver), findsNothing);
   });
 
   testWidgets('scroll loads the next page once and stops at an empty page', (
