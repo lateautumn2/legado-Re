@@ -46,8 +46,8 @@ void main() {
       expect(tip, findsNothing);
     }
 
-    await check('测试连接', 'WebDAV 连接测试通过');
-    await check('上传到 WebDAV', '上传完成');
-    await check('从 WebDAV 恢复', '恢复失败');
+    await check('测试', 'WebDAV 连接测试通过');
+    await check('上传', '上传完成');
+    await check('恢复', '恢复失败');
   });
 }

@@ -825,7 +825,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                   runSpacing: 8,
                   children: <Widget>[
                     MinimalPill(
-                      label: '测试连接',
+                      label: '测试',
                       icon: Icons.wifi_tethering_rounded,
                       onTap: _busy || widget.onTestWebDav == null
                           ? null
@@ -839,7 +839,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                               ),
                     ),
                     MinimalPill(
-                      label: '上传到 WebDAV',
+                      label: '上传',
                       icon: Icons.cloud_upload_outlined,
                       selected: true,
                       onTap: _busy || widget.onPushWebDav == null
@@ -849,7 +849,7 @@ class _BackupConfigScreenState extends State<BackupConfigScreen> {
                               ),
                     ),
                     MinimalPill(
-                      label: '从 WebDAV 恢复',
+                      label: '恢复',
                       icon: Icons.cloud_download_outlined,
                       onTap: _busy || widget.onPullWebDav == null
                           ? null
