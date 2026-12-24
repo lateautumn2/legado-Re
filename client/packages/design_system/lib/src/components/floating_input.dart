@@ -1,6 +1,7 @@
 import 'package:design_system/src/components/floating_card.dart';
 import 'package:design_system/src/theme/app_component_style.dart';
 import 'package:design_system/src/tokens/app_tokens.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 /// A card-style input for short values and multiline text in floating sheets.
@@ -46,8 +47,13 @@ class FloatingInput extends StatelessWidget {
         initialValue: initialValue,
         onChanged: onChanged,
         readOnly: readOnly,
+        keyboardType: multiline ? TextInputType.multiline : TextInputType.text,
         autocorrect: !literal,
-        enableSuggestions: !literal,
+        // On Android, Flutter maps enableSuggestions: false to
+        // TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, causing ColorOS/OEM IMEs to
+        // pop up a secure/password keyboard instead of the default keyboard.
+        enableSuggestions:
+            defaultTargetPlatform == TargetPlatform.android ? true : !literal,
         smartDashesType: literal ? SmartDashesType.disabled : null,
         smartQuotesType: literal ? SmartQuotesType.disabled : null,
         minLines: minLines,

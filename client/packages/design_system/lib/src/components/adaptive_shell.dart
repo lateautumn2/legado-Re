@@ -318,10 +318,12 @@ class _NavigationLaneState extends State<_NavigationLane>
                     : constraints.maxHeight;
                 final baseW = finish.underlinedTabs
                     ? (vertical ? 2.0 : 24.0)
-                    : math.max(48.0, slotW - 4.0);
+                    : math.max(48.0, slotW - 6.0);
                 final baseH = finish.underlinedTabs
                     ? (vertical ? 20.0 : 2.0)
-                    : math.max(44.0, slotH - 2.0);
+                    : (vertical
+                          ? math.min(60.0, math.max(46.0, slotH - 10.0))
+                          : math.max(44.0, slotH - 2.0));
                 final indicatorWidth = finish.underlinedTabs
                     ? (vertical ? baseW : baseW + 10.0 * stretch)
                     : (vertical
@@ -754,77 +756,181 @@ class FloatingSideRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-
     final finish = AppComponentStyle.of(context);
-    return Container(
-      width: 78,
-      margin: const EdgeInsets.fromLTRB(16, 16, 8, 16),
-      decoration: finish.decoration(tokens, AppSurfaceRole.nav),
-      child: finish.adorn(
-        tokens,
-        AppSurfaceRole.nav,
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Column(
-              children: <Widget>[
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: finish.tabDecoration(tokens),
-                  child: Icon(
-                    Icons.menu_book_outlined,
-                    size: 19,
-                    color: tokens.accent,
-                  ),
-                ),
-                if (onSearchTap != null) ...<Widget>[
-                  const SizedBox(height: 12),
-                  Tooltip(
-                    message: searchTooltip,
-                    child: AppPressInkWell(
-                      onTap: onSearchTap,
-                      onLongPress: onSearchLongPress,
-                      borderRadius: finish.radius(tokens, AppSurfaceRole.pill),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        decoration: finish.decoration(
-                          tokens,
-                          AppSurfaceRole.pill,
-                          elevated: false,
-                        ),
-                        child: Icon(
-                          Icons.search_rounded,
-                          size: 19,
-                          color: tokens.inkPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                Expanded(
-                  child: SingleChildScrollView(
-                    child: _NavigationLane(
-                      items: items,
-                      currentIndex: currentIndex,
-                      onSelect: onSelect,
-                      vertical: true,
-                    ),
-                  ),
-                ),
-                if (footer != null) ...<Widget>[
-                  const HairlineDivider(indent: 8, endIndent: 8),
-                  const SizedBox(height: 10),
-                  footer!,
-                ],
-              ],
+    final isDark = ThemeData.estimateBrightnessForColor(tokens.canvasBg) ==
+        Brightness.dark;
+    final isEditorial = finish.style == AppStyle.editorial;
+    final isLiquid = finish.style == AppStyle.liquidGlass;
+    final isAurora = finish.style == AppStyle.aurora;
+
+    final double? railRadius = isEditorial
+        ? 0.0
+        : (isLiquid ? 28.0 : (isAurora ? null : 24.0));
+    final railMargin = isEditorial
+        ? EdgeInsets.zero
+        : const EdgeInsets.fromLTRB(14, 14, 8, 14);
+    final railDecoration = isEditorial
+        ? BoxDecoration(
+            color: Color.alphaBlend(
+              tokens.cardSurface.withValues(alpha: isDark ? .55 : .88),
+              tokens.canvasBg,
             ),
-          ),
+            border: Border(
+              right: BorderSide(
+                color: tokens.hairlineBorder.withValues(alpha: .85),
+                width: tokens.hairlineWidth,
+              ),
+            ),
+          )
+        : finish.decoration(
+            tokens,
+            AppSurfaceRole.nav,
+            radius: railRadius,
+          );
+
+    final brandRadius = isEditorial
+        ? BorderRadius.circular(10)
+        : BorderRadius.circular(isLiquid ? 13 : 12);
+    final brandDecoration = BoxDecoration(
+      color: tokens.accent.withValues(
+        alpha: isDark ? (isLiquid ? .20 : .16) : (isLiquid ? .13 : .10),
+      ),
+      borderRadius: brandRadius,
+      border: isLiquid || isAurora
+          ? Border.all(
+              color: tokens.accent.withValues(alpha: isDark ? .30 : .20),
+              width: 0.8,
+            )
+          : (isEditorial
+                ? Border.all(
+                    color: tokens.hairlineBorder.withValues(alpha: .8),
+                    width: tokens.hairlineWidth,
+                  )
+                : null),
+    );
+
+    final searchRadius = finish.radius(tokens, AppSurfaceRole.pill);
+    final searchDecoration = isLiquid
+        ? BoxDecoration(
+            color: isDark
+                ? Colors.white.withValues(alpha: .08)
+                : Colors.white.withValues(alpha: .46),
+            borderRadius: searchRadius,
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: .16)
+                  : Colors.white.withValues(alpha: .72),
+              width: 0.85,
+            ),
+          )
+        : isEditorial
+        ? BoxDecoration(
+            color: Colors.transparent,
+            borderRadius: searchRadius,
+            border: Border.all(
+              color: tokens.hairlineBorder.withValues(alpha: .9),
+              width: tokens.hairlineWidth,
+            ),
+          )
+        : isAurora
+        ? BoxDecoration(
+            color: Color.alphaBlend(
+              tokens.accent.withValues(alpha: isDark ? .12 : .08),
+              tokens.cardSurfaceSubtle,
+            ),
+            borderRadius: searchRadius,
+          )
+        : finish.decoration(
+            tokens,
+            AppSurfaceRole.pill,
+            elevated: false,
+          );
+
+    final dividerColor = isLiquid
+        ? (isDark
+              ? Colors.white.withValues(alpha: .14)
+              : Colors.black.withValues(alpha: .08))
+        : null;
+
+    final railContent = Padding(
+      padding: EdgeInsets.fromLTRB(8, isEditorial ? 18 : 16, 8, isEditorial ? 16 : 12),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          children: <Widget>[
+            Container(
+              key: const ValueKey('side-rail-brand'),
+              width: 38,
+              height: 38,
+              decoration: brandDecoration,
+              child: Icon(
+                Icons.menu_book_outlined,
+                size: 19,
+                color: tokens.accent,
+              ),
+            ),
+            if (onSearchTap != null) ...<Widget>[
+              const SizedBox(height: 12),
+              Tooltip(
+                message: searchTooltip,
+                child: AppPressInkWell(
+                  onTap: onSearchTap,
+                  onLongPress: onSearchLongPress,
+                  borderRadius: searchRadius,
+                  child: Container(
+                    key: const ValueKey('side-rail-search'),
+                    width: 44,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: searchDecoration,
+                    child: Icon(
+                      Icons.search_rounded,
+                      size: 19,
+                      color: tokens.inkPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Expanded(
+              child: SingleChildScrollView(
+                child: _NavigationLane(
+                  items: items,
+                  currentIndex: currentIndex,
+                  onSelect: onSelect,
+                  vertical: true,
+                ),
+              ),
+            ),
+            if (footer != null) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: dividerColor != null
+                    ? Container(height: 0.7, color: dividerColor)
+                    : const HairlineDivider(),
+              ),
+              const SizedBox(height: 8),
+              footer!,
+            ],
+          ],
         ),
       ),
+    );
+
+    return Container(
+      key: const ValueKey('floating-side-rail'),
+      width: isEditorial ? 76 : 78,
+      margin: railMargin,
+      decoration: railDecoration,
+      child: isEditorial
+          ? railContent
+          : finish.adorn(
+              tokens,
+              AppSurfaceRole.nav,
+              railContent,
+              borderRadius: railRadius,
+            ),
     );
   }
 }
