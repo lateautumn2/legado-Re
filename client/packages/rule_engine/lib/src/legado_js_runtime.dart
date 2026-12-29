@@ -11,6 +11,7 @@ import 'package:rule_engine/src/cached_source_js.dart';
 import 'package:rule_engine/src/qysg_executor_port.dart';
 import 'package:rule_engine/src/rule_analyzer.dart';
 import 'package:rule_engine/src/source_executor.dart';
+import 'package:rule_engine/src/symmetric_crypto.dart';
 
 class LoginScriptExecutionResult {
   const LoginScriptExecutionResult({
@@ -669,6 +670,7 @@ class LegadoJsRuntime {
     required String cachedWebViewUa,
   }) async {
     final domRegistry = <dom.Element>[];
+    final bytesRegistry = <Uint8List>[];
     var currentContent = result;
     var effectiveBaseUrl = baseUrl;
     var currentSourceVar = source?.variable ?? '';
@@ -690,6 +692,39 @@ class LegadoJsRuntime {
         return null;
       }
       return domRegistry[id];
+    }
+
+    int registerBytes(Uint8List data) {
+      final id = bytesRegistry.length;
+      bytesRegistry.add(data);
+      return id;
+    }
+
+    Uint8List? resolveBytesToken(Object? raw) {
+      if (raw is Uint8List) return raw;
+      int? id;
+      if (raw is Map && raw['__legadoBytesId'] != null) {
+        final rawId = raw['__legadoBytesId'];
+        id = rawId is num ? rawId.toInt() : int.tryParse('$rawId');
+      } else if (raw is String && raw.startsWith('__legadoBytesId:')) {
+        id = int.tryParse(raw.substring('__legadoBytesId:'.length));
+      }
+      if (id != null && id >= 0 && id < bytesRegistry.length) {
+        return bytesRegistry[id];
+      }
+      return null;
+    }
+
+    Uint8List coerceCryptoBytes(Object? raw) {
+      final token = resolveBytesToken(raw);
+      if (token != null) return token;
+      if (raw is List<int>) return Uint8List.fromList(raw);
+      if (raw is List) {
+        return Uint8List.fromList(
+          raw.map((e) => e is num ? e.toInt() & 0xFF : 0).toList(growable: false),
+        );
+      }
+      return Uint8List.fromList(utf8.encode(raw?.toString() ?? ''));
     }
 
     interpreter.onMessage('__http__', (dynamic args) async {
@@ -1260,6 +1295,50 @@ class LegadoJsRuntime {
           return '';
         }
       },
+      'base64DecodeToByteArray': ([Object? s]) {
+        try {
+          final cleaned = (s?.toString() ?? '').replaceAll(RegExp(r'\s+'), '');
+          final decoded = base64Decode(cleaned);
+          return <String, Object?>{'__legadoBytesId': registerBytes(decoded)};
+        } catch (_) {
+          return <String, Object?>{'__legadoBytesId': registerBytes(Uint8List(0))};
+        }
+      },
+      '__symmetricCryptoOp': ([
+        Object? opRaw,
+        Object? transformationRaw,
+        Object? keyRaw,
+        Object? ivRaw,
+        Object? dataRaw,
+      ]) {
+        final op = opRaw?.toString() ?? 'decrypt';
+        final crypto = SymmetricCrypto(
+          transformation: transformationRaw?.toString() ?? 'AES/ECB/PKCS5Padding',
+          key: coerceCryptoBytes(keyRaw),
+          iv: ivRaw == null ? null : coerceCryptoBytes(ivRaw),
+        );
+        if (op == 'encrypt') {
+          final out = crypto.encryptBytes(coerceCryptoBytes(dataRaw));
+          return <String, Object?>{'__legadoBytesId': registerBytes(out)};
+        }
+        if (op == 'encryptBase64') {
+          final out = crypto.encryptBytes(coerceCryptoBytes(dataRaw));
+          return base64Encode(out);
+        }
+        if (op == 'decryptBase64') {
+          final rawStr = (dataRaw?.toString() ?? '').replaceAll(RegExp(r'\s+'), '');
+          final out = crypto.decryptBytes(base64Decode(rawStr));
+          return <String, Object?>{'__legadoBytesId': registerBytes(out)};
+        }
+        if (op == 'decryptStr') {
+          final input = dataRaw is String
+              ? base64Decode(dataRaw.replaceAll(RegExp(r'\s+'), ''))
+              : coerceCryptoBytes(dataRaw);
+          return utf8.decode(crypto.decryptBytes(input), allowMalformed: true);
+        }
+        final out = crypto.decryptBytes(coerceCryptoBytes(dataRaw));
+        return <String, Object?>{'__legadoBytesId': registerBytes(out)};
+      },
       'strToBytes': ([Object? s, Object? charset]) =>
           utf8.encode(s?.toString() ?? ''),
       'bytesToStr': ([Object? raw, Object? charset]) {
@@ -1385,7 +1464,14 @@ class LegadoJsRuntime {
       interpreter.eval('var infoMap = source.getLoginInfoMap();');
     }
 
-    if (result is dom.Element) {
+    if (result is Uint8List) {
+      final bytesId = registerBytes(result);
+      interpreter.setGlobal(
+        'result',
+        <String, Object?>{'__legadoBytesId': bytesId},
+      );
+      interpreter.setGlobal('src', effectiveBaseUrl);
+    } else if (result is dom.Element) {
       final rootId = registerDomElement(result);
       interpreter.eval('var result = new __JsoupElement($rootId); var src = result;');
     } else if (result is dom.Document) {
@@ -1441,7 +1527,7 @@ class LegadoJsRuntime {
       if (out == null) {
         out = interpreter.getGlobal('result');
       }
-      final unwrapped = _unwrapJsReturn(out, domRegistry);
+      final unwrapped = _unwrapJsReturn(out, domRegistry, bytesRegistry);
       if (lastChallenge != null &&
           !openedInteractiveBrowser &&
           _isEmptyJsOutput(unwrapped)) {
@@ -1455,6 +1541,98 @@ class LegadoJsRuntime {
         throw lastChallenge!;
       }
       throw UnsupportedRuleException('JS rule execution failed: $error');
+    }
+  }
+
+  static final RegExp _simpleSymmetricCoverPattern = RegExp(
+    r'''^(?:return\s+)?java\.createSymmetricCrypto\(\s*(['"])([^'"]+)\1\s*,\s*(['"])([^'"]*)\3(?:\s*,\s*(['"])([^'"]*)\5)?\s*\)\.(decrypt|encrypt)\(\s*result\s*\)\s*;?\s*$''',
+    dotAll: true,
+  );
+
+  static String _stripJsWrapper(String raw) {
+    final trimmed = raw.trim();
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('@js:')) {
+      return trimmed.substring(4).trim();
+    }
+    if (lower.startsWith('<js>')) {
+      final end = lower.lastIndexOf('</js>');
+      if (end > 4) {
+        return trimmed.substring(4, end).trim();
+      }
+    }
+    return trimmed;
+  }
+
+  /// Decrypts cover image bytes using a Legado 3.0 `coverDecodeJs` rule.
+  ///
+  /// Uses a fast zero-VM path for the common literal
+  /// `java.createSymmetricCrypto(transformation, key, iv).decrypt(result)` form
+  /// and falls back to executing the rule inside [LegadoJsRuntime] with an
+  /// opaque `result` byte handle for arbitrary JS expressions.
+  Future<Uint8List?> decryptCoverBytes(
+    BookSource source,
+    String imageUrl,
+    Uint8List bytes,
+  ) async {
+    final rawRule = source.coverDecodeJs?.trim() ?? '';
+    if (rawRule.isEmpty) {
+      return bytes;
+    }
+    final script = _stripJsWrapper(rawRule);
+    if (script.isEmpty) {
+      return bytes;
+    }
+    final fastMatch = _simpleSymmetricCoverPattern.firstMatch(script);
+    if (fastMatch != null) {
+      try {
+        final transformation = fastMatch.group(2)!;
+        final key = fastMatch.group(4)!;
+        final iv = fastMatch.group(6);
+        final op = fastMatch.group(7)!;
+        final crypto = SymmetricCrypto(
+          transformation: transformation,
+          key: key,
+          iv: iv,
+        );
+        return op == 'encrypt'
+            ? crypto.encryptBytes(bytes)
+            : crypto.decryptBytes(bytes);
+      } catch (err) {
+        _onLog?.call('[coverDecodeJs error] $err');
+        return null;
+      }
+    }
+
+    try {
+      final out = await evaluateScript(
+        script: script,
+        source: source,
+        result: bytes,
+        baseUrl: imageUrl,
+      );
+      if (out == null) return null;
+      if (out is Uint8List) return out;
+      if (out is List<int>) return Uint8List.fromList(out);
+      if (out is List) {
+        return Uint8List.fromList(
+          out.map((e) => e is num ? e.toInt() & 0xFF : 0).toList(growable: false),
+        );
+      }
+      if (out is String) {
+        var cleaned = out.trim();
+        if (cleaned.isEmpty) return null;
+        final commaIdx = cleaned.indexOf(',');
+        if (cleaned.startsWith('data:') && commaIdx > 0) {
+          cleaned = cleaned.substring(commaIdx + 1);
+        }
+        cleaned = cleaned.replaceAll(RegExp(r'\s+'), '');
+        return base64Decode(cleaned);
+      }
+      return null;
+    } catch (err) {
+      _onLog?.call('[coverDecodeJs error] $err');
+      return null;
     }
   }
 
@@ -1508,6 +1686,36 @@ class LegadoJsRuntime {
     };
     __HttpResponse.prototype.cookies = function() { return this._cookies; };
     __HttpResponse.prototype.toString = function() { return this._body; };
+
+    function __unwrapBytesArg(v) {
+      if (v && typeof v === 'object' && v.__legadoBytesId != null) {
+        return '__legadoBytesId:' + String(v.__legadoBytesId);
+      }
+      return v;
+    }
+    function __SymmetricCrypto(transformation, key, iv) {
+      this._transformation = String(transformation == null ? 'AES/ECB/PKCS5Padding' : transformation);
+      this._key = key;
+      this._iv = iv == null ? null : iv;
+    }
+    __SymmetricCrypto.prototype.decrypt = function(data) {
+      return java.__symmetricCryptoOp('decrypt', this._transformation, __unwrapBytesArg(this._key), __unwrapBytesArg(this._iv), __unwrapBytesArg(data));
+    };
+    __SymmetricCrypto.prototype.encrypt = function(data) {
+      return java.__symmetricCryptoOp('encrypt', this._transformation, __unwrapBytesArg(this._key), __unwrapBytesArg(this._iv), __unwrapBytesArg(data));
+    };
+    __SymmetricCrypto.prototype.decryptStr = function(data) {
+      return java.__symmetricCryptoOp('decryptStr', this._transformation, __unwrapBytesArg(this._key), __unwrapBytesArg(this._iv), __unwrapBytesArg(data));
+    };
+    __SymmetricCrypto.prototype.decryptBase64 = function(data) {
+      return java.__symmetricCryptoOp('decryptBase64', this._transformation, __unwrapBytesArg(this._key), __unwrapBytesArg(this._iv), __unwrapBytesArg(data));
+    };
+    __SymmetricCrypto.prototype.encryptBase64 = function(data) {
+      return java.__symmetricCryptoOp('encryptBase64', this._transformation, __unwrapBytesArg(this._key), __unwrapBytesArg(this._iv), __unwrapBytesArg(data));
+    };
+    java.createSymmetricCrypto = function(transformation, key, iv) {
+      return new __SymmetricCrypto(transformation, key, iv);
+    };
 
     java.ajax = function(u) { return sendMessageAsync('__http__', 'ajax', String(u == null ? '' : u)); };
     java.ajaxAll = function(urls) {
@@ -1745,12 +1953,23 @@ class LegadoJsRuntime {
     java.util = Packages.java.util;
   ''';
 
-  static dynamic _unwrapJsReturn(dynamic raw, List<dom.Element> domRegistry) {
+  static dynamic _unwrapJsReturn(
+    dynamic raw,
+    List<dom.Element> domRegistry,
+    List<Uint8List> bytesRegistry,
+  ) {
     if (raw is Map) {
+      if (raw['__legadoBytesId'] != null) {
+        final rawId = raw['__legadoBytesId'];
+        final id = rawId is num ? rawId.toInt() : int.tryParse('$rawId');
+        if (id != null && id >= 0 && id < bytesRegistry.length) {
+          return bytesRegistry[id];
+        }
+      }
       if (raw['__legadoArrayList'] == true && raw['_items'] is List) {
         final items = raw['_items'] as List;
         return items
-            .map((e) => _unwrapJsReturn(e, domRegistry))
+            .map((e) => _unwrapJsReturn(e, domRegistry, bytesRegistry))
             .toList(growable: false);
       }
       final domIds = raw['__legadoDomIds'];
@@ -1775,7 +1994,7 @@ class LegadoJsRuntime {
     }
     if (raw is List) {
       return raw
-          .map((e) => _unwrapJsReturn(e, domRegistry))
+          .map((e) => _unwrapJsReturn(e, domRegistry, bytesRegistry))
           .toList(growable: false);
     }
     return raw;

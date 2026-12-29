@@ -440,6 +440,7 @@ class BookSource {
     this.exploreUrl,
     this.header,
     this.jsLib,
+    this.coverDecodeJs,
     this.loginUrl,
     this.loginUi,
     this.variable = '',
@@ -562,6 +563,8 @@ class BookSource {
         exploreUrl: _asNonEmptyString(json['exploreUrl']) ?? base.exploreUrl,
         header: _asHeaderString(json['header']) ?? base.header,
         jsLib: _asNonEmptyString(json['jsLib']) ?? base.jsLib,
+        coverDecodeJs:
+            _asNonEmptyString(json['coverDecodeJs']) ?? base.coverDecodeJs,
         loginUrl: _asNonEmptyString(json['loginUrl']) ?? base.loginUrl,
         loginUi: savedLoginUi ?? base.loginUi,
         variable: _asNonEmptyString(json['variable']) ?? base.variable,
@@ -618,6 +621,7 @@ class BookSource {
     final exploreUrl = _asNonEmptyString(json['exploreUrl']);
     final header = _asHeaderString(json['header']);
     final jsLib = _asNonEmptyString(json['jsLib']);
+    final coverDecodeJs = _asNonEmptyString(json['coverDecodeJs']);
     final loginUrl = _asNonEmptyString(json['loginUrl']);
     final loginUiRaw = json['loginUi'];
     final loginUi = loginUiRaw is List
@@ -663,6 +667,7 @@ class BookSource {
       exploreUrl: exploreUrl,
       header: header,
       jsLib: jsLib,
+      coverDecodeJs: coverDecodeJs,
       loginUrl: loginUrl,
       loginUi: loginUi,
       variable: variable,
@@ -1319,6 +1324,7 @@ class BookSource {
   final String? exploreUrl;
   final String? header;
   final String? jsLib;
+  final String? coverDecodeJs;
   final String? loginUrl;
   final String? loginUi;
   final String variable;
@@ -1602,6 +1608,8 @@ class BookSource {
       if (exploreUrl != null && exploreUrl!.isNotEmpty) 'exploreUrl': exploreUrl,
       if (header != null && header!.isNotEmpty) 'header': header,
       if (jsLib != null && jsLib!.isNotEmpty) 'jsLib': jsLib,
+      if (coverDecodeJs != null && coverDecodeJs!.isNotEmpty)
+        'coverDecodeJs': coverDecodeJs,
       if (loginUrl != null && loginUrl!.isNotEmpty) 'loginUrl': loginUrl,
       if (loginUi != null && loginUi!.isNotEmpty) 'loginUi': loginUi,
       if (ruleSearch != null) 'ruleSearch': ruleSearch!.toJson(),
@@ -1629,6 +1637,7 @@ class BookSource {
     String? exploreUrl,
     String? header,
     String? jsLib,
+    String? coverDecodeJs,
     String? loginUrl,
     String? loginUi,
     String? variable,
@@ -1655,6 +1664,7 @@ class BookSource {
       exploreUrl: exploreUrl ?? this.exploreUrl,
       header: header ?? this.header,
       jsLib: jsLib ?? this.jsLib,
+      coverDecodeJs: coverDecodeJs ?? this.coverDecodeJs,
       loginUrl: loginUrl ?? this.loginUrl,
       loginUi: loginUi ?? this.loginUi,
       variable: variable ?? this.variable,

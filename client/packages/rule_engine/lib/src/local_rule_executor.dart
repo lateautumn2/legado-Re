@@ -88,12 +88,14 @@ class LocalRuleExecutor implements SourceExecutor {
     HostUserAgentStore? userAgentStore,
     LegadoJsRuntime? jsRuntime,
     bool backgroundToc = false,
+    void Function(BookSource source, QysgCoverHint hint)? onCoverHint,
   })  : _httpClient = httpClient,
         _cookieStore = cookieStore,
         _backgroundToc = backgroundToc,
         _webViewBridge = webViewBridge,
         _qysgExecutor = qysgExecutor,
         _userAgentStore = userAgentStore,
+        _onCoverHint = onCoverHint,
         _jsRuntime = jsRuntime ??
             LegadoJsRuntime(
               httpClient: httpClient,
@@ -108,7 +110,50 @@ class LocalRuleExecutor implements SourceExecutor {
   final WebViewBridgePort? _webViewBridge;
   final QysgSourceExecutorPort? _qysgExecutor;
   final HostUserAgentStore? _userAgentStore;
+  final void Function(BookSource source, QysgCoverHint hint)? _onCoverHint;
   final LegadoJsRuntime _jsRuntime;
+
+  static Map<String, String> _staticSourceHeaders(BookSource source) {
+    final raw = source.header?.trim();
+    if (raw == null || raw.isEmpty || LegadoJsRuntime.containsJs(raw)) {
+      return const <String, String>{};
+    }
+    return QysgBridgeHelpers.unwrapHeadersJson(raw);
+  }
+
+  String? _resolveCoverUrlWithHint(
+    BookSource source,
+    String baseUrl,
+    String rawCover,
+  ) {
+    final trimmed = rawCover.trim();
+    if (trimmed.isEmpty) return null;
+    final opts = QysgBridgeHelpers.parseQysgImageOptions(trimmed);
+    if (opts.url.isEmpty) return null;
+    final resolved = LegadoRuleAnalyzer.resolveUrl(baseUrl, opts.url);
+    final callback = _onCoverHint;
+    if (callback != null) {
+      final baseHeaders = _staticSourceHeaders(source);
+      final mergedHeaders = <String, String>{
+        if (baseHeaders.isNotEmpty) ...baseHeaders,
+        if (opts.headers.isNotEmpty) ...opts.headers,
+      };
+      final needsDecrypt =
+          (source.coverDecodeJs?.trim().isNotEmpty ?? false) || opts.imageDecode;
+      if (needsDecrypt || mergedHeaders.isNotEmpty) {
+        callback(
+          source,
+          QysgCoverHint(
+            rawUrl: trimmed,
+            resolvedUrl: resolved,
+            headers: mergedHeaders,
+            imageDecode: needsDecrypt,
+          ),
+        );
+      }
+    }
+    return resolved;
+  }
 
   QysgSourceExecutorPort _requireQysg() {
     final exec = _qysgExecutor;
@@ -1302,9 +1347,7 @@ class LocalRuleExecutor implements SourceExecutor {
           author: author.isEmpty ? '未知作者' : author,
           bookUrl: LegadoRuleAnalyzer.resolveUrl(baseUrl, rawBookUrl),
           sourceUrl: source.url,
-          coverUrl: coverUrl.isEmpty
-              ? null
-              : LegadoRuleAnalyzer.resolveUrl(baseUrl, coverUrl),
+          coverUrl: _resolveCoverUrlWithHint(source, baseUrl, coverUrl),
           latestChapter: latestChapter,
           intro: intro,
           kind: kind,
@@ -1456,9 +1499,7 @@ class LocalRuleExecutor implements SourceExecutor {
       title: title.isEmpty ? '未命名书籍' : title,
       author: author.isEmpty ? '未知作者' : author,
       mediaType: mediaType,
-      coverUrl: cover.isEmpty
-          ? null
-          : LegadoRuleAnalyzer.resolveUrl(finalUrl, cover),
+      coverUrl: _resolveCoverUrlWithHint(source, finalUrl, cover),
       originUrl: resolvedTocUrl,
       originName: source.name,
       latestChapterTitle: latest,

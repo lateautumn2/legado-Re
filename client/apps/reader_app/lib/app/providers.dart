@@ -600,6 +600,18 @@ final Provider<SourceExecutorRouter> sourceExecutorRouterProvider =
       qysgExecutor: qysgExecutor,
       userAgentStore: userAgentStore,
       jsRuntime: jsRuntime,
+      onCoverHint: (source, hint) {
+        ref.read(bookCoverCacheProvider).registerRemoteOptions(
+              hint.resolvedUrl,
+              RemoteCoverRequestOptions(
+                headers: hint.headers,
+                decrypt: hint.imageDecode
+                    ? (url, bytes) =>
+                        jsRuntime.decryptCoverBytes(source, hint.rawUrl, bytes)
+                    : null,
+              ),
+            );
+      },
     ),
     remoteExecutor: endpoint.isEmpty
         ? null

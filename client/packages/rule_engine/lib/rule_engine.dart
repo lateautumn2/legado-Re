@@ -10,3 +10,4 @@ export 'src/source_debugger.dart';
 export 'src/source_executor.dart';
 export 'src/source_executor_router.dart';
 export 'src/source_request_scheduler.dart';
+export 'src/symmetric_crypto.dart';
